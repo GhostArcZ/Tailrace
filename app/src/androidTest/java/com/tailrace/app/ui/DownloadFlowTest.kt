@@ -202,8 +202,10 @@ class DownloadFlowTest {
         compose.waitUntilExactlyOneExists(hasText("done.zip"), TIMEOUT_MS)
         compose.onNodeWithText("done.zip").performClick()
 
-        compose.waitUntilExactlyOneExists(hasText(download.url), TIMEOUT_MS)
+        // The whole link shows once its row is opened.
+        compose.waitUntilExactlyOneExists(hasText("Link"), TIMEOUT_MS)
         compose.onNodeWithText("Link").performScrollTo().performClick()
+        compose.waitUntilExactlyOneExists(hasText(download.url), TIMEOUT_MS)
         compose.onNodeWithText(download.url).performScrollTo().performTouchInput { longClick() }
         val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
         // Android 13+ shows its own "copied" overlay, which takes focus, and an app without

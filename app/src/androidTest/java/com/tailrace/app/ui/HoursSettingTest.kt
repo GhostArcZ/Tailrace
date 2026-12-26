@@ -3,6 +3,9 @@ package com.tailrace.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -52,12 +55,12 @@ class HoursSettingTest {
         assertEquals(TimeWindow.Night, settings.downloadHours)
         // Android 12 and later may ask for exact alarms first.
         if (runCatching { compose.onNodeWithText("Not now").assertExists() }.isSuccess) compose.onNodeWithText("Not now").performClick()
-        compose.onNodeWithText("To 6:00 AM").performScrollTo().performClick()
+        compose.onNode(showsTime("To 6:00 AM")).performScrollTo().performClick()
         compose.onNodeWithText("End at").assertExists()
         compose.onNodeWithText("PM").performClick()
         compose.onNodeWithText("OK").performClick()
         assertEquals(TimeWindow(60, 18 * 60), settings.downloadHours)
-        compose.onNodeWithText("Downloads run from 1:00 AM to 6:00 PM", substring = true).assertExists()
+        compose.onNode(showsTime("Downloads run from 1:00 AM to 6:00 PM")).assertExists()
         compose.onNodeWithText("Download only at certain hours").performClick()
         assertEquals(null, settings.downloadHours)
     }
@@ -68,6 +71,11 @@ class HoursSettingTest {
         compose.onNodeWithText("Limit only at certain hours").performScrollTo().performClick()
         assertEquals(TimeWindow.Day, settings.speedLimitHours)
         assertEquals(null, settings.downloadHours)
-        compose.onNodeWithText("Limited from 8:00 AM to 11:00 PM", substring = true).assertExists()
+        compose.onNode(showsTime("Limited from 8:00 AM to 11:00 PM")).assertExists()
+    }
+
+    /** A node with [text] in it. Newer Android versions write a narrow space before AM and PM, older ones a plain one. */
+    private fun showsTime(text: String) = SemanticsMatcher("shows '$text'") { node ->
+        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text in it.text.replace('\u202F', ' ') }
     }
 }
