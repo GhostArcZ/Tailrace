@@ -14,6 +14,10 @@ It splits each download into several connections, resumes after interruptions, c
 
 Signed APKs are attached to each version on the [Releases](../../releases) page. Updates install over the previous version.
 
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/GhostArcZ/Tailrace"><img src="docs/images/badge-obtainium.png" alt="Get it on Obtainium" height="80"></a>
+
+To get new versions easily, install [Obtainium](https://github.com/ImranR98/Obtainium), a free app that installs and updates apps straight from their releases. Then tap the badge on your phone: Obtainium opens with Tailrace filled in, and **+** adds it.
+
 ## Features
 
 - **Segmented downloads.** Each file is fetched over several connections at once and can resume after a pause, a network loss or an app restart. Servers that allow fewer connections are detected and handled.
