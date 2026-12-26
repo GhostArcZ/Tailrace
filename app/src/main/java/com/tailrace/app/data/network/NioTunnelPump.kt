@@ -1,0 +1,216 @@
+package com.tailrace.app.data.network
+
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.CancelledKeyException
+import java.nio.channels.SelectionKey
+import java.nio.channels.Selector
+import java.nio.channels.SocketChannel
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Carries the bytes of every established tunnel of the Browser's relay between the WebView and
+ * the proxy on one thread, with non-blocking channels, rather than two threads for each
+ * connection (a page holds a dozen or more open). Each direction has a buffer; a side is read from
+ * only while the buffer has room, so a slow end slows the other (back pressure) and nothing
+ * piles up. An end that stops sending is passed on as a half-close.
+ *
+ * A channel handed over is the pump's from then on: nothing else may read or write it. Bytes
+ * already read beyond what the caller used (after a request's head) go in as the initial data.
+ */
+internal class NioTunnelPump {
+    private class Tunnel(
+        val client: SocketChannel,
+        val remote: SocketChannel,
+        clientToRemote: ByteArray,
+        remoteToClient: ByteArray,
+        val onClose: () -> Unit,
+    ) {
+        /** Buffers in append mode: `position` is how many bytes wait to be written. */
+        val c2r: ByteBuffer = ByteBuffer.allocate(maxOf(BUFFER, clientToRemote.size)).also { it.put(clientToRemote) }
+        val r2c: ByteBuffer = ByteBuffer.allocate(maxOf(BUFFER, remoteToClient.size)).also { it.put(remoteToClient) }
+        var clientEof = false
+        var remoteEof = false
+        var remoteOutShut = false
+        var clientOutShut = false
+        var clientKey: SelectionKey? = null
+        var remoteKey: SelectionKey? = null
+        val closed = AtomicBoolean(false)
+    }
+
+    private val pending = ConcurrentLinkedQueue<Tunnel>()
+    private val active: MutableSet<Tunnel> = ConcurrentHashMap.newKeySet()
+
+    private var thread: Thread? = null
+    @Volatile
+    private var selector: Selector? = null
+    private var currentStop: AtomicBoolean? = null
+
+    /** Takes over [client] and [remote], which are connected; [onClose] runs once, when the tunnel is gone. */
+    fun bridge(
+        client: SocketChannel,
+        remote: SocketChannel,
+        initialClientToRemote: ByteArray = ByteArray(0),
+        initialRemoteToClient: ByteArray = ByteArray(0),
+        onClose: () -> Unit = {},
+    ) {
+        val tunnel = Tunnel(client, remote, initialClientToRemote, initialRemoteToClient, onClose)
+        try {
+            client.configureBlocking(false)
+            remote.configureBlocking(false)
+            client.socket().tcpNoDelay = true
+            remote.socket().tcpNoDelay = true
+        } catch (e: IOException) {
+            finish(tunnel)
+            return
+        }
+        // Active before it is registered: [closeAll] must find it at every moment from here on.
+        active.add(tunnel)
+        pending.add(tunnel)
+        ensureRunning().wakeup()
+    }
+
+    @Synchronized
+    private fun ensureRunning(): Selector {
+        val running = selector
+        val stop = currentStop
+        if (running != null && stop != null && !stop.get() && thread?.isAlive == true) return running
+        val opened = Selector.open()
+        val nextStop = AtomicBoolean(false)
+        selector = opened
+        currentStop = nextStop
+        thread = Thread({ loop(opened, nextStop) }, "browser-relay-nio").apply {
+            isDaemon = true
+            start()
+        }
+        return opened
+    }
+
+    private fun loop(sel: Selector, stop: AtomicBoolean) {
+        try {
+            while (!stop.get()) {
+                sel.select()
+                if (stop.get()) break
+                register(sel)
+                val keys = sel.selectedKeys().iterator()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    keys.remove()
+                    (key.attachment() as? Tunnel)?.let(::service)
+                }
+            }
+        } catch (e: IOException) {
+            // The selector failed: its tunnels end, and the next one starts a new selector.
+        } finally {
+            // Only finish tunnels owned by this selector; a new selector may already have pending work.
+            sel.keys().mapNotNull { it.attachment() as? Tunnel }.distinct().forEach(::finish)
+            runCatching { sel.close() }
+            synchronized(this) {
+                if (selector === sel) {
+                    selector = null
+                    currentStop = null
+                    thread = null
+                }
+            }
+        }
+    }
+
+    private fun register(sel: Selector) {
+        while (true) {
+            val tunnel = pending.poll() ?: return
+            if (tunnel.closed.get()) continue
+            try {
+                tunnel.clientKey = tunnel.client.register(sel, 0, tunnel)
+                tunnel.remoteKey = tunnel.remote.register(sel, 0, tunnel)
+                service(tunnel)
+            } catch (e: IOException) {
+                finish(tunnel)
+            } catch (e: CancelledKeyException) {
+                finish(tunnel)
+            }
+        }
+    }
+
+    /** Moves what can be moved in both directions, then says what each end is waited for. */
+    private fun service(t: Tunnel) {
+        if (t.closed.get()) return
+        try {
+            if (!t.clientEof && t.c2r.hasRemaining() && t.client.read(t.c2r) < 0) t.clientEof = true
+            if (!t.remoteEof && t.r2c.hasRemaining() && t.remote.read(t.r2c) < 0) t.remoteEof = true
+            flush(t.c2r, t.remote)
+            flush(t.r2c, t.client)
+            // Everything an end sent has been passed on: it is told that nothing more comes.
+            if (t.clientEof && t.c2r.position() == 0 && !t.remoteOutShut) {
+                t.remoteOutShut = true
+                t.remote.shutdownOutput()
+            }
+            if (t.remoteEof && t.r2c.position() == 0 && !t.clientOutShut) {
+                t.clientOutShut = true
+                t.client.shutdownOutput()
+            }
+            if (t.remoteOutShut && t.clientOutShut) {
+                finish(t)
+                return
+            }
+            t.clientKey?.interestOps(
+                (if (!t.clientEof && t.c2r.hasRemaining()) SelectionKey.OP_READ else 0) or
+                    (if (t.r2c.position() > 0) SelectionKey.OP_WRITE else 0),
+            )
+            t.remoteKey?.interestOps(
+                (if (!t.remoteEof && t.r2c.hasRemaining()) SelectionKey.OP_READ else 0) or
+                    (if (t.c2r.position() > 0) SelectionKey.OP_WRITE else 0),
+            )
+        } catch (e: IOException) {
+            finish(t)
+        } catch (e: CancelledKeyException) {
+            finish(t)
+        }
+    }
+
+    private fun flush(buffer: ByteBuffer, to: SocketChannel) {
+        if (buffer.position() == 0) return
+        buffer.flip()
+        try {
+            to.write(buffer)
+        } finally {
+            buffer.compact()
+        }
+    }
+
+    private fun finish(t: Tunnel) {
+        if (!t.closed.compareAndSet(false, true)) return
+        active.remove(t)
+        t.clientKey?.cancel()
+        t.remoteKey?.cancel()
+        runCatching { t.client.close() }
+        runCatching { t.remote.close() }
+        runCatching { t.onClose() }
+    }
+
+    /** Ends every tunnel at once (the proxy changed); the pump stays ready for new ones. */
+    fun closeAll() {
+        pending.clear()
+        // A copy (not toList(), which can fail when the set shrinks while it reads one element).
+        ArrayList(active).forEach(::finish)
+        selector?.wakeup()
+    }
+
+    /** Ends every tunnel and stops the thread; the next [bridge] starts it again. */
+    fun shutdown() {
+        val stop: AtomicBoolean?
+        val sel: Selector?
+        synchronized(this) {
+            stop = currentStop
+            sel = selector
+        }
+        stop?.set(true)
+        closeAll()
+        sel?.wakeup()
+    }
+
+    private companion object {
+        const val BUFFER = 32 * 1024
+    }
+}

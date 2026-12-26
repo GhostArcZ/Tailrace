@@ -1,0 +1,426 @@
+package com.tailrace.app.engine.stream
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import java.io.ByteArrayInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.ceil
+
+/** One quality or track of a DASH manifest, with the files it is made of. */
+data class DashRepresentation(
+    val id: String,
+    val kind: TrackKind,
+    val mimeType: String?,
+    val codecs: String?,
+    val bandwidth: Long,
+    val width: Int?,
+    val height: Int?,
+    /** Frames a second, when the manifest says (`frameRate`, "25" or "30000/1001"). */
+    val frameRate: Double? = null,
+    val language: String?,
+    val init: StreamPart?,
+    val parts: List<StreamPart>,
+) {
+    val durationSec: Double get() = parts.sumOf { it.durationSec }
+}
+
+/** One WebVTT subtitle track parsed from a DASH manifest (single file, segmented, or multi-period). */
+data class DashSubtitleTrack(
+    val id: String,
+    val label: String,
+    val language: String?,
+    val parts: List<StreamPart>,
+)
+
+/** [refusal] is set when the stream can't be saved; [representations] holds what could be read. */
+data class DashManifest(
+    val durationSec: Double,
+    val representations: List<DashRepresentation>,
+    val refusal: StreamRefusal?,
+    /** WebVTT subtitle tracks the manifest offers (single-file, segmented, or multi-period). */
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    /** Full per-segment subtitle definitions keyed by [DashSubtitleTrack.id] for segmented/multi-period tracks. */
+    val subtitleTracks: List<DashSubtitleTrack> = emptyList(),
+)
+
+/** Reads MPEG-DASH manifests (ISO/IEC 23009-1), the on-demand and live-profile forms, of one period or several. */
+object DashParser {
+    fun looksLikeManifest(text: String): Boolean = text.trimStart('\uFEFF', ' ', '\t', '\r', '\n').let { it.startsWith("<") && "<MPD" in it.take(4000) }
+
+    /** Null when [text] isn't a manifest. */
+    fun parse(text: String, baseUrl: String): DashManifest? {
+        if (!looksLikeManifest(text)) return null
+        // A manifest has no use for a document type, and an entity-expanding one is an attack.
+        if ("<!DOCTYPE" in text || "<!ENTITY" in text) return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
+        // The document is built in memory, many times its size as text: a huge one is refused, not read.
+        if (text.length > MAX_CHARS) return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
+        val root = try {
+            val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false; isExpandEntityReferences = false }
+            factory.newDocumentBuilder().parse(ByteArrayInputStream(text.toByteArray())).documentElement
+        } catch (e: Exception) {
+            return null
+        }
+        if (root.tagName != "MPD") return null
+        if (root.getAttribute("type").equals("dynamic", ignoreCase = true)) return DashManifest(0.0, emptyList(), StreamRefusal.LIVE)
+        val periods = root.children("Period")
+        if (periods.isEmpty()) return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
+        // When each period starts (ISO/IEC 23009-1 5.3.2.1): its own start, else 0 for the first,
+        // else where the one before it ends (its start plus its duration).
+        val total = seconds(root.getAttribute("mediaPresentationDuration"))
+        val ownDurations = periods.map { seconds(it.getAttribute("duration")) }
+        val starts = ArrayList<Double?>(periods.size)
+        periods.forEachIndexed { i, period ->
+            starts += seconds(period.getAttribute("start"))
+                ?: if (i == 0) 0.0 else starts[i - 1]?.let { start -> ownDurations[i - 1]?.let { start + it } }
+        }
+        // How long each period is: its own duration, else up to the next one's start, else (the
+        // last) up to the end of the whole presentation.
+        val durations = periods.indices.map { i ->
+            val start = starts[i]
+            val toNext = starts.getOrNull(i + 1)?.let { next -> start?.let { next - it } }
+            val toEnd = if (i == periods.lastIndex) total?.let { t -> start?.let { t - it } } else null
+            val known = ownDurations[i] ?: toNext ?: toEnd
+            known?.takeIf { it > 0 } ?: return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
+        }
+        val duration = durations.sum()
+
+        val mpdBase = resolve(baseUrl, root.children("BaseURL").firstOrNull()?.text())
+        var refusal: StreamRefusal? = null
+        val perPeriod = mutableListOf<List<DashRepresentation>>()
+        val subtitlesPerPeriod = mutableListOf<List<DashSubtitleTrack>>()
+        // One budget for the whole manifest: a template on the adaptation set is expanded once per representation.
+        val budget = PartBudget(MAX_PARTS)
+        try {
+            periods.forEachIndexed { i, period ->
+                val base = resolve(mpdBase, period.children("BaseURL").firstOrNull()?.text())
+                val reps = mutableListOf<DashRepresentation>()
+                val periodSubs = mutableListOf<DashSubtitleTrack>()
+                for (set in period.children("AdaptationSet")) {
+                    // Fast-forward pictures (DASH-IF trick mode): key frames only, about one a second. Saved,
+                    // they play as a slide show; players use them for seeking previews only.
+                    if (set.isTrickMode()) continue
+                    val setBase = resolve(base, set.children("BaseURL").firstOrNull()?.text())
+                    subtitleOf(set, period, setBase, durations[i], budget)?.let { periodSubs += it }
+                    if (set.hasProtection() || set.children("Representation").any { it.hasProtection() }) refusal = StreamRefusal.PROTECTED
+                    for (rep in set.children("Representation")) representation(rep, set, period, setBase, durations[i], budget)?.let { reps += it }
+                }
+                perPeriod += reps
+                subtitlesPerPeriod += periodSubs
+            }
+        } catch (e: TooManyParts) {
+            return DashManifest(duration, emptyList(), StreamRefusal.UNSUPPORTED)
+        }
+        val reps = if (perPeriod.size == 1) perPeriod.single() else joinPeriods(perPeriod)
+        val joinedSubs = if (subtitlesPerPeriod.size == 1) subtitlesPerPeriod.single() else joinSubtitlePeriods(subtitlesPerPeriod)
+        val manifestLink = baseUrl.substringBefore('#')
+        val subtitles = joinedSubs.map { track ->
+            if (track.parts.size == 1 && track.parts.single().offset == null && track.parts.single().length == null) {
+                SubtitleTrack(track.label, track.language, track.parts.single().url, playlist = false)
+            } else {
+                SubtitleTrack(track.label, track.language, StreamAddress.withSubtitle(manifestLink, track.id), playlist = true)
+            }
+        }.distinctBy { it.url }
+        if (refusal == null && reps.isEmpty()) refusal = StreamRefusal.UNSUPPORTED
+        return DashManifest(duration, reps, refusal, subtitles, joinedSubs)
+    }
+
+    /** A text adaptation set of WebVTT subtitles (single file, SegmentTemplate, or SegmentList). */
+    private fun subtitleOf(set: Element, period: Element, setBase: String?, periodSec: Double, budget: PartBudget): DashSubtitleTrack? {
+        val rep = set.children("Representation").firstOrNull()
+        fun attr(name: String): String? = rep?.getAttribute(name)?.ifEmpty { null } ?: set.getAttribute(name).ifEmpty { null }
+        val mime = attr("mimeType")
+        val codecs = attr("codecs")
+        val contentType = set.getAttribute("contentType")
+        val vtt = mime == "text/vtt" ||
+            (codecs == "wvtt" && (mime?.startsWith("text/") == true || contentType == "text"))
+        if (!vtt) return null
+        val repBase = resolve(setBase, rep?.children("BaseURL")?.firstOrNull()?.text()) ?: return null
+        val repId = rep?.getAttribute("id")?.ifEmpty { null }
+        val lang = set.getAttribute("lang").ifEmpty { null }
+        val label = set.children("Label").firstOrNull()?.text()?.ifBlank { null } ?: lang.orEmpty()
+        // Part of the subtitles' own address, so never empty.
+        val id = repId ?: lang ?: label.ifEmpty { "Subtitles" }
+        val bandwidth = rep?.getAttribute("bandwidth")?.toLongOrNull() ?: 0L
+
+        val parts = segments(listOfNotNull(rep, set, period), id, bandwidth, repBase, periodSec, budget).second
+        if (parts.isEmpty()) return null
+        return DashSubtitleTrack(id, label, lang, parts)
+    }
+
+    /** Joins WebVTT subtitle tracks across multiple periods by language or id. */
+    private fun joinSubtitlePeriods(periods: List<List<DashSubtitleTrack>>): List<DashSubtitleTrack> {
+        val byKey = LinkedHashMap<String, MutableList<DashSubtitleTrack>>()
+        for (period in periods) {
+            for (track in period) {
+                val key = track.language?.lowercase() ?: track.id
+                byKey.getOrPut(key) { mutableListOf() }.add(track)
+            }
+        }
+        return byKey.values.map { chain ->
+            val first = chain.first()
+            DashSubtitleTrack(
+                id = first.id,
+                label = first.label,
+                language = first.language,
+                parts = chain.flatMap { it.parts },
+            )
+        }
+    }
+
+    /**
+     * Several periods (an advert put in a show, chapters) played one after another, as one track
+     * each: a representation of the longest period (the show) is followed through every period by
+     * the one with its id, else the nearest picture height or sound rate in the same family of file.
+     * Each period starts a new run of its own timeline, headed by its own initialization part, as
+     * an HLS discontinuity does; the remuxer puts the runs end to end. A representation that some
+     * period has nothing like is left out.
+     */
+    private fun joinPeriods(periods: List<List<DashRepresentation>>): List<DashRepresentation> {
+        val reference = periods.maxBy { reps -> reps.maxOfOrNull { it.durationSec } ?: 0.0 }
+        fun family(r: DashRepresentation) = StreamCodecs.containerOf(r.codecs)
+        fun match(rep: DashRepresentation, reps: List<DashRepresentation>): DashRepresentation? {
+            val alike = reps.filter { it.kind == rep.kind && family(it) == family(rep) }
+            return alike.firstOrNull { it.id == rep.id }
+                ?: if (rep.kind == TrackKind.VIDEO) {
+                    alike.minByOrNull { Math.abs((it.height ?: 0) - (rep.height ?: 0)) * 1_000_000L + Math.abs(it.bandwidth - rep.bandwidth) / 1_000 }
+                } else {
+                    alike.sortedBy { if (it.language == rep.language) 0 else 1 }.minByOrNull { Math.abs(it.bandwidth - rep.bandwidth) }
+                }
+        }
+        return reference.mapNotNull { rep ->
+            val chain = periods.map { reps -> match(rep, reps) ?: return@mapNotNull null }
+            val parts = chain.flatMapIndexed { k, r ->
+                (listOfNotNull(r.init) + r.parts).mapIndexed { j, part -> if (j == 0 && k > 0) part.copy(discontinuity = true) else part }
+            }
+            rep.copy(init = null, parts = parts)
+        }
+    }
+
+    /**
+     * How many parts a manifest may still name. The counts come from the manifest itself (a repeat,
+     * a duration), and one read by the Browser tab without being asked must not be able to fill
+     * the memory: past the budget the manifest is refused before anything is allocated.
+     */
+    private class PartBudget(private var left: Long) {
+        fun take(count: Long) {
+            if (count > left) throw TooManyParts()
+            left -= count
+        }
+    }
+
+    private class TooManyParts : Exception()
+
+    private fun representation(rep: Element, set: Element, period: Element, setBase: String?, periodSec: Double, budget: PartBudget): DashRepresentation? {
+        fun attr(name: String): String? = rep.getAttribute(name).ifEmpty { set.getAttribute(name) }.ifEmpty { null }
+        val mime = attr("mimeType")
+        val codecs = attr("codecs")
+        val kind = when {
+            mime?.startsWith("video/") == true || set.getAttribute("contentType") == "video" -> TrackKind.VIDEO
+            mime?.startsWith("audio/") == true || set.getAttribute("contentType") == "audio" -> TrackKind.AUDIO
+            else -> return null
+        }
+        // Only what the platform can repackage: H.264/HEVC with AAC (saved as an MP4), VP8/VP9 with
+        // Opus/Vorbis (saved as a WebM), delivered as fragmented MP4 or WebM pieces.
+        if (mime != null && !mime.endsWith("/mp4") && !mime.endsWith("/webm")) return null
+        if (!StreamCodecs.supported(codecs)) return null
+        // Key frames only (codingDependency="false"): another form of the fast-forward pictures.
+        if (attr("codingDependency").equals("false", ignoreCase = true)) return null
+        val id = rep.getAttribute("id").ifEmpty { return null }
+        val bandwidth = rep.getAttribute("bandwidth").toLongOrNull() ?: 0
+        val repBase = resolve(setBase, rep.children("BaseURL").firstOrNull()?.text()) ?: return null
+
+        val (init, parts) = segments(listOf(rep, set, period), id, bandwidth, repBase, periodSec, budget)
+        if (parts.isEmpty()) return null
+        return DashRepresentation(
+            id = id,
+            kind = kind,
+            mimeType = mime,
+            codecs = codecs,
+            bandwidth = bandwidth,
+            width = attr("width")?.toIntOrNull(),
+            height = attr("height")?.toIntOrNull(),
+            frameRate = attr("frameRate")?.let(::frameRate) ?: StreamCodecs.saidFrameRate(id),
+            language = set.getAttribute("lang").ifEmpty { null },
+            init = init,
+            parts = parts,
+        )
+    }
+
+    /** A `frameRate` attribute: a whole number or a fraction ("30000/1001"). */
+    private fun frameRate(value: String): Double? {
+        val (num, den) = value.split('/').let { it[0].toDoubleOrNull() to (it.getOrNull(1)?.toDoubleOrNull() ?: 1.0) }
+        return if (num != null && den > 0) num / den else null
+    }
+
+    private fun Element.isTrickMode(): Boolean =
+        (children("EssentialProperty") + children("SupplementalProperty")).any { it.getAttribute("schemeIdUri") == TRICK_MODE }
+
+    /**
+     * The files a representation is made of. [levels] are the elements that may say so, the nearest
+     * first: the representation, its adaptation set, the period. The nearest one that says anything
+     * decides the form; what it leaves out comes from the same form further out (ISO/IEC 23009-1 5.3.9.1).
+     */
+    private fun segments(levels: List<Element>, id: String, bandwidth: Long, base: String, periodSec: Double, budget: PartBudget): Pair<StreamPart?, List<StreamPart>> {
+        fun all(name: String) = levels.mapNotNull { it.children(name).firstOrNull() }
+        val form = levels.firstNotNullOfOrNull { level -> FORMS.firstOrNull { level.children(it).isNotEmpty() } }
+        return when (form) {
+            "SegmentTemplate" -> fromTemplate(all(form), id, bandwidth, base, periodSec, budget)
+            "SegmentList" -> fromList(all(form), base, periodSec, budget)
+            // A BaseURL only, or a SegmentBase: one file with everything in it, an index too.
+            else -> {
+                budget.take(1)
+                null to listOf(StreamPart(base, periodSec, wholeFile = true))
+            }
+        }
+    }
+
+    /** The first of these elements that has the attribute; empty when none does. */
+    private fun List<Element>.attr(name: String): String = firstNotNullOfOrNull { it.getAttribute(name).ifEmpty { null } }.orEmpty()
+
+    private fun List<Element>.child(name: String): Element? = firstNotNullOfOrNull { it.children(name).firstOrNull() }
+
+    private fun fromTemplate(
+        templates: List<Element>,
+        id: String,
+        bandwidth: Long,
+        base: String,
+        periodSec: Double,
+        budget: PartBudget,
+    ): Pair<StreamPart?, List<StreamPart>> {
+        val startNumber = templates.attr("startNumber").toLongOrNull() ?: 1
+        val media = templates.attr("media").ifEmpty { return null to emptyList() }
+        val init = templates.attr("initialization").takeIf { it.isNotEmpty() }
+            ?.let { resolve(base, expand(it, id, bandwidth, null, null)) }
+            ?.let { StreamPart(it, 0.0) }
+            ?: templates.child("Initialization")?.let { part(it, "sourceURL", "range", base, 0.0) }
+        val entries = timeline(templates, periodSec, budget) ?: run {
+            val timescale = timescale(templates)
+            val d = templates.attr("duration").toDoubleOrNull()?.takeIf { it > 0 }
+            // Neither a timeline nor a duration: one segment is the whole period.
+            val count = if (d == null) 1 else ceil(periodSec * timescale / d).toLong().coerceAtLeast(1)
+            budget.take(count)
+            if (d == null) listOf(0L to periodSec) else List(count.toInt()) { i -> (i * d).toLong() to d / timescale }
+        }
+        val parts = entries.mapIndexedNotNull { i, (time, sec) ->
+            val url = resolve(base, expand(media, id, bandwidth, startNumber + i, time)) ?: return@mapIndexedNotNull null
+            StreamPart(url, sec, sequence = startNumber + i)
+        }
+        return init to parts
+    }
+
+    private fun timescale(levels: List<Element>): Double = levels.attr("timescale").toDoubleOrNull()?.takeIf { it > 0 } ?: 1.0
+
+    /** Each segment of a `SegmentTimeline`: when it starts, in media time, and how long it is in seconds. Null without one. */
+    private fun timeline(levels: List<Element>, periodSec: Double, budget: PartBudget): List<Pair<Long, Double>>? {
+        val segments = levels.child("SegmentTimeline")?.children("S") ?: return null
+        val timescale = timescale(levels)
+        val entries = mutableListOf<Pair<Long, Double>>()
+        // The first segment starts at its t, or at 0 without one (ISO/IEC 23009-1, as players
+        // read it): that is what $Time$ addresses are made of.
+        val firstT = segments.firstOrNull()?.getAttribute("t")?.toLongOrNull()
+        // Where the period starts in media time, for how far an endless repeat runs: the offset
+        // given, or the first t. A recording of a live stream keeps the large clock it had, so
+        // the period ends that far on. Without a first t the timeline itself starts at 0.
+        val periodStart = if (firstT == null) 0L else levels.attr("presentationTimeOffset").toLongOrNull() ?: firstT
+        val end = periodStart + periodSec * timescale
+        var time = firstT ?: 0L
+        for ((idx, s) in segments.withIndex()) {
+            s.getAttribute("t").toLongOrNull()?.let { time = it }
+            val d = s.getAttribute("d").toLongOrNull() ?: continue
+            if (d <= 0) continue
+            val r = s.getAttribute("r").toIntOrNull() ?: 0
+            // ISO/IEC 23009-1 §5.3.9.6: r < 0 repeats until the next <S>'s start time t, or period end if last.
+            val until = segments.getOrNull(idx + 1)?.getAttribute("t")?.toDoubleOrNull() ?: end
+            val times = if (r >= 0) r.toLong() + 1 else ceil((until - time) / d).toLong().coerceAtLeast(1)
+            budget.take(times)
+            repeat(times.toInt()) {
+                entries += time to d / timescale
+                time += d
+            }
+        }
+        return entries
+    }
+
+    private fun fromList(lists: List<Element>, base: String, periodSec: Double, budget: PartBudget): Pair<StreamPart?, List<StreamPart>> {
+        val init = lists.child("Initialization")?.let { part(it, "sourceURL", "range", base, 0.0) }
+        val urls = lists.firstNotNullOfOrNull { l -> l.children("SegmentURL").ifEmpty { null } }.orEmpty()
+        budget.take(urls.size.toLong())
+        val lengths = timeline(lists, periodSec, budget)?.map { it.second }
+        val each = lists.attr("duration").toDoubleOrNull()?.takeIf { it > 0 }?.let { it / timescale(lists) }
+            // Not said: the period shared out evenly is what the size estimate can go by.
+            ?: (periodSec / urls.size.coerceAtLeast(1))
+        val parts = urls.mapIndexedNotNull { i, s -> part(s, "media", "mediaRange", base, lengths?.getOrNull(i) ?: each)?.copy(sequence = i.toLong()) }
+        return init to parts
+    }
+
+    private fun part(e: Element, urlAttr: String, rangeAttr: String, base: String, seconds: Double): StreamPart? {
+        val url = resolve(base, e.getAttribute(urlAttr).ifEmpty { null }) ?: return null
+        val range = e.getAttribute(rangeAttr).split('-')
+        val start = range.getOrNull(0)?.toLongOrNull()
+        val end = range.getOrNull(1)?.toLongOrNull()
+        return if (start != null && end != null && end >= start) StreamPart(url, seconds, offset = start, length = end - start + 1) else StreamPart(url, seconds)
+    }
+
+    /** `$Number%05d$`, `$Time$`, `$RepresentationID$`, `$Bandwidth$` and `$$`. */
+    fun expand(template: String, id: String, bandwidth: Long, number: Long?, time: Long?): String =
+        Regex("""\$\$|\$(RepresentationID|Number|Bandwidth|Time)(%0(\d+)d)?\$""").replace(template) { m ->
+            val width = m.groupValues[3].toIntOrNull() ?: 0
+            fun pad(v: Long) = v.toString().padStart(width, '0')
+            when (m.groupValues[1]) {
+                "" -> "$"
+                "RepresentationID" -> id
+                "Bandwidth" -> pad(bandwidth)
+                "Number" -> pad(number ?: 0)
+                else -> pad(time ?: 0)
+            }
+        }
+
+    /** ISO 8601 duration as seconds: `PT1H2M3.5S`, `P0Y0M0DT10S`. */
+    fun seconds(text: String): Double? {
+        val trimmed = text.trim()
+        val m = Regex("""^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$""").find(trimmed) ?: return null
+        val (y, mo, d, h, min, s) = m.destructured
+        val total = (y.toDoubleOrNull() ?: 0.0) * 365 * 86400 +
+            (mo.toDoubleOrNull() ?: 0.0) * 30 * 86400 +
+            (d.toDoubleOrNull() ?: 0.0) * 86400 +
+            (h.toDoubleOrNull() ?: 0.0) * 3600 +
+            (min.toDoubleOrNull() ?: 0.0) * 60 +
+            (s.toDoubleOrNull() ?: 0.0)
+        return total.takeIf { trimmed.length > 2 }
+    }
+
+    private fun resolve(base: String?, reference: String?): String? {
+        val b = base ?: return null
+        if (reference.isNullOrBlank()) return b
+        return b.toHttpUrlOrNull()?.resolve(reference.trim())?.toString()
+    }
+
+    private fun Element.children(name: String): List<Element> {
+        val out = mutableListOf<Element>()
+        var n: Node? = firstChild
+        while (n != null) {
+            if (n is Element && n.tagName == name) out += n
+            n = n.nextSibling
+        }
+        return out
+    }
+
+    private fun Element.text(): String = textContent.trim()
+
+    private fun Element.hasProtection(): Boolean = children("ContentProtection").isNotEmpty()
+
+    /** The ways a manifest lists its files. */
+    private val FORMS = listOf("SegmentTemplate", "SegmentList", "SegmentBase")
+
+    private const val TRICK_MODE = "http://dashif.org/guidelines/trickmode"
+
+    /**
+     * The most parts a manifest may name over all its qualities and tracks (each costs a few
+     * hundred bytes once listed): sixteen hours in two-second parts and ten qualities are under it.
+     */
+    const val MAX_PARTS = 300_000L
+
+    /** The longest manifest that is read. Real ones are well under a megabyte. */
+    const val MAX_CHARS = 4 * 1024 * 1024
+}

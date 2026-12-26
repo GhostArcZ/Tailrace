@@ -1,0 +1,319 @@
+package com.tailrace.app.ui.torrent
+
+import android.content.Context
+import androidx.core.net.toUri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.tailrace.app.data.db.code
+import com.tailrace.app.data.repository.DownloadRepository
+import com.tailrace.app.data.repository.NewDownloadRequest
+import com.tailrace.app.data.repository.TorrentChoice
+import com.tailrace.app.data.settings.SettingsRepository
+import com.tailrace.app.domain.model.DownloadError
+import com.tailrace.app.domain.model.DuplicateCheck
+import com.tailrace.app.domain.model.FilePriority
+import com.tailrace.app.domain.model.TorrentFile
+import com.tailrace.app.domain.model.MagnetLinks
+import com.tailrace.app.engine.VpnMonitor
+import com.tailrace.app.engine.torrent.MetadataProgress
+import com.tailrace.app.engine.torrent.TorrentInspector
+import com.tailrace.app.engine.torrent.TorrentMeta
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import javax.inject.Inject
+
+/** Where the sheet is: asking peers for the file list, showing it, or unable to read the torrent. */
+sealed interface TorrentPhase {
+    data class Loading(val peers: Int = 0, val waitingForVpn: Boolean = false) : TorrentPhase
+
+    data class Ready(val meta: TorrentMeta) : TorrentPhase
+
+    data class Failed(val error: DownloadError, val detail: String? = null) : TorrentPhase
+}
+
+data class AddTorrentUiState(
+    /** A magnet link, or the name of the `.torrent` file it was read from. */
+    val fromFile: String? = null,
+    val magnet: String? = null,
+    val name: String = "",
+    val phase: TorrentPhase = TorrentPhase.Loading(),
+    /** Each file's priority, by index (Normal unless changed; Don't download leaves it out). */
+    val priorities: Map<Int, FilePriority> = emptyMap(),
+    val folder: String = "",
+    val sequential: Boolean = false,
+    val firstLastFirst: Boolean = false,
+    val wifiOnly: Boolean = false,
+    /** "Only over a VPN" is on and there is none: the torrent will wait. */
+    val waitsForVpn: Boolean = false,
+    /**
+     * The picked folder can't be written by libtorrent itself (no All files access): the torrent
+     * downloads in app storage and is copied there when finished.
+     */
+    val copiedToFolder: Boolean = false,
+    val starting: Boolean = false,
+    /** The same torrent is already one of the downloads: adding it again would fight over its files. */
+    val alreadyAdded: Boolean = false,
+    val notificationPromptShown: Boolean = false,
+) {
+    val meta: TorrentMeta? get() = (phase as? TorrentPhase.Ready)?.meta
+
+    /** The torrent's files, each with the priority picked for it (made once per state: a torrent may have thousands). */
+    val files: List<TorrentFile> by lazy { meta?.files?.map { it.copy(priority = priorities[it.index] ?: FilePriority.NORMAL) }.orEmpty() }
+
+    /** Files to fetch, by index. */
+    val selected: Set<Int> by lazy { files.filter { it.wanted }.mapTo(HashSet()) { it.index } }
+
+    /** A magnet link can be added before its file list arrives (everything is fetched then); a list needs one file ticked. */
+    val canStart: Boolean
+        get() = !starting && !alreadyAdded && when (phase) {
+            is TorrentPhase.Loading -> magnet != null
+            is TorrentPhase.Ready -> selected.isNotEmpty()
+            // No peer sent the list in time: it can still be added, and asked for again while it runs.
+            is TorrentPhase.Failed -> magnet != null && phase.error == DownloadError.TORRENT_NO_METADATA
+        }
+}
+
+sealed interface AddTorrentEvent {
+    /** These files (one, or a folder's) set to [priority]. */
+    data class Priority(val indices: List<Int>, val priority: FilePriority) : AddTorrentEvent
+
+    data object SelectAll : AddTorrentEvent
+
+    data object SelectNone : AddTorrentEvent
+
+    data class Folder(val folder: String) : AddTorrentEvent
+
+    /** Back on screen (from Android's All files access page, maybe): is the folder writable now? */
+    data object CheckFolder : AddTorrentEvent
+
+    data class Sequential(val on: Boolean) : AddTorrentEvent
+
+    data class FirstLastFirst(val on: Boolean) : AddTorrentEvent
+
+    data class WifiOnly(val on: Boolean) : AddTorrentEvent
+
+    data class Start(val at: Instant? = null) : AddTorrentEvent
+
+    data object NotificationPromptShown : AddTorrentEvent
+}
+
+/**
+ * The Add torrent sheet: reads the `.torrent` file, or asks the swarm for a magnet link's file
+ * list, lets the user tick files, then adds the download.
+ */
+@HiltViewModel
+class AddTorrentViewModel @Inject constructor(
+    private val inspector: TorrentInspector,
+    private val repository: DownloadRepository,
+    private val settings: SettingsRepository,
+    private val vpn: VpnMonitor,
+    @param:ApplicationContext private val context: Context,
+    private val partFiles: com.tailrace.app.engine.PartFiles,
+) : ViewModel() {
+    private val _state = MutableStateFlow(AddTorrentUiState())
+    val state: StateFlow<AddTorrentUiState> = _state.asStateFlow()
+
+    private val started = Channel<Long>(Channel.BUFFERED)
+
+    /** The new download's id, once added. */
+    val starts: Flow<Long> = started.receiveAsFlow()
+
+    private var source: String? = null
+    private var loading: Job? = null
+
+    /** Starts over for [link]: a magnet link, or the content URI of a `.torrent` file. Again for the same one does nothing. */
+    fun open(link: String) {
+        if (link == source) return
+        source = link
+        // One that was still being added when its sheet closed isn't this sheet's.
+        while (started.tryReceive().isSuccess) { }
+        loading?.cancel()
+        val magnet = MagnetLinks.find(link)
+        _state.value = AddTorrentUiState(
+            magnet = magnet,
+            fromFile = if (magnet == null) displayName(link) else null,
+            name = magnet?.let { MagnetLinks.displayName(it) ?: MagnetLinks.infoHash(it) }.orEmpty(),
+        )
+        loading = viewModelScope.launch {
+            val defaults = settings.settings.first()
+            _state.update {
+                it.copy(
+                    folder = defaults.defaultFolder,
+                    wifiOnly = defaults.wifiOnlyByDefault,
+                    notificationPromptShown = defaults.notificationPromptShown,
+                )
+            }
+            checkFolder()
+            magnet?.let(MagnetLinks::infoHash)?.let { markIfAdded(it) }
+            launch {
+                combine(vpn.state, settings.settings) { v, s -> s.torrentVpnOnly && !v.connected }.collect { waits ->
+                    _state.update { it.copy(waitsForVpn = waits) }
+                }
+            }
+            if (magnet != null) {
+                inspector.fetch(magnet).collect { progress ->
+                    when (progress) {
+                        is MetadataProgress.Searching -> _state.update { if (it.phase is TorrentPhase.Loading) it.copy(phase = TorrentPhase.Loading(progress.peers)) else it }
+                        MetadataProgress.WaitingForVpn -> _state.update { if (it.phase is TorrentPhase.Loading) it.copy(phase = TorrentPhase.Loading(waitingForVpn = true)) else it }
+                        is MetadataProgress.Found -> ready(progress.meta)
+                        is MetadataProgress.Failed -> _state.update { it.copy(phase = TorrentPhase.Failed(progress.error, progress.detail)) }
+                    }
+                }
+            } else {
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        // A .torrent is kilobytes, a few megabytes at most: anything bigger was picked by mistake.
+                        context.contentResolver.openInputStream(link.toUri())?.use { input ->
+                            val read = input.readNBytesCompat(MAX_TORRENT_BYTES + 1)
+                            if (read.size > MAX_TORRENT_BYTES) throw java.io.IOException("Too big for a .torrent file")
+                            read
+                        }
+                    } ?: throw java.io.IOException("Can't read the file")
+                    ready(inspector.parse(bytes))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(phase = TorrentPhase.Failed(DownloadError.TORRENT_INVALID, e.message)) }
+                }
+            }
+        }
+    }
+
+    /** The sheet went away: stop asking the swarm, and start fresh next time. */
+    fun close() {
+        loading?.cancel()
+        loading = null
+        source = null
+        // The next sheet shows its first frame before [open] runs: not with this torrent in it.
+        _state.value = AddTorrentUiState()
+    }
+
+    /** Whether a download already has the torrent [infoHash] names. */
+    private suspend fun markIfAdded(infoHash: String) {
+        if (DuplicateCheck.hasTorrent(repository.downloads.first(), infoHash)) _state.update { it.copy(alreadyAdded = true) }
+    }
+
+    private suspend fun ready(meta: TorrentMeta) {
+        markIfAdded(meta.infoHash)
+        _state.update { it.copy(phase = TorrentPhase.Ready(meta), name = meta.name, priorities = emptyMap()) }
+    }
+
+    fun onEvent(event: AddTorrentEvent) {
+        when (event) {
+            is AddTorrentEvent.Priority -> _state.update { s -> s.copy(priorities = s.priorities + event.indices.associateWith { event.priority }) }
+            // All: the ones left out come back (at Normal), the rest keep theirs; None: all left out.
+            AddTorrentEvent.SelectAll -> _state.update { s -> s.copy(priorities = s.priorities.filterValues { it != FilePriority.SKIP }) }
+            AddTorrentEvent.SelectNone -> _state.update { s -> s.copy(priorities = s.meta?.files?.associate { it.index to FilePriority.SKIP }.orEmpty()) }
+            is AddTorrentEvent.Folder -> {
+                _state.update { it.copy(folder = event.folder) }
+                checkFolder()
+            }
+            AddTorrentEvent.CheckFolder -> checkFolder()
+            is AddTorrentEvent.Sequential -> _state.update { it.copy(sequential = event.on) }
+            is AddTorrentEvent.FirstLastFirst -> _state.update { it.copy(firstLastFirst = event.on) }
+            is AddTorrentEvent.WifiOnly -> _state.update { it.copy(wifiOnly = event.on) }
+            is AddTorrentEvent.Start -> start(event.at)
+            AddTorrentEvent.NotificationPromptShown -> {
+                _state.update { it.copy(notificationPromptShown = true) }
+                viewModelScope.launch { settings.setNotificationPromptShown() }
+            }
+        }
+    }
+
+    private fun start(at: Instant?) {
+        val s = _state.value
+        if (!s.canStart) return
+        _state.update { it.copy(starting = true) }
+        // The download takes over from here (and the session hands it the torrent).
+        loading?.cancel()
+        val meta = s.meta
+        // The link as given keeps everything it says (trackers, peers); a .torrent file's is made from it.
+        val magnet = s.magnet ?: meta?.magnet ?: return
+        val priorities = meta?.let { prioritiesByIndex(s.files) }
+        viewModelScope.launch {
+            try {
+                val id = repository.enqueue(
+                    NewDownloadRequest(
+                        url = magnet,
+                        fileName = s.name.ifBlank { meta?.infoHash ?: MagnetLinks.infoHash(magnet).orEmpty() },
+                        folder = s.folder,
+                        connections = 1,
+                        wifiOnly = s.wifiOnly,
+                        hashCheck = null,
+                        startAt = at,
+                        torrent = TorrentChoice(
+                            infoHash = meta?.infoHash ?: MagnetLinks.infoHash(magnet).orEmpty(),
+                            meta = meta,
+                            priorities = priorities,
+                            sequential = s.sequential,
+                            firstLastFirst = s.firstLastFirst,
+                        ),
+                    ),
+                )
+                started.send(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Tailrace", "Couldn't add torrent", e)
+                _state.update { it.copy(phase = TorrentPhase.Failed(DownloadError.UNKNOWN, e.message)) }
+            } finally {
+                _state.update { it.copy(starting = false) }
+            }
+        }
+    }
+
+    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (out.size() < limit) {
+            val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun checkFolder() {
+        val folder = _state.value.folder
+        viewModelScope.launch {
+            val copied = folder.isNotEmpty() && withContext(Dispatchers.IO) { !partFiles.torrentWritesInPlace(folder) }
+            _state.update { if (it.folder == folder) it.copy(copiedToFolder = copied) else it }
+        }
+    }
+
+    private companion object {
+        const val MAX_TORRENT_BYTES = 20 * 1024 * 1024
+    }
+
+    private fun displayName(uri: String): String = runCatching {
+        context.contentResolver.query(uri.toUri(), arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.toUri().lastPathSegment.orEmpty()
+}
+
+/**
+ * [files]' priorities as the download keeps them: one character per file index. A v2 or hybrid
+ * torrent has padding files between its own, never shown, so a file's place in the list isn't its
+ * index; the gaps stay Normal (libtorrent fills padding itself).
+ */
+internal fun prioritiesByIndex(files: List<TorrentFile>): String {
+    val byIndex = files.associate { it.index to it.priority }
+    val count = (files.maxOfOrNull { it.index } ?: -1) + 1
+    return String(CharArray(count) { i -> (byIndex[i] ?: FilePriority.NORMAL).code })
+}

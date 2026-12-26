@@ -1,0 +1,223 @@
+package com.tailrace.app.engine
+
+import com.tailrace.app.data.db.DownloadEntity
+import java.io.Closeable
+import java.io.File
+import java.io.FileDescriptor
+import java.io.InputStream
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+
+/** An open part file: written at any offset through [channel]; [fd] for the platform's space and muxer calls. */
+interface PartHandle : Closeable {
+    val channel: FileChannel
+    val fd: FileDescriptor
+
+    /** Grows (or cuts) the file to [bytes]. */
+    fun setLength(bytes: Long)
+}
+
+/** A part that is a plain file. */
+class FilePartHandle(file: File) : PartHandle {
+    private val raf = RandomAccessFile(file.also { it.parentFile?.mkdirs() }, "rw")
+    override val channel: FileChannel get() = raf.channel
+    override val fd: FileDescriptor get() = raf.fd
+
+    override fun setLength(bytes: Long) = raf.setLength(bytes)
+
+    override fun close() = raf.close()
+}
+
+/**
+ * Where a download's data is written. A download is written straight into its destination as
+ * `<name>.part` (a file in the Download folder, or a document in a folder the user picked) and
+ * renamed when it is finished: nothing is copied at the end ("Storage" in ARCHITECTURE.md).
+ */
+interface PartFiles {
+    /**
+     * The download's part, created when it has none yet or the one it had is gone. Returns its
+     * location (a file path or a document URI), which the caller stores with the download.
+     */
+    suspend fun prepare(download: DownloadEntity): String
+
+    /** Opens the part at [location] for writing at any offset. */
+    fun openPart(location: String): PartHandle
+
+    /** The part's size, or null when it is gone. */
+    fun partSize(location: String): Long?
+
+    /**
+     * Data a version before 0.6 kept for this download (a private part file, or a visible one
+     * it remembered outside the database), moved to where it is written now. Returns the new
+     * location, or null when there is none.
+     */
+    suspend fun migrateLegacy(download: DownloadEntity): String? = null
+
+    /** Where the pieces of a streaming download are kept until they are joined; private to the app. */
+    fun streamDir(id: Long): File
+
+    /** Makes sure [totalBytes] fit; throws a non-retryable STORAGE_FULL [TransferException] if not. */
+    fun reserve(part: PartHandle, totalBytes: Long)
+
+    /** Free space available for [folder], including clearable system cache on Android. */
+    fun availableBytes(folder: File): Long = Long.MAX_VALUE
+
+    /** Removes the download's unfinished data: its part and its stream pieces. Never the finished file. */
+    fun delete(download: DownloadEntity)
+
+    /**
+     * Where [publish] will put the finished file, when that can be known before (a file path):
+     * stored first, so a publish interrupted after the rename can tell it is done. Null when the
+     * folder decides the name itself (a picked folder).
+     */
+    fun finalLocation(download: DownloadEntity): String? = null
+
+    /**
+     * Gives the finished part its real name (at [DownloadEntity.finalPath] when one was planned).
+     * Also succeeds when that already happened (the app stopped right after).
+     */
+    fun publish(download: DownloadEntity): Published
+
+    /**
+     * Deletes a finished file. Throws [ConsentRequiredException] when the file exists but the
+     * app may no longer delete it (e.g. after a reinstall) and the user can approve it instead.
+     * With [askUser] false (the user already answered), such a file is reported as left.
+     */
+    fun deleteFinal(path: String, fileName: String = "", askUser: Boolean = true): FileRemoval
+
+    /**
+     * One system request to delete all of [files] (location to file name) at once, for files the
+     * app may no longer delete itself (Android 11+). Null where that isn't possible.
+     */
+    fun deleteRequest(files: List<Pair<String, String>>): Any? = null
+
+    /**
+     * Saves [bytes] as [name] beside the download's part (its subtitles), a free name in the same
+     * folder. Returns where, or null when that isn't possible.
+     */
+    fun writeCompanion(download: DownloadEntity, name: String, mimeType: String, bytes: ByteArray): String? = null
+
+    /** Opens a file for reading: a finished one or a part (a path or a content URI). */
+    fun open(path: String): InputStream
+
+    /**
+     * Where a torrent's data is kept when its destination can't be written by path (a folder
+     * picked with the system picker): app storage, copied out at the end by [exportTorrent].
+     */
+    fun torrentScratch(id: Long): File = streamDir(id).resolveSibling("$id.torrent")
+
+    /**
+     * The folder libtorrent writes the torrent in: its destination (the Download folder or one in
+     * it), where it is written straight away as other torrent apps do, or [torrentScratch] for a
+     * picked folder.
+     */
+    suspend fun torrentDir(download: DownloadEntity): File = torrentScratch(download.id).apply { mkdirs() }
+
+    /** Copies a finished torrent's [content] from [torrentScratch] into a picked folder. Returns where it is. */
+    suspend fun exportTorrent(download: DownloadEntity, content: File): Published = Published(content.path, content.name)
+
+    /**
+     * The copy of a finished torrent made in a picked folder, copied back into [into] (its
+     * [torrentScratch]) with its top folder or file named [rootName], for Check files: libtorrent
+     * reads only files it can open. False when it has no such copy.
+     */
+    suspend fun importTorrent(download: DownloadEntity, into: File, rootName: String): Boolean = false
+
+    /**
+     * Where a copy made in a picked folder ([location], a document) is as a path (on the device's
+     * own storage, in Download or Documents); null when it can only be reached through Android.
+     * Whether its files can be written there is the caller's to check.
+     */
+    fun localCopy(location: String): File? = null
+
+    /**
+     * Where libtorrent writes [download] in its picked folder itself, by path, when it can (see
+     * [torrentDir]); null when the folder isn't a picked one or can't be written by path.
+     */
+    suspend fun mappedTorrentDir(download: DownloadEntity): File? = null
+
+    /**
+     * Where one of a torrent's files is, for opening it: [relative] (its path in the torrent's
+     * folder; null for a torrent of one file) under the content [root] (a path, or the document a
+     * picked folder got). Null when it can't be named (a document of a provider that doesn't
+     * build its ids from paths).
+     */
+    fun torrentFileLocation(root: String, relative: String?): String? =
+        if (root.startsWith("content://")) null else if (relative == null) root else File(root, relative).absolutePath
+
+    /** Whether libtorrent writes a torrent saved to [folder] there itself (else: app storage, then a copy). */
+    fun torrentWritesInPlace(folder: String): Boolean = true
+
+    /**
+     * A torrent written by path into a picked folder with All files access, taken back since:
+     * libtorrent may no longer make files there, and the user is told how to allow it again.
+     */
+    fun lostFolderAccess(download: DownloadEntity): Boolean = false
+
+    /** Whether [dir] is in app storage, where torrents for picked folders wait to be copied out. */
+    fun isTorrentScratch(dir: File): Boolean = false
+
+    /** How another app is given torrent [file] (a path, or a content URI for one in app storage). */
+    fun openableTorrentFile(file: File): String? = file.absolutePath
+
+    /** Lists finished files ([paths]) in Android's media index, once; no folder is walked for them. */
+    fun announceFiles(paths: List<String>) = Unit
+
+    /**
+     * A finished torrent made available: copied out of app storage if it was kept there (a picked
+     * folder) and that didn't happen yet, and anything it kept in app storage removed.
+     */
+    suspend fun publishTorrent(download: DownloadEntity): Published {
+        val path = download.finalPath ?: throw java.io.FileNotFoundException("no files for ${download.fileName}")
+        val scratch = torrentScratch(download.id)
+        val published = if (File(path).startsWith(scratch)) exportTorrent(download, File(path)) else Published(path, File(path).name)
+        scratch.deleteRecursively()
+        // libtorrent's file of pieces shared with skipped files: of no use once it is finished
+        // (a later Check files fetches them again), and not to be left in the user's folder.
+        val hash = download.torrentInfoHash
+        if (hash != null && !path.startsWith("content://")) File(path).parentFile?.let { File(it, ".$hash.parts").delete() }
+        return published
+    }
+
+    /**
+     * Deletes a torrent's files, [relativePaths] in the folder [dir] it was saved in, then the
+     * folders they leave empty (never [dir] itself, nor anything else in it).
+     */
+    fun deleteTorrentFiles(dir: String, relativePaths: List<String>) {
+        val base = File(dir).canonicalFile
+        relativePaths.forEach { relative ->
+            val file = File(base, relative).canonicalFile
+            // Only inside the folder: a path that climbs out of it ("../") is never followed.
+            if (!file.path.startsWith(base.path + File.separator)) return@forEach
+            file.delete()
+            var parent = file.parentFile
+            while (parent != null && parent != base && parent.path.startsWith(base.path + File.separator) && parent.list()?.isEmpty() == true) {
+                parent.delete()
+                parent = parent.parentFile
+            }
+        }
+    }
+
+    /** Deletes the folder (or file) a finished torrent was copied to in a picked folder. */
+    fun deleteTorrentDocument(uri: String) = Unit
+}
+
+/** The sub-folder a new download's part is made in (Settings → Sort into folders); none by default. */
+fun interface FolderRules {
+    suspend fun subFolder(download: DownloadEntity): String?
+
+    companion object {
+        val None = FolderRules { null }
+    }
+}
+
+/** What happened to a finished file when its download was deleted. */
+enum class FileRemoval {
+    DELETED,
+
+    /** Moved or deleted elsewhere already: nothing to do. */
+    ALREADY_GONE,
+
+    /** Still on the device: Android didn't let the app delete it. */
+    LEFT_ON_DEVICE,
+}

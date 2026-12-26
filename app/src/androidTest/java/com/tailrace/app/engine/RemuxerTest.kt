@@ -1,0 +1,453 @@
+package com.tailrace.app.engine
+
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.tailrace.app.engine.android.AndroidRemuxer
+import com.tailrace.app.engine.stream.GrowingFile
+import com.tailrace.app.engine.stream.mux
+import com.tailrace.app.engine.stream.muxFiles
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Proves on a real device that joined HLS pieces become one playable MP4. */
+@RunWith(AndroidJUnit4::class)
+class RemuxerTest {
+    private val assets = InstrumentationRegistry.getInstrumentation().context.assets
+    private val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+
+    private fun join(name: String, vararg assetPaths: String): File {
+        val file = File(dir, name).also { it.delete() }
+        file.outputStream().use { out -> assetPaths.forEach { p -> assets.open("hls/$p").use { it.copyTo(out) } } }
+        return file
+    }
+
+    private fun tracks(file: File): List<String> {
+        val e = MediaExtractor()
+        try {
+            e.setDataSource(file.path)
+            return (0 until e.trackCount).map { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
+        } finally {
+            e.release()
+        }
+    }
+
+    private fun durationMs(file: File): Long {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(file.path)
+            return r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+        } finally {
+            r.release()
+        }
+    }
+
+    /** The audio as an MP4 player reads it: bare AAC frames, one per sample, about a frame length apart. */
+    private fun assertBareAacFrames(out: File, seconds: Double = 6.0) {
+        val e = MediaExtractor()
+        try {
+            e.setDataSource(out.path)
+            val track = (0 until e.trackCount).first { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
+            val rate = e.getTrackFormat(track).getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            e.selectTrack(track)
+            val buffer = java.nio.ByteBuffer.allocate(1 shl 16)
+            var count = 0
+            var first = -1L
+            var last = -1L
+            while (true) {
+                val size = e.readSampleData(buffer, 0)
+                if (size < 0) break
+                // An ADTS header (0xFFF) at the start would mean frames still in their transport wrapper.
+                val b0 = buffer.get(0).toInt() and 0xFF
+                val b1 = buffer.get(1).toInt() and 0xF6
+                assertTrue("sample $count starts with an ADTS header", !(b0 == 0xFF && b1 == 0xF0))
+                assertTrue("sample $count is $size bytes", size < 3000)
+                if (first < 0) first = e.sampleTime
+                last = e.sampleTime
+                count++
+                e.advance()
+            }
+            // About six seconds of 1024-sample frames, one frame per sample.
+            val expected = seconds * rate / 1024
+            assertEquals("audio samples", expected, count.toDouble(), expected * 0.1)
+            val frameUs = 1024_000_000.0 / rate
+            assertEquals("spacing", frameUs, (last - first) / (count - 1).toDouble(), frameUs * 0.05)
+        } finally {
+            e.release()
+        }
+    }
+
+    private fun assertPlayable(out: File, seconds: Double = 6.0) {
+        assertTrue(out.length() > 10_000)
+        val kinds = tracks(out)
+        assertTrue("video in $kinds", kinds.any { it.startsWith("video/") })
+        assertTrue("audio in $kinds", kinds.any { it.startsWith("audio/") })
+        // Six seconds of source, give or take a frame or an audio packet.
+        assertEquals(seconds * 1000, durationMs(out).toDouble(), 600.0 * seconds / 6)
+    }
+
+    @Test
+    fun transportStreamSegmentsBecomeOneMp4() {
+        val ts = join("t.ts", "ts/seg0.ts", "ts/seg1.ts", "ts/seg2.ts")
+        val out = File(dir, "t.mp4")
+        AndroidRemuxer().muxFiles(listOf(ts), out)
+        assertPlayable(out)
+        assertBareAacFrames(out)
+    }
+
+    /** Android 8 can't say how big a sample is: a refused read is tried again with more room. */
+    @Test
+    fun aSampleBiggerThanTheBufferIsStillCopiedWithoutKnowingItsSize() {
+        val ts = join("big8.ts", "ts/seg0.ts", "ts/seg1.ts", "ts/seg2.ts")
+        val out = File(dir, "big8.mp4")
+        AndroidRemuxer(sampleBufferBytes = 256, knowsSampleSize = false).muxFiles(listOf(ts), out)
+        assertPlayable(out)
+        assertBareAacFrames(out)
+
+        val f = join("big8-f.mp4", "fmp4/init.mp4", "fmp4/seg0.m4s", "fmp4/seg1.m4s", "fmp4/seg2.m4s")
+        val outF = File(dir, "big8-f-out.mp4")
+        AndroidRemuxer(sampleBufferBytes = 256, knowsSampleSize = false).muxFiles(listOf(f), outF)
+        assertPlayable(outF)
+        assertBareAacFrames(outF)
+    }
+
+    @Test
+    fun aSampleBiggerThanTheBufferIsStillCopied() {
+        // A buffer far smaller than any picture: what a 4K key frame is to the usual megabyte.
+        val ts = join("big.ts", "ts/seg0.ts", "ts/seg1.ts", "ts/seg2.ts")
+        val out = File(dir, "big.mp4")
+        AndroidRemuxer(sampleBufferBytes = 256).muxFiles(listOf(ts), out)
+        assertPlayable(out)
+        assertBareAacFrames(out)
+
+        val f = join("big-f.mp4", "fmp4/init.mp4", "fmp4/seg0.m4s", "fmp4/seg1.m4s", "fmp4/seg2.m4s")
+        val outF = File(dir, "big-f-out.mp4")
+        AndroidRemuxer(sampleBufferBytes = 256).muxFiles(listOf(f), outF)
+        assertPlayable(outF)
+        assertBareAacFrames(outF)
+    }
+
+    @Test
+    fun fragmentedMp4SegmentsBecomeOneMp4() {
+        val f = join("f.mp4", "fmp4/init.mp4", "fmp4/seg0.m4s", "fmp4/seg1.m4s", "fmp4/seg2.m4s")
+        val out = File(dir, "f-out.mp4")
+        AndroidRemuxer().muxFiles(listOf(f), out)
+        assertPlayable(out)
+        assertBareAacFrames(out)
+    }
+
+    @Test
+    fun separateVideoAndAudioAreCombined() {
+        val v = join("v.ts", "split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts")
+        val a = join("a.ts", "split/audio_seg0.ts", "split/audio_seg1.ts", "split/audio_seg2.ts", "split/audio_seg3.ts")
+        val out = File(dir, "va.mp4")
+        AndroidRemuxer().muxFiles(listOf(v, a), out)
+        assertPlayable(out)
+        assertBareAacFrames(out)
+    }
+
+    @Test
+    fun aSeparateTrackTheMp4CantHoldGivesWayToTheVideosOwnSound() {
+        // The video's file has AAC; the separate track is AC-3, which MP4 files written here can't hold.
+        val video = join("own.ts", "ts/seg0.ts", "ts/seg1.ts", "ts/seg2.ts")
+        val ac3 = join("ac3.ts", "ac3/audio.ts")
+        assumeTrue("the extractor reads AC-3 here", tracks(ac3).any { it == "audio/ac3" })
+        val out = File(dir, "fallback.mp4")
+
+        AndroidRemuxer().muxFiles(listOf(video, ac3), out)
+
+        assertPlayable(out)
+        assertTrue(tracks(out).contains("audio/mp4a-latm"))
+    }
+
+    @Test
+    fun vp9AndOpusBecomeOneWebm() {
+        val v = join("w.webm", "webm/video.webm")
+        val a = join("wa.webm", "webm/audio.webm")
+        val out = File(dir, "out.webm")
+        AndroidRemuxer().muxFiles(listOf(v, a), out)
+        // Matroska's magic bytes, and both tracks in it.
+        assertTrue(out.readBytes().take(4) == listOf(0x1A, 0x45, 0xDF, 0xA3).map { it.toByte() })
+        assertEquals(setOf("video/x-vnd.on2.vp9", "audio/opus"), tracks(out).toSet())
+        assertTrue(durationMs(out) in 2_500..3_500)
+    }
+
+    @Test
+    fun dashVideoAndAudioFilesAreCombined() {
+        val v = join("dv.mp4", "dash/tpl/init-stream0.m4s", "dash/tpl/chunk-stream0-00001.m4s", "dash/tpl/chunk-stream0-00002.m4s", "dash/tpl/chunk-stream0-00003.m4s")
+        val a = join(
+            "da.mp4", "dash/tpl/init-stream1.m4s", "dash/tpl/chunk-stream1-00001.m4s", "dash/tpl/chunk-stream1-00002.m4s",
+            "dash/tpl/chunk-stream1-00003.m4s", "dash/tpl/chunk-stream1-00004.m4s",
+        )
+        val out = File(dir, "dash.mp4")
+        AndroidRemuxer().muxFiles(listOf(v, a), out)
+        assertPlayable(out)
+        assertBareAacFrames(out)
+    }
+
+    @Test
+    fun aSeparateAudioTrackWinsOverSoundTheVideoCarries() {
+        // The video's own sound is six seconds; the chosen audio track is twelve, so they can be told apart.
+        val video = join("mv.ts", "ts/seg0.ts", "ts/seg1.ts", "ts/seg2.ts")
+        val a1 = join("ma1", "split/audio_seg0.ts", "split/audio_seg1.ts", "split/audio_seg2.ts", "split/audio_seg3.ts")
+        val a2 = join("ma2", "split/audio_seg0.ts", "split/audio_seg1.ts", "split/audio_seg2.ts", "split/audio_seg3.ts")
+        val out = File(dir, "muxed-plus-audio.mp4")
+        AndroidRemuxer().mux(listOf(listOf(video), listOf(a1, a2)), out)
+        val kinds = tracks(out)
+        assertEquals("one video and one audio track in $kinds", 2, kinds.size)
+        assertBareAacFrames(out, seconds = 12.0)
+    }
+
+    private val first = arrayOf("ts/seg0.ts", "ts/seg1.ts", "ts/seg2.ts")
+    private val shifted = arrayOf("disc/seg0.ts", "disc/seg1.ts", "disc/seg2.ts")
+
+    @Test
+    fun aStreamWhoseClockJumpsForwardIsPutEndToEnd() {
+        val a = join("ja", *first)
+        val b = join("jb", *shifted)
+        val out = File(dir, "jump-forward.mp4")
+        AndroidRemuxer().mux(listOf(listOf(a, b)), out)
+        // Twelve seconds, not a hundred and six with a frozen picture in between.
+        assertPlayable(out, seconds = 12.0)
+        assertBareAacFrames(out, seconds = 12.0)
+    }
+
+    @Test
+    fun aStreamWhoseClockJumpsBackwardIsPutEndToEnd() {
+        val a = join("ja2", *shifted)
+        val b = join("jb2", *first)
+        val out = File(dir, "jump-back.mp4")
+        AndroidRemuxer().mux(listOf(listOf(a, b)), out)
+        assertPlayable(out, seconds = 12.0)
+        assertBareAacFrames(out, seconds = 12.0)
+    }
+
+    @Test
+    fun separateTracksEachWithADiscontinuityStayInStep() {
+        val v1 = join("sv1", "split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts")
+        val v2 = join("sv2", "split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts")
+        val a1 = join("sa1", "split/audio_seg0.ts", "split/audio_seg1.ts", "split/audio_seg2.ts", "split/audio_seg3.ts")
+        val a2 = join("sa2", "split/audio_seg0.ts", "split/audio_seg1.ts", "split/audio_seg2.ts", "split/audio_seg3.ts")
+        val out = File(dir, "tracks-disc.mp4")
+        AndroidRemuxer().mux(listOf(listOf(v1, v2), listOf(a1, a2)), out)
+        assertPlayable(out, seconds = 12.0)
+    }
+
+    @Test
+    fun aLaterFileWithoutTheFirstOnesTracksFailsInsteadOfDroppingThem() {
+        val both = join("ob", *first)
+        val videoOnly = join("ov", "split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts")
+        val out = File(dir, "mismatch.mp4")
+        try {
+            AndroidRemuxer().mux(listOf(listOf(both, videoOnly)), out)
+            org.junit.Assert.fail("the second file has no audio")
+        } catch (e: java.io.IOException) {
+            assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("audio"))
+        }
+    }
+
+    /** The sound breaks off on its own reading thread, with the picture's still busy: a failure, not a wait for good. */
+    @Test(timeout = 60_000)
+    fun aFailureInOneOfTwoInputsReachesTheCaller() {
+        val v = join("v2.ts", "split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts")
+        val a = join("a2.ts", "split/audio_seg0.ts")
+        val out = File(dir, "broken.mp4")
+        try {
+            AndroidRemuxer().mux(listOf(listOf(v), listOf(a, v)), out)
+            org.junit.Assert.fail("the sound's second file has no sound")
+        } catch (e: java.io.IOException) {
+            assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("audio"))
+        }
+        assertTrue("nothing goes on reading", Thread.getAllStackTraces().keys.none { it.name == "Tailrace-demux" })
+    }
+
+    /**
+     * Pieces whose sound overlaps by half a second at the join, as in a badly stitched ad break:
+     * the MP4 writer refuses sound that goes back in time, so the overlap is left out instead of
+     * the whole video failing (it used to be saved as .ts).
+     */
+    @Test
+    fun soundThatOverlapsAtAJoinIsTrimmed() {
+        val ts = join("overlap.ts", "overlap/seg0.ts", "overlap/seg1.ts")
+        val out = File(dir, "overlap.mp4")
+        AndroidRemuxer().muxFiles(listOf(ts), out)
+        assertPlayable(out, seconds = 4.0)
+        val e = MediaExtractor()
+        try {
+            e.setDataSource(out.path)
+            val track = (0 until e.trackCount).first { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
+            e.selectTrack(track)
+            var last = -1L
+            var count = 0
+            while (e.sampleTrackIndex >= 0) {
+                assertTrue("audio sample $count at ${e.sampleTime} after $last", e.sampleTime > last)
+                last = e.sampleTime
+                count++
+                e.advance()
+            }
+            // About 3.5 s of 1024-sample frames at 44.1 kHz: the half second of overlap is gone.
+            assertEquals(3.5 * 44100 / 1024, count.toDouble(), 8.0)
+        } finally {
+            e.release()
+        }
+    }
+
+    /**
+     * Pieces whose clocks each start over with no discontinuity tag (a server that cuts every piece
+     * on its own): written as they came, the pictures of a piece land on those of the one before
+     * and the video plays at a fraction of its frame rate.
+     */
+    @Test
+    fun piecesWhoseClocksEachStartOverKeepTheirFrameRate() {
+        val ts = join("reset.ts", "reset/seg0.ts", "reset/seg1.ts", "reset/seg2.ts")
+        val out = File(dir, "reset.mp4")
+        AndroidRemuxer().muxFiles(listOf(ts), out)
+        // The platform's transport stream reader drops the unfinished last packet before a restart
+        // of the clock: a frame and a fraction of a second of sound per piece, so no exact counts.
+        assertPlayable(out, seconds = 6.0)
+        fun times(kind: String): List<Long> {
+            val e = MediaExtractor()
+            try {
+                e.setDataSource(out.path)
+                val track = (0 until e.trackCount).first { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith(kind) }
+                e.selectTrack(track)
+                val result = ArrayList<Long>()
+                while (e.sampleTrackIndex >= 0) {
+                    result += e.sampleTime
+                    e.advance()
+                }
+                return result
+            } finally {
+                e.release()
+            }
+        }
+        val video = times("video/")
+        assertEquals("frames", 180.0, video.size.toDouble(), 5.0)
+        // Every picture has a time of its own, about a frame (33 ms) from the next, from start to end.
+        val gaps = video.sorted().zipWithNext { a, b -> b - a }
+        assertTrue("largest gap ${gaps.max()} us", gaps.max() < 80_000)
+        assertTrue("smallest gap ${gaps.min()} us", gaps.min() > 25_000)
+        val audio = times("audio/")
+        assertTrue("audio goes forward", audio.zipWithNext().all { (a, b) -> b > a })
+        assertTrue("audio covers the video: ${audio.last()} us", audio.last() > 5_500_000)
+    }
+
+    /** Every sample of [file]: its track's type, time, size and flags. */
+    private fun samples(file: File): List<String> {
+        val e = MediaExtractor()
+        try {
+            e.setDataSource(file.path)
+            val mimes = (0 until e.trackCount).map { e.selectTrack(it); e.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
+            val buffer = java.nio.ByteBuffer.allocate(1 shl 20)
+            val result = ArrayList<String>()
+            while (true) {
+                val size = e.readSampleData(buffer, 0)
+                if (size < 0) return result
+                val hash = java.util.zip.CRC32().apply { update(buffer.array(), 0, size) }.value
+                result += "${mimes[e.sampleTrackIndex]} ${e.sampleTime} $size ${e.sampleFlags} $hash"
+                e.advance()
+            }
+        } finally {
+            e.release()
+        }
+    }
+
+    /**
+     * Combines [inputs] while they are written, a piece every few milliseconds, and expects the very
+     * samples that combining the finished files gives.
+     */
+    private fun assertGrowingIsTheSame(name: String, inputs: List<List<File>>) {
+        val whole = File(dir, "$name-whole")
+        AndroidRemuxer().mux(inputs, whole)
+        val copies = inputs.map { files -> files.map { File(dir, "$name-${it.name}.growing").also(File::delete) } }
+        val growing = copies.map { files -> files.map { GrowingFile(it) } }
+        val writer = kotlin.concurrent.thread {
+            for ((source, i) in inputs.flatMapIndexed { k, files -> files.mapIndexed { r, f -> f to (k to r) } }.sortedBy { it.second.second }) {
+                val (k, r) = i
+                val bytes = source.readBytes()
+                copies[k][r].outputStream().use { out ->
+                    val step = (bytes.size / 20).coerceAtLeast(1)
+                    for (from in bytes.indices step step) {
+                        val n = minOf(step, bytes.size - from)
+                        out.write(bytes, from, n)
+                        growing[k][r].grew((from + n).toLong(), complete = false)
+                        Thread.sleep(5)
+                    }
+                }
+                growing[k][r].grew(bytes.size.toLong(), complete = true)
+            }
+        }
+        val live = File(dir, "$name-live")
+        java.io.RandomAccessFile(live, "rw").use { out ->
+            out.setLength(0)
+            assertTrue(AndroidRemuxer().muxGrowing(growing, out.fd))
+        }
+        writer.join()
+        assertTrue("$name was read to its end", growing.all { files -> files.all { it.isReadThrough && !it.isStopped } })
+        val expected = samples(whole)
+        assertTrue("$name has samples", expected.size > 50)
+        assertEquals(name, expected, samples(live))
+    }
+
+    @Test
+    fun aTransportStreamCombinedWhileItGrowsIsTheSame() =
+        assertGrowingIsTheSame("g-ts", listOf(listOf(join("g1.ts", "ts/seg0.ts", "ts/seg1.ts", "ts/seg2.ts"))))
+
+    @Test
+    fun aFragmentedMp4CombinedWhileItGrowsIsTheSame() =
+        assertGrowingIsTheSame("g-f", listOf(listOf(join("g2.mp4", "fmp4/init.mp4", "fmp4/seg0.m4s", "fmp4/seg1.m4s", "fmp4/seg2.m4s"))))
+
+    @Test
+    fun separateTracksCombinedWhileTheyGrowAreTheSame() = assertGrowingIsTheSame(
+        "g-va",
+        listOf(
+            listOf(join("g3v.ts", "split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts")),
+            listOf(join("g3a.ts", "split/audio_seg0.ts", "split/audio_seg1.ts", "split/audio_seg2.ts", "split/audio_seg3.ts")),
+        ),
+    )
+
+    @Test
+    fun runsOfAnotherTimelineCombinedWhileTheyGrowAreTheSame() =
+        assertGrowingIsTheSame("g-disc", listOf(listOf(join("g4a.ts", *first), join("g4b.ts", *shifted))))
+
+    @Test
+    fun piecesWhoseClocksStartOverCombinedWhileTheyGrowAreTheSame() =
+        assertGrowingIsTheSame("g-reset", listOf(listOf(join("g5.ts", "reset/seg0.ts", "reset/seg1.ts", "reset/seg2.ts"))))
+
+    @Test
+    fun aDashFileCombinedWhileItGrowsIsTheSame() = assertGrowingIsTheSame(
+        "g-dash",
+        listOf(listOf(join("g6v.mp4", "dash/single/manifest-stream0.mp4")), listOf(join("g6a.mp4", "dash/single/manifest-stream1.mp4"))),
+    )
+
+    @Test
+    fun aWebmCombinedWhileItGrowsIsTheSame() =
+        assertGrowingIsTheSame("g-webm", listOf(listOf(join("g7v.webm", "webm/video.webm")), listOf(join("g7a.webm", "webm/audio.webm"))))
+
+    /** A pause closes the files: whoever waits for more is let go at once. */
+    @Test
+    fun combiningAGrowingFileCanBeStopped() {
+        val source = join("g8.ts", "ts/seg0.ts", "ts/seg1.ts").readBytes()
+        val file = File(dir, "g8.growing").also { it.writeBytes(source) }
+        val growing = GrowingFile(file)
+        growing.grew(source.size.toLong(), complete = false)
+        var result: Result<Boolean>? = null
+        val muxing = kotlin.concurrent.thread {
+            java.io.RandomAccessFile(File(dir, "g8-live"), "rw").use { out ->
+                result = runCatching { AndroidRemuxer().muxGrowing(listOf(listOf(growing)), out.fd) }
+            }
+        }
+        Thread.sleep(3_000)
+        assertTrue("it waits for more", muxing.isAlive)
+        growing.close()
+        muxing.join(10_000)
+        assertTrue("stopped", !muxing.isAlive)
+        assertTrue("and says so: $result", result!!.isFailure || growing.isStopped)
+    }
+}

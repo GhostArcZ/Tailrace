@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain file paths handed to other apps: Android 8–9 public downloads and the app-storage fallback. -->
+<paths>
+    <external-path name="shared" path="Download/" />
+    <!-- Torrents written straight into a picked folder in Documents. -->
+    <external-path name="documents" path="Documents/" />
+    <external-files-path name="app_downloads" path="Download/" />
+    <!-- Torrents written straight into any picked folder (All files access): the phone's storage,
+         and other volumes (an SD card) under /storage. The longest matching root wins, so the
+         ones above keep their links. -->
+    <external-path name="storage" path="." />
+    <root-path name="volumes" path="/storage/" />
+</paths>

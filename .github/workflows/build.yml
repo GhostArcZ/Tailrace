@@ -1,0 +1,65 @@
+name: Build and test
+
+# Builds the app and runs the JVM unit tests. No signing: the release key stays
+# on the developer's computer, so the release APK built here is unsigned.
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      # The same JDK major the project is built with locally.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # compileSdk is 37.1 (Compose 1.13), which the runner image may not have yet.
+      - name: Install Android SDK platform 37.1
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
+      # Android lint: any error fails the build (warnings are in the report).
+      - name: Lint
+        run: ./gradlew :app:lintDebug
+
+      - name: Build debug and release APKs
+        run: ./gradlew :app:assembleDebug :app:assembleRelease
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: tailrace-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 5
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.html
+          retention-days: 5

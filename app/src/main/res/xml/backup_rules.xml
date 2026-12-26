@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 11 and older. Settings are backed up; the download list is not.
+  A restored list would point at files this install doesn't own, which Android
+  then won't let the app delete ("Storage" in ARCHITECTURE.md). Unfinished download data
+  and files kept in app storage go with the list. The Browser tab's WebView data
+  (cookies, site storage, cache) stays on this device too.
+-->
+<full-backup-content>
+    <exclude domain="database" path="." />
+    <exclude domain="external" path="." />
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="sharedpref" path="visible_parts.xml" />
+    <exclude domain="file" path="torrents" />
+    <exclude domain="file" path="datastore/proxy.preferences_pb" />
+    <exclude domain="file" path="datastore/auto_backup.preferences_pb" />
+</full-backup-content>

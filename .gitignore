@@ -1,0 +1,30 @@
+# Gradle / build
+.gradle/
+build/
+**/build/
+.kotlin/
+local.properties
+captures/
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Signing
+*.jks
+*.keystore
+
+# Other
+*.hprof
+*.pass
+.cxx/
+
+# Design reference (kept locally, not in the repo)
+File Downloader App Design.pdf
+
+# Local agent instructions (kept locally, not in the repo)
+AGENTS.md
+.agents/

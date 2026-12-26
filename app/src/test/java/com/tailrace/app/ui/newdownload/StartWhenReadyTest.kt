@@ -1,0 +1,113 @@
+package com.tailrace.app.ui.newdownload
+
+import android.app.Application
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.tailrace.app.data.network.PagePictures
+import com.tailrace.app.data.network.ProxyRouting
+import com.tailrace.app.data.repository.LinkProber
+import com.tailrace.app.data.repository.PickedVideos
+import com.tailrace.app.data.repository.ProbeOutcome
+import com.tailrace.app.data.repository.ProbeResult
+import com.tailrace.app.data.settings.SettingsRepository
+import com.tailrace.app.domain.model.BrowserSession
+import com.tailrace.app.domain.model.FileCategory
+import com.tailrace.app.engine.http.ChecksumLookup
+import com.tailrace.app.engine.torrent.TorrentFileFetcher
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** The copied link's button and shared links that start right away: only a file does, and only untouched. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class)
+class StartWhenReadyTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val settings by lazy { SettingsRepository(PreferenceDataStoreFactory.create(scope = scope) { File(temp.root, "s.preferences_pb") }) }
+    private var mime = "application/zip"
+    private var answer: CompletableDeferred<Unit>? = null
+
+    private val prober = object : LinkProber {
+        override suspend fun probe(url: String, session: BrowserSession?): ProbeOutcome {
+            answer?.await()
+            return ProbeOutcome.Success(ProbeResult(url, url.substringAfterLast('/'), FileCategory.OTHER, mime, 1_000, true, null, null))
+        }
+    }
+
+    // Nothing answers on this port, so no checksum is found beside the file.
+    private val link = "http://127.0.0.1:1/file.zip"
+
+    private val viewModel by lazy {
+        NewDownloadViewModel(
+            prober,
+            BatchDownloadViewModelTest.RecordingRepository(),
+            settings,
+            ChecksumLookup(OkHttpClient()),
+            TorrentFileFetcher(RuntimeEnvironment.getApplication(), OkHttpClient(), ProxyRouting()),
+            PickedVideos(),
+            PagePictures(OkHttpClient()),
+        )
+    }
+
+    @Before
+    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+        scope.cancel()
+    }
+
+    private suspend fun effect() = withTimeoutOrNull(2_000) { viewModel.effects.first() }
+
+    @Test
+    fun aFileStartsOnceItIsChecked() = runBlocking {
+        viewModel.open("1", link, startWhenReady = true)
+        assertEquals(NewDownloadEffect.StartNow, effect())
+        assertEquals("file.zip", viewModel.state.value.fileName)
+    }
+
+    @Test
+    fun withoutBeingAskedNothingStarts() = runBlocking {
+        viewModel.open("1", link)
+        assertNull(effect())
+    }
+
+    @Test
+    fun aWebPageIsLookedAtFirst() = runBlocking {
+        mime = "text/html; charset=utf-8"
+        viewModel.open("1", link, startWhenReady = true)
+        assertNull(effect())
+    }
+
+    @Test
+    fun aChangeInTheFormLeavesItToTheButton() = runBlocking {
+        answer = CompletableDeferred()
+        viewModel.open("1", link, startWhenReady = true)
+        viewModel.onEvent(NewDownloadEvent.WifiOnlyChanged(true))
+        answer?.complete(Unit)
+        assertNull(effect())
+    }
+}

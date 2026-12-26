@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window and launcher colors only; Compose UI colors live in ui/theme/Color.kt. -->
+    <color name="launcher_tile">#141B2E</color>
+    <color name="launcher_glyph">#C4FFF5</color>
+    <color name="window_background">#F5FAF8</color>
+</resources>

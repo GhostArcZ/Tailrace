@@ -1,0 +1,162 @@
+package com.tailrace.app.ui.browser
+
+import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * What the page's own script hook saw: an answer the page got from fetch or XHR, or an address
+ * inside one. [page]: the frame that asked (the referrer its requests carry).
+ */
+data class PageReport(
+    val kind: Kind,
+    val url: String,
+    val page: String?,
+    /** For [Kind.MEDIA]: the answer's type, length, status, and whether a byte range was asked for. */
+    val type: String? = null,
+    val length: Long? = null,
+    val status: Int = 0,
+    val ranged: Boolean = false,
+) {
+    enum class Kind {
+        /** A stream's playlist, by its type or its first bytes, whatever its address. */
+        MANIFEST,
+
+        /** A video or audio answer (a file, or a piece of one). */
+        MEDIA,
+
+        /** A media address inside a JSON or text answer (a player's settings, an API's answer). */
+        LINK,
+
+        /** A video of the page, or of a frame in it, began to play: its address, or its frame's when a script feeds it. */
+        PLAYING,
+    }
+
+    companion object {
+        private const val MAX_MESSAGE = 8192
+
+        /** The hook's message (a JSON object), or null for anything else. */
+        fun parse(message: String?): PageReport? {
+            if (message == null || message.length > MAX_MESSAGE) return null
+            return try {
+                val obj = Json.parseToJsonElement(message) as? JsonObject ?: return null
+                fun text(name: String) = (obj[name] as? JsonPrimitive)?.contentOrNull
+                val url = text("u")?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return null
+                val kind = when (text("k")) {
+                    "m" -> Kind.MANIFEST
+                    "v" -> Kind.MEDIA
+                    "u" -> Kind.LINK
+                    "p" -> Kind.PLAYING
+                    else -> return null
+                }
+                PageReport(
+                    kind = kind,
+                    url = url,
+                    page = text("p")?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) },
+                    type = text("t")?.takeIf { it.isNotEmpty() },
+                    length = text("n")?.toDoubleOrNull()?.toLong()?.takeIf { it >= 0 },
+                    status = text("s")?.toDoubleOrNull()?.toInt() ?: 0,
+                    ranged = text("r") == "1",
+                )
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+}
+
+/**
+ * The page's side of finding its videos. A player such as hls.js or dash.js fetches its playlist
+ * and pieces with fetch or XHR, often from addresses that say nothing ("/api/stream/42"); only the
+ * answers show what they are, and a request (all the WebView reports) has no answer. A script that
+ * runs at document start in every frame wraps fetch and XHR and reports, through a web message
+ * listener:
+ * - a playlist: an answer typed as one, or whose first bytes are `#EXTM3U` / `<MPD`;
+ * - a video or audio answer, with its type, length and status, and whether it was a byte range
+ *   (a piece of a stream is small and whole; a part of a file is a range);
+ * - media addresses inside a JSON or text answer (a player's settings, an API's answer), as yt-dlp
+ *   finds them in a page;
+ * - a `<video>` that begins to play, so a player in another site's frame, which the page's scan
+ *   can't look into, is known to have played.
+ * Media answers are never read (their headers say enough); text ones only when small, and at most
+ * their first 2 MB (an answer of unknown length can be a stream that never ends, which a copy read
+ * to its end would keep in memory); a stream of events (server-sent, NDJSON) not at all. The page
+ * sees no difference. Where the WebView lacks either feature nothing is installed, and requests
+ * and the page's scan still find what they can.
+ */
+object StreamHook {
+    private const val CHANNEL = "tailraceStreams"
+
+    /** Installs the hook on [view] before it loads anything; [onReport] gets what it saw (main thread). */
+    fun install(view: WebView, onReport: (PageReport) -> Unit) {
+        // Both or neither: a script that reports to no listener would be work for nothing.
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            runCatching {
+                WebViewCompat.addWebMessageListener(view, CHANNEL, setOf("*")) { _, message, _, _, _ ->
+                    PageReport.parse(message.data)?.let(onReport)
+                }
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    WebViewCompat.addDocumentStartJavaScript(view, SCRIPT, setOf("*"))
+                }
+            }
+        }
+    }
+
+    /** The page side: see the class comment. Reports each thing once per frame. */
+    internal const val SCRIPT = """(function(){
+if(window.__tailraceHook)return;window.__tailraceHook=true;
+var port=window.tailraceStreams;if(!port)return;var seen={},count=0;
+function abs(u){try{return new URL(u,location.href).href;}catch(e){return null;}}
+function post(k,u,o){u=abs(u);if(!u||!/^https?:/.test(u)||u.length>4000)return;var id=k+u;if(seen[id]||count>2000)return;seen[id]=1;count++;
+o=o||{};o.k=k;o.u=u;o.p=location.href;try{port.postMessage(JSON.stringify(o));}catch(e){}}
+function typed(t){return /mpegurl|dash\+xml/i.test(t||'');}
+function media(t){return /^(video|audio)\//i.test(t||'');}
+var MEXT=/\.(mp4|webm|mkv|mov|m4v|m4a|mp3|aac|ogg|oga|ogv|opus|flac|ts|m4s)(\?|#|$)/i;
+function generic(t){return !t||/octet-stream/i.test(t);}
+function texty(t){return !t||/^(text\/|application\/(octet-stream|xml|json|javascript|x-javascript|ld\+json|vnd\.[^;]*json)|binary\/octet-stream)/i.test(t);}
+function looks(s){s=(s||'').replace(/^\uFEFF/,'').replace(/^\s+/,'');
+return s.indexOf('#EXTM3U')===0||(s.charAt(0)==='<'&&s.slice(0,4000).indexOf('<MPD')>=0);}
+var LINKS=/https?:(?:\\?\/){2}[^"'\s<>]+?\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:\?[^"'\s<>]*)?(?=["'\s<>,\]}]|$)/gi;
+function scan(t){if(!/m3u8|\.mpd|\.mp4|\.webm|\.m4v|\.mov/i.test(t))return;LINKS.lastIndex=0;var m,n=0;
+while((m=LINKS.exec(t))&&n<30){n++;post('u',m[0].replace(/\\\//g,'/').replace(/\\u0026/gi,'&'));}}
+var LIMIT=2000000;
+function answered(u,status,ct,len,ranged,text){
+if(!u)return;var n=parseInt(len||'-1',10);
+if(typed(ct)){post('m',u);return;}
+if(media(ct)||(generic(ct)&&MEXT.test(u))){post('v',u,{t:ct||'',n:isNaN(n)?-1:n,s:status,r:(ranged||status===206)?1:0});return;}
+if(!texty(ct)||n>LIMIT||/event-stream|ndjson|jsonl|jsonlines/i.test(ct||''))return;if(n<0&&!/json|text|javascript|xml|mpegurl/i.test(ct||''))return;
+text(function(t){if(!t)return;t=t.slice(0,LIMIT);if(looks(t.slice(0,4096)))post('m',u);else scan(t);});}
+function hasRange(h){try{if(!h)return false;if(typeof h.get==='function')return !!h.get('range');
+if(Array.isArray(h))return h.some(function(x){return /^range$/i.test(x[0]);});
+for(var k in h)if(/^range$/i.test(k))return true;}catch(e){}return false;}
+function capped(c,done){var b=c.body;if(!b||!b.getReader){c.text().then(done,function(){});return;}
+var rd=b.getReader(),dec=new TextDecoder(),out='',n=0;
+function pump(){rd.read().then(function(x){if(x.done){done(out+dec.decode());return;}n+=x.value.length;out+=dec.decode(x.value,{stream:true});
+if(n>=LIMIT){rd.cancel().catch(function(){});done(out);return;}pump();},function(){});}pump();}
+document.addEventListener('playing',function(e){try{var v=e.target;if(!v||!v.videoWidth||count>2000)return;
+var u=v.currentSrc||'';if(!/^https?:/.test(u))u=location.href;if(!/^https?:/.test(u)||u.length>4000)return;
+count++;port.postMessage(JSON.stringify({k:'p',u:u,p:location.href}));}catch(x){}},true);
+var f=window.fetch;
+if(f){window.fetch=function(input,init){var p=f.apply(this,arguments);
+var ranged=hasRange(init&&init.headers)||hasRange(input&&input.headers);
+p.then(function(r){try{answered(r.url,r.status,r.headers.get('content-type'),r.headers.get('content-length'),ranged,
+function(done){capped(r.clone(),done);});}catch(e){}},function(){});return p;};}
+var X=window.XMLHttpRequest&&XMLHttpRequest.prototype;
+if(X){var open=X.open,send=X.send,setH=X.setRequestHeader;
+X.open=function(m,u){this.__dtUrl=u;this.__dtRange=false;return open.apply(this,arguments);};
+X.setRequestHeader=function(n){if(/^range$/i.test(n))this.__dtRange=true;return setH.apply(this,arguments);};
+X.send=function(){var x=this;x.addEventListener('load',function(){try{
+var ct=x.getResponseHeader('content-type'),u=x.responseURL||x.__dtUrl;
+answered(u,x.status,ct,x.getResponseHeader('content-length'),x.__dtRange,function(done){var t=x.responseType;
+if(t===''||t==='text')done(x.responseText||'');
+else if(t==='json'){try{done(JSON.stringify(x.response));}catch(e){}}
+else if(t==='arraybuffer'&&x.response){var b=new Uint8Array(x.response,0,Math.min(4096,x.response.byteLength)),s='';
+for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);if(looks(s))post('m',u);}});
+}catch(e){}},{once:true});return send.apply(this,arguments);};}
+})();"""
+}

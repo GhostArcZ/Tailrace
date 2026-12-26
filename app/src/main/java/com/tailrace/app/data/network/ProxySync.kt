@@ -1,0 +1,169 @@
+package com.tailrace.app.data.network
+
+import android.annotation.SuppressLint
+import android.util.Log
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
+import com.tailrace.app.data.adblock.AdBlocker
+import com.tailrace.app.data.settings.SettingsRepository
+import com.tailrace.app.di.ApplicationScope
+import com.tailrace.app.domain.model.ProxySettings
+import com.tailrace.app.domain.model.ProxyType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.util.concurrent.Executor
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Applies Settings → Network → Proxy wherever the app connects: the app's OkHttp clients (downloads,
+ * streams, link checks, the ad blocker) through [ProxyRouting], and the Browser tab's WebView
+ * through [ProxyController] (by way of [BrowserRelay] whenever the Browser's proxy requires
+ * authentication, HTTP or SOCKS5). Torrents read the setting themselves (TorrentSession).
+ */
+@Singleton
+class ProxySync @Inject constructor(
+    private val settings: SettingsRepository,
+    private val routing: ProxyRouting,
+    private val client: OkHttpClient,
+    private val adBlocker: AdBlocker,
+    private val relay: BrowserRelay,
+    @param:ApplicationScope private val scope: CoroutineScope,
+) {
+    /** Whether the WebView is under an override now, so turning the proxy off clears it once. */
+    private var browserOverridden = false
+
+    fun start() {
+        routing.install()
+        routing.expectSettings()
+        scope.launch {
+            settings.migrateProxySettings()
+            var browserInitialized = false
+            var lastBrowserKey: BrowserProxyKey? = null
+            settings.settings.map { it.proxy }.distinctUntilChanged().collect { proxy ->
+                routing.update(proxy)
+                // Connections that went out the old way end now; the next request makes a new one.
+                routing.closeOutdated()
+                client.connectionPool.evictAll()
+                adBlocker.evictConnections()
+                val nextBrowserKey = browserProxyKey(proxy)
+                if (!browserInitialized || nextBrowserKey != lastBrowserKey) {
+                    browserInitialized = true
+                    lastBrowserKey = nextBrowserKey
+                    // Any authenticated Browser proxy (HTTP or SOCKS5) goes through the local relay so
+                    // upstream credentials never touch onReceivedHttpAuthRequest and ServiceWorkers work.
+                    val relayed = proxy.appliesToBrowser() && proxy.auth
+                    val relayAt = if (relayed) {
+                        runCatching { relay.open(proxy) }.onFailure { Log.w(TAG, "No relay for the Browser", it) }.getOrDefault(NOWHERE)
+                    } else {
+                        null
+                    }
+                    withContext(Dispatchers.Main) { applyToBrowser(proxy, relayAt) }
+                    if (!relayed) relay.close()
+                }
+            }
+        }
+    }
+
+    @SuppressLint("RequiresFeature") // PROXY_OVERRIDE is checked immediately before ProxyController.getInstance()
+    private fun applyToBrowser(proxy: ProxySettings, relayAt: String?) {
+        val proxied = proxy.appliesToBrowser()
+        // Asking the WebView anything loads it (a good part of the app's start): not when there is nothing to tell it.
+        if (!proxied && !browserOverridden) {
+            routing.markBrowserProxyApplied(proxied = false)
+            return
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            routing.markBrowserProxyApplied(proxied)
+            return
+        }
+        val controller = runCatching { ProxyController.getInstance() }.getOrNull()
+        if (controller == null) {
+            routing.markBrowserProxyApplied(proxied)
+            return
+        }
+        val rule = browserRule(proxy, relayAt)
+        try {
+            if (rule != null) {
+                val config = ProxyConfig.Builder().addProxyRule(rule).removeImplicitRules().build()
+                controller.setProxyOverride(config, Direct) {
+                    routing.markBrowserProxyApplied(proxied = true)
+                }
+                browserOverridden = true
+            } else if (browserOverridden) {
+                controller.clearProxyOverride(Direct) {
+                    routing.markBrowserProxyApplied(proxied = false)
+                }
+                browserOverridden = false
+            }
+        } catch (e: Exception) {
+            // An address the WebView turns down: fail closed rather than falling back to direct connections.
+            Log.w(TAG, "Proxy override refused", e)
+            if (rule != null) {
+                val blocked = runCatching {
+                    val dead = ProxyConfig.Builder().addProxyRule("http://$NOWHERE").removeImplicitRules().build()
+                    controller.setProxyOverride(dead, Direct) {
+                        routing.markBrowserProxyApplied(proxied = true)
+                    }
+                }.isSuccess
+                if (blocked) browserOverridden = true
+                if (!blocked) routing.markBrowserProxyApplied(proxied = true)
+            } else {
+                routing.markBrowserProxyApplied(proxied = browserOverridden)
+            }
+        }
+    }
+
+    internal data class BrowserProxyKey(
+        val type: ProxyType,
+        val host: String,
+        val port: Int,
+        val auth: Boolean,
+        val username: String,
+        val password: String,
+    )
+
+    internal companion object {
+        const val TAG = "ProxySync"
+
+        /** An address on the phone nothing listens on. */
+        const val NOWHERE = "127.0.0.1:1"
+        val Direct = Executor { it.run() }
+
+        /**
+         * What the Browser's WebView override depends on, or null when the Browser connects directly.
+         * Changes to download/torrent toggles alone keep the WebView override untouched.
+         */
+        fun browserProxyKey(proxy: ProxySettings): BrowserProxyKey? {
+            if (!proxy.appliesToBrowser()) return null
+            return BrowserProxyKey(
+                type = proxy.type,
+                host = proxy.host.trim().removePrefix("[").removeSuffix("]"),
+                port = proxy.port,
+                auth = proxy.auth,
+                username = if (proxy.auth) proxy.username else "",
+                password = if (proxy.auth) proxy.password else "",
+            )
+        }
+
+        /**
+         * The WebView's rule for [proxy], or null when the browser connects directly: the proxy is
+         * off or not for the browser. [relayAt]: where the relay listens, for an authenticated proxy.
+         */
+        fun browserRule(proxy: ProxySettings, relayAt: String?): String? {
+            if (!proxy.appliesToBrowser()) return null
+            if (relayAt != null) return "http://$relayAt"
+            return when (proxy.type) {
+                ProxyType.OFF -> null
+                ProxyType.HTTP -> "http://${proxy.address}"
+                ProxyType.SOCKS5 -> "socks5://${proxy.address}"
+            }
+        }
+    }
+}

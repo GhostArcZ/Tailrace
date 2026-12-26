@@ -1,0 +1,1199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Tailrace</string>
+
+    <!-- Navigation -->
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_browser">Browser</string>
+    <string name="nav_main">Main navigation</string>
+    <string name="action_new_download">New download</string>
+
+    <!-- Common -->
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_open">Open</string>
+    <string name="action_share">Share</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_details">Details</string>
+    <string name="action_more">More options</string>
+    <string name="action_add">Add</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_save">Save</string>
+    <string name="action_undo">Undo</string>
+    <string name="yes">Yes</string>
+    <string name="bytes_of_total">%1$s of %2$s</string>
+    <string name="bytes_slash_total" translatable="false">%1$s / %2$s</string>
+    <string name="percent">%1$d%%</string>
+    <plurals name="duration_seconds">
+        <item quantity="one">%d sec</item>
+        <item quantity="other">%d sec</item>
+    </plurals>
+    <plurals name="duration_minutes">
+        <item quantity="one">%d min</item>
+        <item quantity="other">%d min</item>
+    </plurals>
+    <string name="duration_hours_minutes">%1$d h %2$d min</string>
+    <string name="about_time_left">about %1$s left</string>
+    <string name="size_unknown">Unknown size</string>
+    <string name="yesterday">Yesterday</string>
+
+    <!-- Downloads -->
+    <string name="downloads_title">Downloads</string>
+    <string name="downloads_search">Search downloads</string>
+    <string name="downloads_search_hint">Search by name or site</string>
+    <string name="downloads_close_search">Close search</string>
+    <string name="settings_open">Settings</string>
+    <string name="hero_label">Overall progress</string>
+    <!-- The hero card's big line when every active download is only finishing (joining, checking, saving). -->
+    <string name="hero_finishing">Finishing…</string>
+    <plurals name="hero_active">
+        <item quantity="one">%d active</item>
+        <item quantity="other">%d active</item>
+    </plurals>
+    <string name="filter_label">Filter downloads</string>
+    <string name="filter_all">All</string>
+    <string name="filter_active">Active</string>
+    <string name="filter_done">Done</string>
+    <string name="filter_failed">Failed</string>
+    <string name="duplicate_done_title">Already downloaded</string>
+    <string name="duplicate_done_body">%1$s is already in your downloads. Replace it, or keep both?</string>
+    <string name="duplicate_pending_title">Already in your downloads</string>
+    <string name="duplicate_pending_body">%1$s was added from this link and hasn\'t finished yet.</string>
+    <string name="duplicate_name_title">Same file name</string>
+    <string name="duplicate_name_body">You already have a download named %1$s from another link. Keeping both saves the new one with a number added.</string>
+    <string name="duplicate_show">Show</string>
+    <string name="duplicate_replace">Replace</string>
+    <string name="duplicate_keep_both">Keep both</string>
+    <string name="sort_button">Sort: %1$s</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_name">Name (A to Z)</string>
+    <string name="sort_size">Largest first</string>
+    <string name="section_completed">Completed</string>
+    <string name="section_in_progress">In progress</string>
+    <string name="section_today">Today</string>
+    <string name="section_yesterday">Yesterday</string>
+    <string name="section_earlier">Earlier</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_queued">Queued</string>
+    <string name="status_scheduled">Starts %1$s</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_waiting_network">Waiting for network</string>
+    <string name="status_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="status_waiting_charger">Waiting for charger</string>
+    <plurals name="notif_extracted">
+        <item quantity="one">Extracted %1$d file</item>
+        <item quantity="other">Extracted %1$d files</item>
+    </plurals>
+    <string name="notif_extracted_body">%1$s → %2$s</string>
+    <string name="notif_extract_failed">Couldn’t extract %1$s</string>
+    <string name="status_waiting_battery">Battery low · waiting</string>
+    <string name="status_waiting_hours">Waiting for download hours</string>
+    <string name="status_verifying">Verifying %1$d%%</string>
+    <string name="status_publishing">Saving…</string>
+    <string name="status_processing">Combining video…</string>
+    <string name="status_quarantined">Checksum mismatch · kept private</string>
+    <string name="error_connection_lost">Connection lost</string>
+    <string name="error_link_expired">Link expired · change link or retry</string>
+    <string name="error_not_found">File not found on server</string>
+    <string name="error_server">Server error</string>
+    <string name="error_file_changed">File changed on server · restart</string>
+    <string name="error_storage_full">Not enough storage</string>
+    <string name="error_save_failed">Couldn’t save to the folder · check it, then retry</string>
+    <string name="error_folder_not_allowed">Can’t write in this folder · allow writing into any folder in Settings → Torrents</string>
+    <string name="error_hash_mismatch">Checksum mismatch</string>
+    <string name="error_stream_live">Live stream · it has no end to download</string>
+    <string name="error_stream_protected">Protected video · it can\'t be saved</string>
+    <string name="error_stream_unsupported">This video format can\'t be saved</string>
+    <string name="error_unknown">Download failed</string>
+    <string name="action_pause_item">Pause %1$s</string>
+    <string name="action_resume_item">Resume %1$s</string>
+    <string name="action_share_torrent_item">Start sharing %1$s with others</string>
+    <string name="action_stop_sharing_item">Stop sharing %1$s</string>
+    <string name="action_retry_item">Retry %1$s</string>
+    <string name="action_open_item">Open %1$s</string>
+    <string name="removed_download">Removed %1$s</string>
+    <string name="action_select">Select</string>
+    <plurals name="selection_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="selection_close">Close selection</string>
+    <string name="select_all">Select all</string>
+    <string name="select_all_short">All</string>
+    <string name="delete_selected">Delete selected</string>
+    <plurals name="delete_selected_title">
+        <item quantity="one">Delete %1$d download?</item>
+        <item quantity="other">Delete %1$d downloads?</item>
+    </plurals>
+    <plurals name="delete_selected_files">
+        <item quantity="one">%1$d saved file will be deleted from your device.</item>
+        <item quantity="other">%1$d saved files will be deleted from your device.</item>
+    </plurals>
+    <plurals name="delete_selected_unfinished">
+        <item quantity="one">%1$d unfinished download will stop and its data will be removed.</item>
+        <item quantity="other">%1$d unfinished downloads will stop and their data will be removed.</item>
+    </plurals>
+    <plurals name="delete_selected_files_kept">
+        <item quantity="one">%1$d saved file will be removed from Tailrace. The file stays on your device.</item>
+        <item quantity="other">%1$d saved files will be removed from Tailrace. The files stay on your device.</item>
+    </plurals>
+    <string name="delete_selected_final">This can’t be undone.</string>
+    <string name="keep_file_on_device">Keep the file on my device</string>
+    <plurals name="keep_files_on_device">
+        <item quantity="one">Keep the saved file on my device</item>
+        <item quantity="other">Keep the saved files on my device</item>
+    </plurals>
+    <string name="delete_entry_body">“%1$s” will be removed from Tailrace. The file stays on your device.</string>
+    <plurals name="deleted_downloads">
+        <item quantity="one">Deleted %1$d download</item>
+        <item quantity="other">Deleted %1$d downloads</item>
+    </plurals>
+    <plurals name="deleted_some">
+        <item quantity="one">Deleted %1$d of %2$d download. The rest were kept.</item>
+        <item quantity="other">Deleted %1$d of %2$d downloads. The rest were kept.</item>
+    </plurals>
+    <plurals name="removed_downloads">
+        <item quantity="one">Removed %1$d download</item>
+        <item quantity="other">Removed %1$d downloads</item>
+    </plurals>
+    <string name="action_start_item">Start %1$s now</string>
+    <string name="empty_title">No downloads yet</string>
+    <string name="empty_body">Paste a link, or share one from any app to Tailrace.</string>
+    <string name="empty_filtered_title">Nothing here</string>
+    <string name="empty_filtered_body">No downloads match this filter.</string>
+    <string name="empty_search_body">No downloads match “%1$s”.</string>
+    <string name="action_show_all">Show all</string>
+    <string name="no_selection_title">No download selected</string>
+    <string name="no_selection_body">Pick a download to see its progress, source link and checksum.</string>
+    <string name="loading">Loading</string>
+    <string name="loading_downloads">Loading downloads</string>
+
+    <!-- New download -->
+    <string name="new_download_title">New download</string>
+    <string name="link_label">Link</string>
+    <string name="link_placeholder" translatable="false">https://</string>
+    <string name="clear_link">Clear link</string>
+    <string name="paste_link">Paste link</string>
+    <string name="paste_copied_text">Paste copied text</string>
+    <string name="paste_no_link">There’s no web or magnet link in what you copied</string>
+    <string name="checking_link">Checking link…</string>
+    <string name="link_error_invalid">That doesn’t look like a web link. Links start with http:// or https://</string>
+    <string name="link_error_unreachable">Couldn’t reach the server. Check the link and your connection.</string>
+    <string name="preview_resumable">resumable</string>
+    <string name="preview_not_resumable">not resumable</string>
+    <string name="rename_file">Rename file</string>
+    <string name="file_name_label">File name</string>
+    <string name="save_to">Save to</string>
+    <string name="connections">Connections</string>
+    <string name="verify_checksum">Verify checksum</string>
+    <string name="verify_checksum_hint">Optional · SHA-256, SHA-512, MD5, CRC32…</string>
+    <string name="wifi_only">Wi-Fi only</string>
+    <string name="later">Later</string>
+    <string name="download_now">Download now</string>
+    <string name="pick_start_time">Start download at</string>
+    <string name="schedule">Schedule</string>
+
+    <!-- Category names -->
+    <string name="category_video">Video</string>
+    <string name="category_audio">Audio</string>
+    <string name="category_image">Image</string>
+    <string name="category_document">Document</string>
+    <string name="category_archive">Archive</string>
+    <string name="category_app">App</string>
+    <string name="category_other">File</string>
+    <string name="category_videos">Videos</string>
+    <string name="category_audio_plural">Audio</string>
+    <string name="category_images">Images</string>
+    <string name="category_docs">Docs</string>
+    <string name="category_archives">Archives</string>
+    <string name="category_apps">Apps</string>
+    <string name="category_others">Other</string>
+
+    <!-- File actions -->
+    <string name="file_missing">This file was moved or deleted.</string>
+    <string name="file_no_app">No app on this device can open this file.</string>
+    <string name="delete_file_body">“%1$s” will be deleted from your device.</string>
+    <string name="file_deleted">Deleted %1$s</string>
+    <string name="file_left_single">Removed “%1$s”. Android didn’t let Tailrace delete the file, so it’s still on your device.</string>
+    <plurals name="files_left">
+        <item quantity="one">%1$d file is still on your device: Android didn’t let Tailrace delete it.</item>
+        <item quantity="other">%1$d files are still on your device: Android didn’t let Tailrace delete them.</item>
+    </plurals>
+    <string name="action_show_files">Show</string>
+
+    <!-- Details -->
+    <string name="share_link">Share link</string>
+    <string name="copy_link">Copy link</string>
+    <string name="open_folder">Open folder</string>
+    <string name="speed_limit_this">Speed limit</string>
+    <string name="queue_open">Queue order</string>
+    <string name="shortcut_new_download">New download</string>
+    <string name="shortcut_browser">Browser</string>
+    <string name="widget_description">Downloads running now, with Pause all, Resume all and New download</string>
+    <string name="widget_idle">Nothing downloading</string>
+    <plurals name="widget_seeding">
+        <item quantity="one">Sharing %d torrent</item>
+        <item quantity="other">Sharing %d torrents</item>
+    </plurals>
+    <plurals name="widget_paused">
+        <item quantity="one">%1$d download paused</item>
+        <item quantity="other">%1$d downloads paused</item>
+    </plurals>
+    <string name="pause_all">Pause all</string>
+    <string name="resume_all">Resume all</string>
+    <plurals name="widget_waiting">
+        <item quantity="one">%1$d download waiting</item>
+        <item quantity="other">%1$d downloads waiting</item>
+    </plurals>
+    <plurals name="widget_more">
+        <item quantity="one">%1$d more</item>
+        <item quantity="other">%1$d more</item>
+    </plurals>
+    <plurals name="batch_title">
+        <item quantity="one">Download %1$d link</item>
+        <item quantity="other">Download %1$d links</item>
+    </plurals>
+    <plurals name="batch_checking">
+        <item quantity="one">Checking %1$d link…</item>
+        <item quantity="other">Checking %1$d links…</item>
+    </plurals>
+    <plurals name="batch_ready">
+        <item quantity="one">%1$d ready to start</item>
+        <item quantity="other">%1$d ready to start</item>
+    </plurals>
+    <plurals name="batch_start">
+        <item quantity="one">Download %1$d</item>
+        <item quantity="other">Download %1$d</item>
+    </plurals>
+    <plurals name="batch_started">
+        <item quantity="one">%1$d download started</item>
+        <item quantity="other">%1$d downloads started</item>
+    </plurals>
+    <plurals name="batch_not_started">
+        <item quantity="one">%1$d link not started</item>
+        <item quantity="other">%1$d links not started</item>
+    </plurals>
+    <plurals name="batch_recheck">
+        <item quantity="one">Check %1$d link again</item>
+        <item quantity="other">Check %1$d links again</item>
+    </plurals>
+    <string name="batch_not_added">Couldn\'t be added to your downloads</string>
+    <string name="batch_done">Done</string>
+    <string name="batch_connections_hint">A link whose server can\'t resume gets one connection.</string>
+    <string name="batch_quality">Video quality</string>
+    <string name="batch_quality_best">Best</string>
+    <string name="batch_quality_hint">A video that doesn\'t come in the one you pick is saved in the next one down</string>
+    <string name="batch_size_unknown">Size unknown</string>
+    <string name="batch_stream">Stream</string>
+    <string name="batch_duplicate">Already in your downloads</string>
+    <string name="batch_torrent_later">Its files are listed once it starts</string>
+    <string name="queue_title">Queue</string>
+    <string name="queue_body">Downloads waiting to start, the first one first. Drag a handle to change the order.</string>
+    <string name="queue_drag">Move %1$s</string>
+    <string name="queue_move_up">Move up</string>
+    <string name="queue_move_down">Move down</string>
+    <string name="queue_start_next">Start next</string>
+    <string name="speed_limit_this_title">Speed limit for this download</string>
+    <string name="speed_limit_this_body">Applies to this download only, under the speed limit in Settings when that is on. Empty or 0 means no limit of its own.</string>
+    <string name="speed_limit_upload_title">Upload limit for this torrent</string>
+    <string name="speed_limit_upload_body">Applies to this torrent only, under the upload limit in Settings when that is on. Empty or 0 means no limit of its own.</string>
+    <string name="speed_limit_this_remove">No limit</string>
+    <string name="folder_access_failed">Tailrace can’t keep access to that folder · pick another one</string>
+    <string name="folder_picker_missing">This device has no folder picker</string>
+    <string name="link_copied">Link copied</string>
+    <string name="show_all_text">Show all</string>
+    <string name="show_less_text">Show less</string>
+    <string name="cancel_download_title">Cancel this download?</string>
+    <string name="cancel_download_body">Tailrace will stop downloading “%1$s” and delete the %2$s downloaded so far.</string>
+    <string name="cancel_download_body_empty">Tailrace will stop downloading “%1$s”.</string>
+    <string name="cancel_download_confirm">Cancel download</string>
+    <string name="cancel_download_keep">Keep download</string>
+    <string name="delete_quarantined_body">“%1$s” didn’t match its checksum. It will be deleted from your device.</string>
+    <string name="hash_copied">Hash copied</string>
+    <plurals name="percent_downloaded">
+        <item quantity="one">%d percent downloaded</item>
+        <item quantity="other">%d percent downloaded</item>
+    </plurals>
+    <string name="stat_status">Status</string>
+    <string name="status_short_downloading">Downloading</string>
+    <string name="status_short_verifying">Verifying</string>
+    <string name="status_short_processing">Combining</string>
+    <string name="status_short_failed">Failed</string>
+    <string name="status_short_held">Kept private</string>
+    <string name="start_now">Start now</string>
+    <string name="stat_time_left">Time left</string>
+    <plurals name="connections_count">
+        <item quantity="one">%d connection</item>
+        <item quantity="other">%d connections</item>
+    </plurals>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="source_link_page_made">A web page made this file itself, so there is no link to download it from again.</string>
+    <string name="source_link_help_empty">Link expired or slow? Swap in a mirror that serves the same file.</string>
+    <string name="change_link">Change link</string>
+    <plurals name="link_history">
+        <item quantity="one">Link history (%d)</item>
+        <item quantity="other">Link history (%d)</item>
+    </plurals>
+    <string name="verify_auto_description">Verify automatically when finished</string>
+    <string name="hash_algorithm">Hash algorithm</string>
+    <string name="expected_hash">Expected %1$s</string>
+    <string name="paste_hash">Paste hash</string>
+    <string name="hash_placeholder">Paste the hash from the download page</string>
+    <string name="recommended">Recommended</string>
+    <string name="integrity_only">Integrity only, not secure</string>
+    <string name="verify_banner_auto">Checks automatically when the download finishes. A mismatch keeps the file in quarantine.</string>
+    <string name="verify_banner_manual">Checks only when you tap Verify. A mismatch keeps the file in quarantine.</string>
+    <string name="verify_now">Verify now</string>
+    <string name="compute_hash">Compute hash</string>
+    <string name="computing">Computing %1$d%%</string>
+    <string name="verified">Verified</string>
+    <string name="tap_to_copy">Tap to copy</string>
+    <string name="computed_hash_label">%1$s of this file</string>
+    <string name="mismatch_title">Checksum doesn’t match</string>
+    <string name="mismatch_body">Expected %1$s, got %2$s. The file may be corrupted or not the one you expected.</string>
+    <string name="mismatch_quarantine">It’s kept private and hasn’t been saved to your files.</string>
+    <string name="keep_anyway">Keep anyway</string>
+    <string name="redownload">Re-download</string>
+    <string name="hash_error_not_hex">Hashes use only the digits 0–9 and letters a–f.</string>
+    <plurals name="hash_error_length">
+        <item quantity="one">%1$s hashes have %2$d character; this one has %3$d.</item>
+        <item quantity="other">%1$s hashes have %2$d characters; this one has %3$d.</item>
+    </plurals>
+    <string name="compute">Compute</string>
+    <string name="copied">Copied</string>
+    <string name="close">Close</string>
+    <string name="files_hash_unavailable">This file isn’t available on this device anymore.</string>
+    <string name="saved_to">Saved to</string>
+    <string name="started">Started</string>
+    <string name="finished">Finished</string>
+    <string name="today_at">Today, %1$s</string>
+    <string name="yesterday_at">Yesterday, %1$s</string>
+    <string name="details_not_found">This download no longer exists.</string>
+    <string name="delete_download_title">Delete download?</string>
+    <string name="delete_download_body">“%1$s” and its partial data will be removed.</string>
+
+    <!-- Change link -->
+    <string name="change_link_subtitle">The download is paused while we check the new link.</string>
+    <string name="current_link">Current</string>
+    <string name="new_link">New link</string>
+    <string name="check_same_size">Same size</string>
+    <string name="check_validators">ETag / Last-Modified match</string>
+    <string name="check_resume">Server supports resume</string>
+    <string name="check_pass">Passed</string>
+    <string name="check_warn">Warning</string>
+    <string name="check_fail">Failed</string>
+    <string name="check_pending">Checking</string>
+    <string name="change_link_banner">Resumes from %1$s. Your %2$s check still runs at the end.</string>
+    <string name="change_link_banner_no_hash">Resumes from %1$s. Add a checksum to confirm the mirror serves the same file.</string>
+    <string name="update_and_resume">Update and resume</string>
+    <string name="check_size_new">%1$s on the new link</string>
+    <string name="check_size_unknown">The new link doesn’t report a size</string>
+    <string name="check_validators_warn">Version info differs. Common for mirrors.</string>
+    <string name="check_resume_fail">This server can’t continue a download</string>
+    <string name="change_link_blocked">This link can’t continue the download. You can restart from the beginning instead.</string>
+    <string name="restart_instead">Restart from the beginning instead</string>
+
+    <!-- Files -->
+    <string name="files_title">Files</string>
+    <string name="files_search_hint">Search your downloads</string>
+    <string name="storage_of_total_used">of %1$s used</string>
+    <string name="storage_everything_else">Everything else</string>
+    <string name="categories">Categories</string>
+    <string name="recent">Recent</string>
+    <plurals name="file_count">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <string name="files_empty_title">No files yet</string>
+    <string name="files_empty_body">Finished downloads show up here.</string>
+    <string name="files_no_results">No files match “%1$s”.</string>
+    <string name="files_none_in_category">No downloads in this category yet.</string>
+
+    <!-- Notifications -->
+    <string name="channel_progress">Downloads in progress</string>
+    <string name="channel_progress_body">Progress, with Pause and Cancel</string>
+    <string name="channel_finished">Finished downloads</string>
+    <string name="channel_problems">Download problems</string>
+    <plurals name="notif_downloading">
+        <item quantity="one">Downloading %d file</item>
+        <item quantity="other">Downloading %d files</item>
+    </plurals>
+    <plurals name="notif_seeding">
+        <item quantity="one">Sharing %d torrent</item>
+        <item quantity="other">Sharing %d torrents</item>
+    </plurals>
+    <plurals name="notif_waiting">
+        <item quantity="one">%d download waiting</item>
+        <item quantity="other">%d downloads waiting</item>
+    </plurals>
+    <string name="notif_preparing">Getting downloads ready…</string>
+    <string name="notif_finished">Download finished</string>
+    <string name="notif_tap_to_retry">%1$s · tap to retry</string>
+    <string name="notif_failed">Couldn’t download %1$s</string>
+    <string name="notif_mismatch">Checksum doesn’t match: %1$s</string>
+    <string name="notif_mismatch_body">The file is kept private until you decide what to do.</string>
+    <string name="notif_verifying">Checking the file…</string>
+
+    <!-- Permissions -->
+    <string name="notif_permission_title">Show download progress?</string>
+    <string name="notif_permission_body">Tailrace uses notifications to show progress while you’re in other apps and to tell you when files finish or need attention.</string>
+    <string name="notif_permission_allow">Continue</string>
+    <string name="not_now">Not now</string>
+    <string name="exact_alarm_title">Start exactly on time?</string>
+    <string name="exact_alarm_body">Allow Tailrace to use alarms so scheduled downloads start at the time you pick. Without it, Android may start them a little late.</string>
+    <string name="exact_alarm_allow">Allow</string>
+    <string name="link_error_access">The link expired or needs you to sign in (HTTP %1$d).</string>
+    <string name="link_error_stream_live">This is a live stream. It has no end, so it can\'t be saved.</string>
+    <string name="link_error_stream_protected">This video is copy-protected and can\'t be saved.</string>
+    <string name="link_error_stream_unsupported">This kind of stream can\'t be saved.</string>
+    <string name="source_link_help_stream">A streaming video: its pieces are downloaded and joined into one file. If it stops working, add it again from the page.</string>
+    <string name="preview_stream">Streaming video</string>
+    <string name="preview_stream_audio">Streaming audio</string>
+    <string name="preview_about_size">about %1$s</string>
+    <string name="link_error_http">The server refused the link (HTTP %1$d).</string>
+    <string name="link_error_not_found">The server has no file at this link (HTTP 404).</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_default_folder">Default folder</string>
+    <string name="settings_organize">Sort into folders</string>
+    <string name="backup_export">Export downloads and settings</string>
+    <string name="backup_export_body">To a file you choose: the list, bookmarks and settings, not your browsing history</string>
+    <string name="auto_backup">Automatic backups</string>
+    <string name="auto_backup_off_body">Every week, to a folder you choose. The last %1$d are kept.</string>
+    <string name="auto_backup_first">Saving the first one…</string>
+    <string name="auto_backup_last">Every week · last saved %1$s</string>
+    <string name="auto_backup_failing">Couldn’t save to this folder. Choose it again, or another one.</string>
+    <string name="auto_backup_folder">Folder for backups</string>
+    <string name="auto_backup_password">Password for automatic backups</string>
+    <string name="auto_backup_password_on">On: a backup can’t be read without it</string>
+    <string name="auto_backup_password_off">Off: anyone with the file can read it</string>
+    <string name="notif_backup_failed">Automatic backup failed</string>
+    <string name="notif_backup_failed_body">The folder can’t be written to. Check it in Settings → Your data.</string>
+    <string name="backup_password_title">Lock with a password?</string>
+    <string name="backup_password_body">Without the password the backup can’t be read, by you either: there is no way to get it back.</string>
+    <string name="backup_password_auto_body">For the backups made from now on; the ones already in the folder stay as they are. Without the password a backup can’t be read, by you either: there is no way to get it back.</string>
+    <string name="backup_password">Password</string>
+    <string name="backup_password_again">Password again</string>
+    <plurals name="backup_password_short">
+        <item quantity="one">At least %1$d character</item>
+        <item quantity="other">At least %1$d characters</item>
+    </plurals>
+    <string name="backup_password_differs">The two aren’t the same</string>
+    <string name="backup_lock">Lock it</string>
+    <string name="backup_no_password">No password</string>
+    <string name="backup_unlock_title">This backup is locked</string>
+    <string name="backup_unlock_body">Enter the password it was saved with.</string>
+    <string name="backup_unlock">Import</string>
+    <string name="backup_checking">Checking the password…</string>
+    <string name="backup_wrong_password">That isn’t its password</string>
+    <string name="backup_import">Import from a backup</string>
+    <string name="backup_import_body">Adds the downloads it lists and restores its settings</string>
+    <string name="backup_exported">Backup saved</string>
+    <string name="backup_export_failed">Couldn’t save the backup</string>
+    <string name="backup_import_failed">That file isn’t a Tailrace backup</string>
+    <plurals name="backup_imported">
+        <item quantity="one">Imported %1$d download and %2$d bookmarks; settings restored</item>
+        <item quantity="other">Imported %1$d downloads and %2$d bookmarks; settings restored</item>
+    </plurals>
+    <string name="browser_block_ads">Block ads</string>
+    <plurals name="browser_ads_blocked">
+        <item quantity="one">%1$d blocked on this page</item>
+        <item quantity="other">%1$d blocked on this page</item>
+    </plurals>
+    <string name="adblock_page_title">Blocked by the ad blocker</string>
+    <string name="adblock_page_body">%1$s serves ads or trackers, so the ad blocker stopped it. To open it anyway, turn off Block ads in the menu.</string>
+    <string name="settings_section_browser">Browser</string>
+    <string name="settings_adblock">Block ads and trackers</string>
+    <string name="settings_adblock_body">Stops ads and trackers in the Browser. The blocking server below says which sites serve them.</string>
+    <string name="settings_adblock_server">Blocking server</string>
+    <string name="adblock_server_title">Blocking server</string>
+    <string name="adblock_server_body">A DNS over HTTPS server that blocks ads. It is asked about each site a page uses.</string>
+    <string name="adblock_server_adguard" translatable="false">AdGuard DNS</string>
+    <string name="adblock_server_adguard_body">Ads and trackers</string>
+    <string name="adblock_server_adguard_family" translatable="false">AdGuard DNS Family</string>
+    <string name="adblock_server_adguard_family_body">Ads, trackers and adult sites</string>
+    <string name="adblock_server_mullvad" translatable="false">Mullvad DNS</string>
+    <string name="adblock_server_mullvad_body">Ads and trackers</string>
+    <string name="adblock_server_controld" translatable="false">Control D</string>
+    <string name="adblock_server_controld_body">Ads and trackers</string>
+    <string name="adblock_server_custom">Another server</string>
+    <string name="adblock_server_custom_hint" translatable="false">https://dns.example.com/dns-query</string>
+    <string name="adblock_server_checking">Checking the server…</string>
+    <string name="adblock_server_invalid">Give an https:// address</string>
+    <string name="adblock_server_not_working">That server didn’t answer as a DNS over HTTPS server</string>
+    <string name="stats_title">Statistics</string>
+    <string name="settings_stats_body">Totals, speeds and top sites, worked out from your finished downloads</string>
+    <string name="settings_stats_open">See statistics</string>
+    <string name="stats_empty_title">Nothing downloaded yet</string>
+    <string name="stats_empty_body">Finished downloads add up here: how much, when and from where.</string>
+    <string name="stats_total">Downloaded</string>
+    <string name="stats_speed">Average speed</string>
+    <string name="stats_weeks">Last 8 weeks</string>
+    <string name="stats_week_of">Week of %1$s</string>
+    <string name="stats_week_value">Week of %1$s: %2$s</string>
+    <string name="stats_sites">Top sites</string>
+    <string name="stats_fastest">Fastest download</string>
+    <string name="stats_largest">Largest file</string>
+    <string name="stats_busiest_day">Busiest day</string>
+    <string name="stats_all_time">All your finished downloads</string>
+    <string name="stats_since">Since %1$s</string>
+    <string name="stats_empty_since_title">Nothing new yet</string>
+    <string name="stats_empty_since_body">Statistics were deleted on %1$s. Downloads that finish from then on add up here.</string>
+    <string name="stats_delete">Delete statistics</string>
+    <string name="stats_delete_title">Delete statistics?</string>
+    <string name="stats_delete_body">The numbers start again from now. Your downloads and files stay as they are.</string>
+    <string name="stats_delete_confirm">Delete</string>
+    <string name="stats_deleted">Statistics deleted</string>
+    <plurals name="stats_files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="stats_sites_count">
+        <item quantity="one">from %1$d site</item>
+        <item quantity="other">from %1$d sites</item>
+    </plurals>
+    <plurals name="stats_site_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="verify_found">The site publishes a %1$s for this file</string>
+    <string name="verify_use">Use it</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="subtitles_none">None</string>
+    <string name="selection_more">More actions for the selected downloads</string>
+    <string name="share_selected">Share selected files</string>
+    <string name="settings_organize_body">Inside the default folder: Videos, Music, Documents… or one folder per site</string>
+    <string name="settings_organize_off">Off</string>
+    <string name="settings_organize_type">By type</string>
+    <string name="settings_organize_site">By site</string>
+    <string name="apk_warning_title">Install this app?</string>
+    <string name="apk_warning_body_host">%1$s came from %2$s. Apps from the web can harm your phone: install it only if you trust that site.</string>
+    <string name="apk_warning_body">%1$s is an app. Apps from the web can harm your phone: install it only if you trust where it came from.</string>
+    <string name="apk_warning_install">Install</string>
+    <string name="settings_charging_only">Only while charging</string>
+    <string name="settings_charging_only_body">Downloads wait until the phone is plugged in</string>
+    <string name="settings_min_battery">Pause when the battery is below</string>
+    <string name="settings_min_battery_body">Not while charging. They go on by themselves once it charges.</string>
+    <string name="settings_min_battery_off">Off</string>
+    <string name="settings_open_when_done">Open finished files</string>
+    <string name="settings_open_when_done_body">When Tailrace is on screen. Apps to install always ask first.</string>
+    <string name="settings_extract_zips">Extract ZIP archives</string>
+    <string name="settings_extract_zips_body">Into a folder beside the archive, which stays</string>
+    <string name="settings_reset_folder">Reset</string>
+    <string name="settings_max_simultaneous">Max simultaneous downloads</string>
+    <string name="settings_speed_limit">Speed limit</string>
+    <string name="settings_speed_limit_off_body">Off · downloads use all the speed they can get</string>
+    <string name="settings_speed_limit_unset_body">On · type a speed above 0 to limit</string>
+    <string name="settings_speed_limit_on_body">Limited to %1$s for all downloads together</string>
+    <string name="settings_speed_limit_field">Speed</string>
+    <string name="settings_speed_limit_hint">0 means no limit</string>
+    <string name="settings_limit_hours">Limit only at certain hours</string>
+    <string name="settings_limit_hours_off_body">Off · the limit is on all day</string>
+    <string name="settings_limit_hours_on_body">Limited from %1$s to %2$s, full speed the rest of the day</string>
+    <string name="settings_download_hours">Download only at certain hours</string>
+    <string name="settings_download_hours_off_body">Off · downloads run at any time</string>
+    <string name="settings_download_hours_on_body">Downloads run from %1$s to %2$s and wait the rest of the day</string>
+    <string name="action_ok">OK</string>
+    <string name="settings_hours_all_day">All day: both times are the same</string>
+    <string name="settings_hours_from">From %1$s</string>
+    <string name="settings_hours_to">To %1$s</string>
+    <string name="settings_hours_pick_start">Start at</string>
+    <string name="settings_hours_pick_end">End at</string>
+    <string name="unit_kbps" translatable="false">Kbps</string>
+    <string name="unit_mbps" translatable="false">Mbps</string>
+    <string name="unit_kb_per_second" translatable="false">KB/s</string>
+    <string name="unit_mb_per_second" translatable="false">MB/s</string>
+    <string name="settings_speed_format">Speed units</string>
+    <string name="settings_speed_format_body">Used for every speed and the speed limit. 1 MB/s is 8 Mbps.</string>
+    <string name="speed_format_bytes" translatable="false">MB/s</string>
+    <string name="speed_format_bits" translatable="false">Mbps</string>
+    <string name="settings_default_connections">Default connections</string>
+    <string name="settings_wifi_only">Wi-Fi only by default</string>
+    <string name="settings_wifi_only_body">New downloads wait for an unmetered network</string>
+    <string name="settings_auto_verify">Verify automatically</string>
+    <string name="settings_auto_verify_body">Check the hash as soon as a download finishes</string>
+    <string name="settings_wallpaper_colors">Use wallpaper colors</string>
+    <string name="settings_wallpaper_colors_body">Match Tailrace to your wallpaper</string>
+    <string name="settings_wallpaper_colors_unavailable">Needs Android 12 or later</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_about_version">Version %1$s (%2$s)</string>
+    <string name="settings_about_copy">Copy app and device details</string>
+    <string name="settings_about_copied">App and device details copied</string>
+    <string name="settings_about_webview" translatable="false">Android System WebView</string>
+    <string name="settings_about_webview_body">Version %1$s · the Browser tab runs on it</string>
+    <string name="settings_about_webview_missing">Not available · the Browser tab needs it</string>
+    <string name="settings_about_licenses">Open-source licenses</string>
+    <string name="settings_about_licenses_body">The libraries, fonts and icons Tailrace is built with</string>
+    <string name="settings_about_copyright" translatable="false">Free software under the GNU GPL v3, with no warranty.</string>
+    <string name="licenses_title">Open-source licenses</string>
+    <string name="licenses_intro">Tailrace is built with these open-source projects. Tap one to read its license.</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <!-- Browser -->
+    <string name="browser_title">Browser</string>
+    <string name="browser_search_hint">Search or type a link</string>
+    <string name="browser_address">Search or enter address</string>
+    <string name="browser_close_tab">Close tab</string>
+    <string name="browser_new_tab">New tab</string>
+    <string name="browser_new_private_tab">New private tab</string>
+    <string name="browser_private">Private</string>
+    <string name="browser_private_title">Private tab</string>
+    <string name="browser_private_body">Pages opened here aren\'t kept in the history. Cookies and site data are cleared when you close the last private tab. Downloads and bookmarks stay.</string>
+    <string name="browser_private_unsupported">Private tabs need a newer Android System WebView. Update it in the Play Store.</string>
+    <string name="browser_tabs_close_private">Close private tabs</string>
+    <string name="browser_link_private_tab">Open in private tab</string>
+    <string name="browser_reopen_tab">Reopen closed tab</string>
+    <string name="browser_tab_closed">Tab closed</string>
+    <plurals name="browser_tabs_closed">
+        <item quantity="one">%1$d tab closed</item>
+        <item quantity="other">%1$d tabs closed</item>
+    </plurals>
+    <plurals name="browser_tabs_button">
+        <item quantity="one">%1$d tab open</item>
+        <item quantity="other">%1$d tabs open</item>
+    </plurals>
+    <plurals name="browser_tabs_title">
+        <item quantity="one">%1$d tab</item>
+        <item quantity="other">%1$d tabs</item>
+    </plurals>
+    <string name="browser_tabs_close_all">Close all tabs</string>
+    <string name="browser_tabs_empty_title">No open tabs</string>
+    <string name="browser_tabs_empty_body">Open a new tab to search or type a link.</string>
+    <string name="browser_tab_close">Close %1$s</string>
+    <string name="browser_tab_opening">Opening…</string>
+    <string name="browser_tab_current">Current tab</string>
+    <string name="browser_link_new_tab">Open in new tab</string>
+    <string name="browser_opened_in_new_tab">Opened in a new tab</string>
+    <string name="browser_switch_to_tab">Switch</string>
+    <string name="browser_forward">Go forward</string>
+    <string name="browser_reload">Reload page</string>
+    <string name="browser_stop">Stop loading</string>
+    <string name="browser_clear_address">Clear address</string>
+    <string name="browser_copy_link">Copy page link</string>
+    <string name="browser_page_progress">Page loading</string>
+    <string name="browser_history">History</string>
+    <string name="browser_clear_data">Clear data</string>
+    <string name="browser_history_no_match">No visited site matches</string>
+    <string name="browser_history_remove">Remove %1$s from history</string>
+    <string name="browser_clear_title">Clear browsing data</string>
+    <string name="browser_clear_history_option">Browsing history</string>
+    <string name="browser_clear_site_option">Cookies and site data</string>
+    <string name="browser_clear_site_hint">Signs you out of sites. Also clears cached pages and saved form data.</string>
+    <string name="browser_clear_files_stay">Your downloads and files stay.</string>
+    <string name="browser_clear_confirm">Clear</string>
+    <string name="browser_cleared">History and site data cleared</string>
+    <string name="browser_cleared_history">History cleared</string>
+    <string name="browser_cleared_site">Site data cleared</string>
+    <string name="browser_link_title">Link</string>
+    <string name="browser_link_download">Download</string>
+    <string name="browser_link_copy">Copy link</string>
+    <string name="browser_magnet_title">Magnet link</string>
+    <string name="browser_image_title">Image</string>
+    <string name="browser_link_add_torrent">Add torrent</string>
+    <string name="browser_image_new_tab">Open image in new tab</string>
+    <string name="browser_image_download">Download image</string>
+    <string name="browser_image_copy">Copy image link</string>
+    <string name="browser_torrent_fetching">Getting the torrent file…</string>
+    <string name="browser_download_unsupported">The page didn\'t hand over this file. Try its download button again.</string>
+    <string name="browser_file_title">Save this file?</string>
+    <string name="browser_file_from">Made by %1$s</string>
+    <string name="browser_file_saving">Saving %1$s…</string>
+    <string name="browser_file_saved">Saved %1$s</string>
+    <string name="browser_file_failed">Couldn\'t save %1$s</string>
+    <string name="browser_video_playing">Playing</string>
+    <string name="browser_page_crashed">The page stopped working and was loaded again.</string>
+    <string name="browser_page_crashed_closed">The page keeps stopping, so it was closed.</string>
+    <string name="browser_download_started">Download started</string>
+    <string name="browser_download_view">View</string>
+    <string name="browser_video_one">Download video</string>
+    <string name="browser_video_many">Download video (%1$d)</string>
+    <string name="browser_bookmarks">Bookmarks</string>
+    <string name="browser_bookmark_add">Add bookmark</string>
+    <string name="browser_bookmark_remove_this">Remove bookmark</string>
+    <string name="browser_bookmark_more">Options for %1$s</string>
+    <string name="browser_folder_choose">Folder</string>
+    <string name="browser_folder_move">Move to folder</string>
+    <string name="browser_folder_move_confirm">Move</string>
+    <string name="browser_folder_none">No folder</string>
+    <string name="browser_folder_new">New folder</string>
+    <string name="browser_folder_name">Name</string>
+    <string name="browser_folder_rename">Rename folder</string>
+    <string name="browser_folder_joins">There is a folder with this name: the two become one.</string>
+    <string name="browser_folder_remove">Remove folder, keep bookmarks</string>
+    <string name="browser_folder_open">Open</string>
+    <string name="browser_folder_closed">Closed</string>
+    <plurals name="browser_folder_count">
+        <item quantity="one">%1$d bookmark</item>
+        <item quantity="other">%1$d bookmarks</item>
+    </plurals>
+    <string name="browser_bookmarked">Bookmarked</string>
+    <string name="browser_find">Find in page</string>
+    <string name="browser_find_next">Next match</string>
+    <string name="browser_find_previous">Previous match</string>
+    <string name="browser_find_close">Close find</string>
+    <string name="browser_desktop_site">Desktop site</string>
+    <string name="browser_site_settings">Site settings</string>
+    <string name="browser_block_popups">Block new windows</string>
+    <string name="browser_block_popups_body">Links that open in a new window stay closed on this site</string>
+    <string name="browser_clear_site">Clear this site\'s data</string>
+    <string name="browser_site_cleared">This site\'s cookies and data are cleared</string>
+    <string name="browser_site_done">Done</string>
+    <string name="browser_popup_blocked">A new window from %1$s was blocked</string>
+    <string name="browser_popup_allow">Allow</string>
+    <string name="browser_sheet_refreshing">Looking at the page again…</string>
+    <string name="browser_sheet_refresh">Look again</string>
+    <string name="browser_video_checking">Checking…</string>
+    <string name="browser_video_check_failed">Couldn’t check the size</string>
+
+    <!-- Torrents, VPN only, proxy -->
+    <string name="status_waiting_vpn">Waiting for VPN</string>
+    <string name="status_seeding">Sharing</string>
+    <string name="status_getting_metadata">Getting file list</string>
+    <string name="status_finding_peers">Finding peers</string>
+    <plurals name="torrent_peers">
+        <item quantity="one">%d peer</item>
+        <item quantity="other">%d peers</item>
+    </plurals>
+    <string name="torrent_ratio">ratio %1$s</string>
+    <string name="upload_speed" translatable="false">↑ %1$s</string>
+    <string name="error_torrent_invalid">Not a torrent Tailrace can read</string>
+    <string name="error_torrent_no_metadata">No peer sent the file list. Try again later</string>
+    <string name="torrent_tab_status">Status</string>
+    <string name="torrent_tab_files">Files</string>
+    <string name="torrent_tab_trackers">Trackers</string>
+    <string name="torrent_tab_peers">Peers</string>
+    <string name="torrent_tab_pieces">Pieces</string>
+    <string name="torrent_tab_info">Info</string>
+    <string name="torrent_transfer">Transfer</string>
+    <string name="torrent_stat_downloaded">Downloaded</string>
+    <string name="torrent_stat_uploaded">Uploaded</string>
+    <string name="torrent_share_ratio">Share ratio</string>
+    <string name="torrent_availability">Availability</string>
+    <string name="torrent_stat_seeds">Seeds</string>
+    <string name="torrent_stat_peers">Peers</string>
+    <string name="torrent_pieces">Pieces</string>
+    <string name="torrent_piece_size">Piece size</string>
+    <string name="torrent_active_time">Active for</string>
+    <string name="torrent_sharing_time">Sharing for</string>
+    <string name="torrent_swarm_count">%1$d (of %2$d)</string>
+    <string name="torrent_peer_sources">Finding peers</string>
+    <string name="torrent_source_dht">Peers found without a tracker (distributed hash table)</string>
+    <string name="torrent_source_pex">Peers told by other peers (peer exchange)</string>
+    <string name="torrent_source_lsd">Peers on this network (local discovery)</string>
+    <string name="torrent_source_on">On</string>
+    <string name="torrent_source_off">Off</string>
+    <string name="torrent_source_private">Private</string>
+    <string name="torrent_trackers_title">Trackers</string>
+    <string name="torrent_no_trackers">No trackers: peers are found through the DHT and peer exchange only.</string>
+    <string name="torrent_add_trackers">Add trackers</string>
+    <string name="torrent_reannounce">Ask for peers</string>
+    <string name="torrent_trackers_field">Tracker links</string>
+    <string name="torrent_trackers_hint">One per line (http, https or udp).</string>
+    <string name="torrent_tracker_field">Tracker link</string>
+    <string name="torrent_edit_tracker">Edit tracker</string>
+    <string name="torrent_remove_tracker">Remove tracker</string>
+    <string name="tracker_working">Working</string>
+    <string name="tracker_updating">Asking…</string>
+    <string name="tracker_error">Not working</string>
+    <string name="tracker_not_contacted">Not asked yet</string>
+    <string name="tracker_next">next in %1$s</string>
+    <string name="tracker_tier">tier %1$d</string>
+    <plurals name="tracker_seeds">
+        <item quantity="one">%d seed</item>
+        <item quantity="other">%d seeds</item>
+    </plurals>
+    <plurals name="tracker_leechers">
+        <item quantity="one">%d leecher</item>
+        <item quantity="other">%d leechers</item>
+    </plurals>
+    <plurals name="tracker_downloaded">
+        <item quantity="one">%d download</item>
+        <item quantity="other">%d downloads</item>
+    </plurals>
+    <string name="torrent_no_peers">No peers connected right now.</string>
+    <string name="torrent_peers_stopped">Peers show while the torrent runs.</string>
+    <string name="torrent_add_peer">Add peer</string>
+    <string name="torrent_peer_field">Address and port</string>
+    <string name="torrent_peer_hint">For example 203.0.113.5:6881, or [2001:db8::1]:6881</string>
+    <string name="torrent_peer_invalid">That isn’t an address and port (or the torrent isn’t running)</string>
+    <string name="torrent_peer_unknown_client">Unknown client</string>
+    <string name="peer_flag_seed">Seed</string>
+    <string name="peer_flag_encrypted">Encrypted</string>
+    <string name="peer_flag_incoming">Incoming</string>
+    <string name="peer_flag_web">Web seed</string>
+    <string name="torrent_info_name">Name</string>
+    <string name="torrent_info_size">Size</string>
+    <string name="torrent_info_files">Files</string>
+    <string name="torrent_info_created_by">Created by</string>
+    <string name="torrent_info_created_on">Created on</string>
+    <string name="torrent_info_comment">Comment</string>
+    <string name="torrent_info_private">Private torrent</string>
+    <string name="torrent_info_added">Added</string>
+    <string name="torrent_info_finished">Finished</string>
+    <string name="torrent_options">Options</string>
+    <string name="torrent_download_limit">Download limit</string>
+    <string name="torrent_upload_limit">Upload limit</string>
+    <string name="torrent_own_seed_goal">Share after downloading</string>
+    <string name="seed_default">As in Settings</string>
+    <string name="seed_default_long">As in Settings → Torrents</string>
+    <string name="torrent_move">Move to…</string>
+    <string name="torrent_save_file">Save .torrent</string>
+    <string name="torrent_share_magnet">Share magnet link</string>
+    <string name="torrent_moving">Moved to the new folder</string>
+    <string name="torrent_moving_now">Moving the torrent’s files…</string>
+    <string name="torrent_move_failed">Can’t move there: pick a folder Tailrace can write in (allow writing into any folder in Settings → Torrents)</string>
+    <string name="torrent_file_saved">Torrent file saved</string>
+    <string name="torrent_file_save_failed">Couldn’t save the torrent file</string>
+    <string name="torrent_file_nothing_yet">Nothing of this file has been downloaded yet</string>
+    <string name="start_sharing_body">Resume shares it with others in the swarm (seeding) until you pause it.</string>
+
+    <string name="settings_section_torrents">Torrents</string>
+    <string name="torrent_folder_copied">This folder gets the torrent through app storage: it’s copied there when finished, and Check files copies it back.</string>
+    <string name="torrent_folder_copied_allow">Tap to let Tailrace write into any folder (All files access).</string>
+    <string name="settings_all_files">Write into any folder</string>
+    <string name="settings_all_files_on">Torrents go straight into the folder you pick, on the phone or an SD card. Check files and sharing work there too, with no copies.</string>
+    <string name="settings_all_files_off">Off: a folder outside Download and Documents gets its torrents through app storage and a copy. Turn on Android’s “All files access” for Tailrace to write there directly.</string>
+    <string name="settings_vpn_only">Only over a VPN</string>
+    <string name="settings_vpn_only_body">Torrents wait until a VPN is connected and stop the moment it drops</string>
+    <string name="vpn_connected">VPN connected</string>
+    <string name="vpn_connected_named">VPN connected · %1$s</string>
+    <string name="vpn_none">No VPN connected</string>
+    <string name="vpn_none_detail">Torrents wait until one is. A VPN that leaves Tailrace out doesn’t count.</string>
+    <string name="settings_seed">Share after downloading</string>
+    <string name="settings_seed_body">Keep uploading to others until a torrent has sent this many times its size.</string>
+    <string name="seed_off">Off</string>
+    <string name="seed_times" translatable="false">%1$d×</string>
+    <string name="seed_always">Always</string>
+    <string name="settings_upload_limit">Upload limit</string>
+    <string name="settings_upload_limit_body">Per second, for all torrents together</string>
+    <string name="upload_limit_none">None</string>
+    <string name="settings_encryption">Encrypted peers only</string>
+    <string name="settings_encryption_body">Fewer peers, but your network can’t tell what is shared</string>
+
+    <string name="settings_proxy">Proxy</string>
+    <string name="proxy_off_body">Off · connects directly</string>
+    <string name="proxy_summary_unused">%1$s · not used</string>
+    <string name="proxy_title">Proxy</string>
+    <string name="proxy_type_off">Off</string>
+    <string name="proxy_type_http" translatable="false">HTTP</string>
+    <string name="proxy_type_socks" translatable="false">SOCKS5</string>
+    <string name="proxy_server">Server</string>
+    <string name="proxy_server_hint" translatable="false">proxy.example.com</string>
+    <string name="proxy_port">Port</string>
+    <string name="proxy_auth">Sign in</string>
+    <string name="proxy_auth_body">The proxy asks for a user name and password</string>
+    <string name="proxy_user">User name</string>
+    <string name="proxy_password">Password</string>
+    <string name="proxy_use_for">Use for</string>
+    <string name="proxy_for_downloads">Downloads</string>
+    <string name="proxy_for_browser">Browser</string>
+    <string name="proxy_for_torrents">Torrents</string>
+    <string name="proxy_test">Test</string>
+    <string name="proxy_testing">Testing the proxy…</string>
+    <string name="proxy_works">Works · answered in %1$d ms</string>
+    <string name="proxy_failed">Couldn’t connect through the proxy</string>
+    <string name="proxy_save">Save</string>
+    <string name="proxy_invalid_server">Type a server name or address</string>
+    <string name="proxy_invalid_port">1 to 65535</string>
+    <string name="proxy_torrents_http">Through an HTTP proxy, torrents reach peers over TCP only: no DHT.</string>
+    <string name="proxy_for_torrent_peers">Use proxy for peer connections</string>
+    <string name="proxy_for_torrent_peers_body">Send peer traffic through the proxy too. When off, only trackers use the proxy and peers connect directly.</string>
+    <string name="proxy_for_torrents_peers">Torrents &amp; peers</string>
+    <string name="proxy_torrents_http_trackers">Through an HTTP proxy, only HTTP/HTTPS trackers use the proxy; peers connect directly.</string>
+
+    <string name="torrent_add_title">Add torrent</string>
+    <string name="torrent_open_file">Torrent file</string>
+    <string name="torrent_getting_files">Getting the file list from peers…</string>
+    <string name="torrent_already_added">This torrent is already in your downloads</string>
+    <string name="torrent_files_wait_vpn">Waiting for a VPN to ask peers for the file list</string>
+    <string name="torrent_start_now_note">You can start now: every file is downloaded once the list arrives.</string>
+    <string name="torrent_files">Files</string>
+    <plurals name="torrent_files_selected">
+        <item quantity="one">%1$d of %2$d file · %3$s</item>
+        <item quantity="other">%1$d of %2$d files · %3$s</item>
+    </plurals>
+    <string name="torrent_select_all">All</string>
+    <string name="torrent_select_none">None</string>
+    <string name="torrent_sequential">Download in order</string>
+    <string name="torrent_sequential_body">A video can play before it’s finished; may be slower</string>
+    <string name="torrent_first_last">First and last pieces first</string>
+    <string name="torrent_first_last_body">Each file’s start and end come first, so a player can open it sooner</string>
+    <string name="torrent_vpn_waiting">No VPN is connected: this torrent waits until one is.</string>
+    <string name="torrent_magnet">Magnet link</string>
+    <string name="torrent_file_source">Torrent file · %1$s</string>
+    <string name="torrent_kind">Torrent</string>
+    <plurals name="torrent_file_count">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="torrent_trackers">
+        <item quantity="one">%d tracker</item>
+        <item quantity="other">%d trackers</item>
+    </plurals>
+    <string name="stat_download">Download</string>
+    <string name="stat_upload">Upload</string>
+    <string name="stat_peers">Peers</string>
+    <plurals name="peers_value">
+        <item quantity="one">%1$d · %2$d seed</item>
+        <item quantity="other">%1$d · %2$d seeds</item>
+    </plurals>
+    <string name="torrent_card_title">Torrent</string>
+    <string name="torrent_pieces_title">Pieces</string>
+    <string name="torrent_pieces_summary">%1$s of %2$s pieces · %3$s each</string>
+    <string name="torrent_pieces_have">Have</string>
+    <string name="torrent_pieces_partly">Partly</string>
+    <string name="torrent_pieces_missing">Missing</string>
+    <plurals name="torrent_show_all_files">
+        <item quantity="one">Show %1$d file</item>
+        <item quantity="other">Show all %1$d files</item>
+    </plurals>
+    <string name="torrent_info_hash">Info hash</string>
+    <string name="torrent_magnet_copied">Magnet link copied</string>
+    <string name="file_priority_high">High</string>
+    <string name="file_priority_skip_short">Skip</string>
+    <string name="torrent_sharing_until">Until ratio %1$s · %2$s now</string>
+    <string name="torrent_sharing_always">Until you pause it · ratio %1$s now</string>
+    <string name="torrent_uploaded">Uploaded %1$s</string>
+    <string name="vpn_banner_title">Torrents are waiting for a VPN</string>
+    <plurals name="vpn_banner_body">
+        <item quantity="one">%d torrent starts once a VPN is connected</item>
+        <item quantity="other">%d torrents start once a VPN is connected</item>
+    </plurals>
+    <string name="vpn_open_settings">VPN settings</string>
+
+    <!-- Torrent files, priorities, web sources, check files -->
+    <string name="file_priority_title">Priority</string>
+    <string name="folder_open">Open</string>
+    <string name="folder_closed">Closed</string>
+    <string name="folder_open_action">Show its files</string>
+    <string name="folder_close_action">Hide its files</string>
+    <string name="folder_priority_title">Priority of every file in it</string>
+    <string name="file_priority_mixed">Mixed</string>
+    <string name="file_priority_normal_name">Normal</string>
+    <string name="file_priority_low">Low</string>
+    <string name="file_priority_skip_name">Don’t download</string>
+    <string name="file_priority_of">%1$s: %2$s priority</string>
+    <string name="torrent_file_skipped">%1$s · Not downloaded</string>
+    <string name="torrent_file_done">%1$s · Done</string>
+    <string name="torrent_copy_magnet_short">Magnet link</string>
+    <string name="torrent_recheck">Check files</string>
+    <string name="torrent_checking">Checking files · %1$d%%</string>
+    <string name="web_seeds_title">Web sources</string>
+    <string name="web_seeds_body">The same files on web servers. Their pieces download alongside the peers, and each one is checked against the torrent.</string>
+    <string name="web_seed_add">Add web link</string>
+    <string name="web_seed_add_for_file">Add a web link for it</string>
+    <string name="web_seed_has_link">Has a web link</string>
+    <string name="web_seed_remove">Remove %1$s</string>
+    <string name="web_seed_idle">Waiting</string>
+    <string name="web_seed_received">Received %1$s</string>
+    <string name="web_seed_checking">Checking…</string>
+    <string name="web_seed_done">Done · received %1$s</string>
+    <string name="web_seed_done_plain">Done</string>
+    <string name="web_seed_active">%1$s · received %2$s</string>
+    <string name="web_seed_waiting_pieces">Connected · the peers have the pieces left</string>
+    <string name="web_seed_waiting_busy">Server busy · trying again shortly</string>
+    <string name="web_seed_waiting_error">No answer · trying again shortly</string>
+    <string name="web_seed_retry">Try %1$s again</string>
+    <string name="web_seed_problem_size">The file on the server is another size</string>
+    <string name="web_seed_problem_ranges">The server only sends the whole file, not parts of it</string>
+    <string name="web_seed_problem_unreachable">The link doesn’t work</string>
+    <string name="web_seed_problem_bad_data">Its pieces didn’t match the torrent: another file</string>
+    <string name="web_seed_problem_proxy">Not used while torrent peers go through a proxy</string>
+    <string name="web_seed_add_title">Add web link</string>
+    <string name="web_seed_add_body">A link to one of this torrent’s files on a web server, or to a folder with all of them. Its pieces are fetched alongside the peers, so the torrent downloads faster.</string>
+    <string name="web_seed_file">File</string>
+    <string name="web_seed_check_ok">Same file size (%1$s), and the server sends parts of it</string>
+    <string name="web_seed_check_ok_all">The torrent’s files are there: %1$s is the same size (%2$s), and the server sends parts of it</string>
+    <string name="web_seed_all_files">All files</string>
+    <string name="web_seed_all_files_hint">A folder with the torrent’s files in it</string>
+    <string name="web_seed_all_files_detail">The torrent’s folder · %1$s · %2$s</string>
+    <string name="web_seed_sizes">%1$s on the server, %2$s in the torrent</string>
+    <string name="web_seed_add_button">Add link</string>
+
+    <!-- Browser search engine, per-site ad-block, SSL & HTTP login, sharing -->
+    <string name="settings_search_engine">Search engine</string>
+    <string name="search_engine_duckduckgo" translatable="false">DuckDuckGo</string>
+    <string name="search_engine_google" translatable="false">Google</string>
+    <string name="search_engine_brave" translatable="false">Brave Search</string>
+    <string name="search_engine_startpage" translatable="false">Startpage</string>
+    <string name="search_engine_qwant" translatable="false">Qwant</string>
+    <string name="browser_allow_ads">Allow ads on this site</string>
+    <string name="browser_allow_ads_body">Pause ad blocking while visiting this site</string>
+    <string name="browser_share_page">Share</string>
+    <string name="browser_connection_secure">Connection is secure</string>
+    <string name="browser_connection_insecure">Connection is not secure</string>
+    <string name="browser_ssl_title">Connection is not secure</string>
+    <string name="browser_ssl_body">The certificate for %1$s could not be verified (%2$s). Your connection might be intercepted.</string>
+    <string name="browser_ssl_go_back">Go back</string>
+    <string name="browser_ssl_continue">Continue anyway</string>
+    <string name="browser_auth_title">Sign in</string>
+    <string name="browser_auth_body">%1$s asks for a username and password</string>
+    <string name="browser_auth_username">Username</string>
+    <string name="browser_auth_password">Password</string>
+    <string name="browser_auth_sign_in">Sign in</string>
+    <string name="stats_ads_blocked_title">Ads &amp; trackers blocked</string>
+    <plurals name="stats_ads_blocked_count">
+        <item quantity="one">%1$s blocked</item>
+        <item quantity="other">%1$s blocked</item>
+    </plurals>
+    <string name="action_share_file">Share file</string>
+
+    <!-- The app's language, and texts that were written in the code -->
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">Same as the phone</string>
+    <string name="internal_storage">Internal storage</string>
+    <string name="stats_site_torrents">Torrents</string>
+    <string name="browser_find_count">%1$d of %2$d</string>
+    <string name="proxy_wrong_login">The proxy didn’t accept the user name or password</string>
+    <!-- Why a certificate is refused; goes into the brackets of browser_ssl_body. -->
+    <string name="ssl_expired">it has expired</string>
+    <string name="ssl_other_site">it belongs to another site</string>
+    <string name="ssl_untrusted">nobody the phone trusts issued it</string>
+    <string name="ssl_not_yet_valid">it isn’t valid yet</string>
+    <string name="ssl_invalid_date">its date is wrong</string>
+    <string name="ssl_invalid">it isn’t valid</string>
+
+    <!-- Settings in groups, with a search box -->
+    <string name="settings_search">Search settings</string>
+    <string name="settings_search_clear">Clear search</string>
+    <string name="settings_search_none">No setting matches “%1$s”.</string>
+    <string name="settings_page_saving">Saving files</string>
+    <string name="settings_page_speed">Speed and connections</string>
+    <string name="settings_page_when">When to download</string>
+    <string name="settings_page_look">Look and language</string>
+    <string name="settings_page_data">Backup and data</string>
+    <string name="summary_not_sorted">Not sorted</string>
+    <string name="summary_sorted_type">Sorted by type</string>
+    <string name="summary_sorted_site">Sorted by site</string>
+    <string name="summary_at_once">%1$s at once</string>
+    <string name="summary_no_limit">No speed limit</string>
+    <string name="summary_any_time">Any time</string>
+    <string name="summary_hours">%1$s to %2$s</string>
+    <string name="summary_any_network">Any network</string>
+    <string name="summary_any_battery">Any battery level</string>
+    <string name="summary_battery_above">Battery above %1$s</string>
+    <string name="summary_ads_blocked">Ads blocked</string>
+    <string name="summary_ads_not_blocked">Ads not blocked</string>
+    <string name="summary_no_sharing">No sharing after downloading</string>
+    <string name="summary_sharing_until">Shares up to %1$s its size</string>
+    <string name="summary_sharing_always">Always shares after downloading</string>
+    <string name="summary_wallpaper_colors">Wallpaper colors</string>
+    <string name="summary_theme_system">Light or dark like the phone</string>
+    <string name="summary_theme_light">Light theme</string>
+    <string name="summary_theme_dark">Dark theme</string>
+    <string name="summary_phone_language">Phone’s language</string>
+    <string name="summary_no_backup">No automatic backup</string>
+    <string name="summary_backup_on">Automatic backups on</string>
+    <string name="summary_backup_failing">Automatic backup can’t be saved</string>
+    <string name="settings_start_shared">Start shared links right away</string>
+    <string name="settings_start_shared_body">A link shared from another app downloads at once, without asking first</string>
+
+    <!-- The copied link, and New download with its options folded away -->
+    <string name="copied_link">Copied link</string>
+    <string name="copied_link_body">Tap to download it</string>
+    <string name="copied_link_download">Download</string>
+    <string name="copied_link_dismiss">Hide the copied link</string>
+    <string name="save_to_free">%1$s free</string>
+    <string name="more_options">More options</string>
+    <string name="more_options_shown">Shown</string>
+    <string name="more_options_hidden">Hidden</string>
+
+    <!-- Details on one screen -->
+    <string name="details_time_left">%1$s left</string>
+    <string name="details_link">Link</string>
+    <string name="details_can_resume">Can be resumed</string>
+    <string name="details_cannot_resume">Can’t be resumed</string>
+    <string name="details_page_made">Made by the page itself</string>
+    <string name="details_check">Check the file</string>
+    <string name="details_check_none">No checksum added</string>
+    <string name="details_check_added">%1$s checksum added</string>
+    <string name="details_check_done">%1$s worked out</string>
+    <string name="details_started">Started: %1$s</string>
+
+    <!-- The browser’s first page -->
+    <string name="browser_hint_title">How to download from a page</string>
+    <string name="browser_hint_open">Open the page</string>
+    <string name="browser_hint_open_body">Search or type its link in the box above.</string>
+    <string name="browser_hint_file">Tap a file’s link</string>
+    <string name="browser_hint_file_body">Tailrace shows its name and size before it starts.</string>
+    <string name="browser_hint_video">Play a video</string>
+    <string name="browser_hint_video_body">The round button below turns into a download button when it can be saved.</string>
+
+    <!-- The new Downloads list and the speed graphs -->
+    <string name="speed_last_minute">Speed, last minute</string>
+    <string name="status_paused_at">Paused at %1$s</string>
+    <string name="error_connection_lost_at">Connection lost at %1$s</string>
+
+    <!-- New download: a video picked in the Browser -->
+    <string name="quality">Quality</string>
+    <string name="quality_playing">playing now</string>
+    <string name="quality_about_size">~%1$s</string>
+    <string name="quality_all">All qualities</string>
+    <string name="checking_video">Checking the video…</string>
+    <string name="other_videos">Other videos on this page</string>
+    <plurals name="other_videos_count">
+        <item quantity="one">%1$d more</item>
+        <item quantity="other">%1$d more</item>
+    </plurals>
+    <string name="subtitles_set">subtitles: %1$s</string>
+    <string name="subtitles_offered">subtitles available</string>
+    <string name="choose_video">Choose a video</string>
+    <plurals name="videos_on_page">
+        <item quantity="one">%1$d on this page</item>
+        <item quantity="other">%1$d on this page</item>
+    </plurals>
+    <string name="quality_up_to">up to %1$s</string>
+
+    <!-- Browser: what the round button says, a video already saved, a download just started -->
+    <string name="video_refused">This video can’t be saved</string>
+    <string name="video_refused_live">It is a live broadcast. Once it is over, the site often offers it as a normal video.</string>
+    <string name="video_refused_protected">The site protects it against copying (DRM). Tailrace does not get around that.</string>
+    <string name="paste_a_link">Paste a link</string>
+    <string name="video_have">You already have this</string>
+    <string name="video_have_unfinished">Already in your downloads</string>
+    <string name="started_progress">%1$d%% · %2$s</string>
+    <plurals name="nav_running">
+        <item quantity="one">%1$d download running</item>
+        <item quantity="other">%1$d downloads running</item>
+    </plurals>
+
+    <!-- Browser: several videos at once, and the quality to start with -->
+    <string name="videos_select">Select several</string>
+    <string name="videos_select_end">Stop selecting</string>
+    <plurals name="videos_selected">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="videos_quality">Quality, up to</string>
+    <plurals name="videos_later">
+        <item quantity="one">%1$d download set for later</item>
+        <item quantity="other">%1$d downloads set for later</item>
+    </plurals>
+    <string name="settings_video_quality">Video quality to start with</string>
+    <string name="settings_video_quality_body">What New download starts on for a video of a page. One that doesn’t come in it starts on the next one down.</string>
+    <string name="video_quality_playing">Same as the player</string>
+    <string name="video_quality_best">Best there is</string>
+    <string name="video_quality_up_to">Up to %1$s</string>
+
+    <!-- Browser: suggestions while typing an address, and the menu -->
+    <string name="suggest_search">Search with %1$s</string>
+    <string name="suggest_open">Open this address</string>
+    <string name="suggest_copied">Go to the copied link</string>
+    <string name="suggest_copied_body">From the clipboard</string>
+    <string name="suggest_copied_none">What you copied holds no link</string>
+    <string name="browser_menu_videos">Videos on this page</string>
+    <plurals name="browser_menu_videos_found">
+        <item quantity="one">%1$d found</item>
+        <item quantity="other">%1$d found</item>
+    </plurals>
+</resources>
