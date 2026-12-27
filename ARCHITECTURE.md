@@ -124,7 +124,11 @@ to start over.
   what it had left. Ranges only move under a lock, so no byte is written twice or skipped.
 - **Servers with a connection limit** (`ConnectionGate`). Connections open a few at a time. A refusal
   while others are being served means "no room", not an error: the limit is lowered, remembered for the
-  host, and the segment waits for a free slot.
+  host for ten minutes, and the segment waits for a free slot. Downloads from one host count together
+  (`HostConnections`): one that finds no room because of another waits for it, and learns nothing
+  lasting about the host meanwhile.
+- **Servers that ignore ranges** after saying they don't are asked for the whole file in one connection,
+  as long as nothing was saved yet. After that, a whole file in place of a part means the file changed.
 
 ### Saving progress
 
@@ -166,7 +170,7 @@ from the background.
 - WorkManager's job ids are confined to 10,000–20,000, so they can't collide with the transfer jobs.
 - The wake lock is held only while the engine is busy, not through a long wait for a network.
 - **Scheduled starts** use an exact alarm if the user has allowed it, else an inexact one that still
-  fires while the phone sleeps.
+  fires while the phone sleeps. They are set again whenever the engine starts, as a force stop drops them.
 - **Notifications** are posted again only when their content changes; Android limits how often an app may
   update them. Cancel opens the app and asks first.
 
@@ -200,8 +204,8 @@ it again or keeps it anyway.
 
 Replaces an expired or slow link without losing progress. The new link must have the same size and
 support ranges. A different `ETag` or date is only a warning, since mirrors often differ. The download
-is stopped first, then the link, its validators and the status change together, so old segments never
-resume against the new link. Checking the hash at the end is what really guards against a mirror with
+goes on while the new link is checked. Once it is applied, the download is stopped, then the link, its
+validators and the status change together, so old segments never resume against the new link. Checking the hash at the end is what really guards against a mirror with
 different content.
 
 ## Streams (HLS and DASH)
@@ -220,7 +224,11 @@ result without re-encoding.
   pause or any doubt throws it away, and the joined tracks are combined at the end.
 - **Remuxing** (`AndroidRemuxer`) uses `MediaExtractor` and `MediaMuxer`. It handles packed AAC frames,
   clocks that start over between parts, and streams whose sound is in a file of its own. A transport
-  stream that can't be repackaged is saved as `.ts`.
+  stream that can't be repackaged is saved as `.ts`. If the extractor silently reads only a small part of
+  a file, that counts as a failure and the joined tracks are kept.
+- **Bare sound** (`PackedAudio`). HLS may send AAC or MP3 without a container, each part behind an ID3 tag
+  with its start time. Those tags would end the sound early, so only the first is kept; it lines the
+  sound up with the picture.
 - **Where.** Parts and the finished video are kept in app storage and then copied to the destination,
   which is faster than muxing straight into shared storage. If there is no room for that, the video is
   written straight to its destination.
@@ -240,6 +248,11 @@ The task compares them with libtorrent's on every beat and corrects differences:
 piece priorities once those have been applied. libtorrent applies file priorities on its disk thread and
 resets the pieces when it does, so building on what it reports would bring back old choices.
 
+**Files that are already there.** libtorrent takes any file under a torrent's name for its own and writes
+over it. So a new torrent that would meet some gets a folder of its own, unless the user chooses "Use the
+existing files"; those stay when the download is cancelled. A magnet link's name is known only once
+its file list arrives, so until then it writes nothing.
+
 **Web links.** A torrent's files can also come from ordinary web servers. libtorrent stays the only
 scheduler: `LocalWebServer` listens on the phone's loopback address and is given to libtorrent as a
 standard web seed, and `WebLink` fetches the ranges it asks for.
@@ -247,6 +260,8 @@ standard web seed, and `WebLink` fetches the ranges it asks for.
 - The address contains a random token, and nothing is answered while links aren't allowed.
 - Before use, one piece is fetched from a link and compared with the torrent's hash, so a wrong file
   fails that link before libtorrent bans the seed.
+- Permission is asked before every request, and the ones under way are cancelled when it ends.
+- All links share one 12 MiB cache, and only four are checked at once.
 - Small requests are answered from shared 256 KiB chunks. Otherwise large pieces would mean thousands of
   tiny requests to the server.
 - Handing pieces to libtorrent directly (`add_piece`) was tried and dropped: writing a block that a peer
@@ -273,8 +288,11 @@ there are none it is sealed to loopback, with DHT, UPnP and local discovery off.
 - A WebView can't sign in to every kind of proxy. `BrowserRelay` is a small proxy inside the app that
   does it. It asks for a password made up for each run, since other apps can reach loopback ports too,
   and it never connects directly.
-- WebRTC can reveal the public address around any proxy, so it is removed from pages while the Browser
-  uses one.
+- WebRTC can reveal the public address around any proxy, so it is removed from pages, and the frames and
+  windows they open, while the Browser uses one.
+- If the WebView can't use a proxy, or the saved proxy can't be read, nothing is loaded. OkHttp would
+  connect directly to host names `java.net.URI` can't read; names aren't looked up while a proxy is set,
+  so those requests fail instead.
 
 ## Browser
 
