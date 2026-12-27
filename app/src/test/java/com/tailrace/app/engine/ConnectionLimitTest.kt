@@ -44,6 +44,7 @@ class ConnectionLimitTest {
         known: Int? = null,
         // Two retries only: a refusal for lack of room must not use them up.
         retry: RetryPolicy = RetryPolicy(delaysMs = listOf(20L, 20L)),
+        host: HostConnections.Host = HostConnections.Host(),
     ): Run = runBlocking {
         val store = FakeDownloadStore()
         val files = TempPartFiles(temp.newFolder())
@@ -67,8 +68,10 @@ class ConnectionLimitTest {
             files = files,
             retry = retry,
             flushIntervalMs = 50,
+            othersPauseMs = 20,
             knownConnectionLimit = known,
             onConnectionLimit = { learned += it },
+            host = host,
         )
         withTimeout(60_000) { task.run() }
         Run(store, id, files, learned)
@@ -173,5 +176,31 @@ class ConnectionLimitTest {
 
     private companion object {
         const val MIB = 1 shl 20
+    }
+
+    @Test(timeout = 60_000)
+    fun aBrokenLinkGivesUpThoughOthersFromTheServerAreServed() {
+        // Another download from the same server runs for hours; this link answers 500 whatever is open.
+        val body = Random(8).nextBytes(MIB)
+        val busy = HostConnections.Host().apply { opened() }
+        val server = serverOf(body, limit = 0, refusal = LimitedServer.Refusal.ERROR)
+        val failure = runCatching { download(server, body, connections = 2, host = busy) }.exceptionOrNull()
+        assertTrue("failed after its tries: $failure", failure is TransferException)
+        // Given the benefit of the doubt for a while first (each try asks twice: HEAD, then GET).
+        assertTrue("${server.requests.get()} requests", server.requests.get() in 40..60)
+    }
+
+    @Test(timeout = 60_000)
+    fun aServerThatSaysItIsBusyIsWaitedForWhileOthersAreServed() {
+        val body = Random(9).nextBytes(MIB)
+        val others = HostConnections.Host().apply { opened() }
+        val server = serverOf(body, limit = 0)
+        kotlin.concurrent.thread(isDaemon = true) {
+            // More refusals than any error is given: it is still waiting. Then there is room.
+            while (server.refused.get() < 60) Thread.sleep(5)
+            server.limit = 2
+        }
+        val run = download(server, body, connections = 2, host = others)
+        assertArrayEquals(body, run.files.partFile(run.id).readBytes())
     }
 }

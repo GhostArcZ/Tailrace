@@ -620,6 +620,12 @@ class TorrentSession @Inject constructor(
         return meta
     }
 
+    /** Saves download [id]'s resume data, which may hold a file list it didn't before. */
+    fun saveResume(id: Long, bytes: ByteArray) {
+        resumeFile(id).writeAtomically(bytes)
+        noMeta -= id
+    }
+
     /** Saves a new torrent's resume data ([TorrentMeta.bytes]) and file list for download [id]. */
     fun store(id: Long, meta: TorrentMeta) {
         if (meta.bytes.isNotEmpty()) resumeFile(id).writeAtomically(meta.bytes)
@@ -665,6 +671,20 @@ class TorrentSession @Inject constructor(
 
     fun noteExisting(id: Long, paths: List<String>) = existingFile(id).writeAtomically(Json.encodeToString(paths).toByteArray())
 
+    /** There while the folder of download [id] may still change: its name, so what it could meet there, isn't known yet. */
+    private fun undecidedFile(id: Long): File = File(dataDir, "$id.undecided")
+
+    /**
+     * Whether download [id] is a magnet link that hasn't settled on its folder ([TorrentStorage.startingDir]).
+     * Its resume data can't tell: that may hold the file list already, saved as it was stopped just then.
+     */
+    fun isFolderUndecided(id: Long): Boolean = undecidedFile(id).isFile
+
+    fun setFolderUndecided(id: Long, undecided: Boolean) {
+        val file = undecidedFile(id)
+        if (undecided) file.writeAtomically(ByteArray(0)) else file.delete()
+    }
+
     /** Files that were there before download [id] started (relative to its folder): the user's, not the download's. */
     fun existingBefore(id: Long): Set<String> = runCatching {
         existingFile(id).takeIf { it.isFile }?.readText()?.takeIf { it.isNotEmpty() }?.let { Json.decodeFromString<List<String>>(it) }.orEmpty().toSet()
@@ -677,6 +697,7 @@ class TorrentSession @Inject constructor(
         filesFile(id).delete()
         replacedCopyFile(id).delete()
         existingFile(id).delete()
+        undecidedFile(id).delete()
         noMeta -= id
         if (hash != null) {
             fileErrors.remove(hash)

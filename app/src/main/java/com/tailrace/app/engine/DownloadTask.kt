@@ -68,6 +68,7 @@ class DownloadTask(
     /** The speed cap: the one shared with every other download, and this download's own; null for none. */
     private val limiter: RateLimit? = null,
     private val flushIntervalMs: Long = FLUSH_INTERVAL_MS,
+    private val othersPauseMs: Long = OTHERS_PAUSE_MS,
     /** Called with the total downloaded bytes whenever data arrives. */
     private val onProgress: (Long) -> Unit = {},
     /** Called when body bytes arrive, the first time and again after every connection that had to retry. */
@@ -232,7 +233,7 @@ class DownloadTask(
     /** The same silent retries as a segment gets, for a connection that fails before any data. */
     private suspend fun probeWithRetries(): ProbeOutcome {
         var retries = 0
-        var forbidden = 0
+        var unsure = 0
         while (true) {
             val since = retrySignal.mark()
             val failure = when (val outcome = prober.probe(download.url, download.session())) {
@@ -245,8 +246,8 @@ class DownloadTask(
                 is ProbeOutcome.Stream, is ProbeOutcome.StreamRefused ->
                     TransferException(DownloadError.UNKNOWN, retryable = false, message = "The link is now a streaming playlist")
             }
-            if (host.served > 0 && mayBeNoRoom(failure) && (failure.retryable || ++forbidden <= MAX_FORBIDDEN)) {
-                waitBeforeRetry(OTHERS_PAUSE_MS, since)
+            if (host.served > 0 && mayBeNoRoom(failure) && (saysNoRoom(failure) || ++unsure <= MAX_UNSURE)) {
+                waitBeforeRetry(othersPauseMs, since)
                 continue
             }
             if (!retry.shouldRetry(retries, failure)) throw failure
@@ -257,6 +258,9 @@ class DownloadTask(
 
     /** What a server that allows only so many connections says to one more: busy, forbidden, or nothing at all. */
     private fun mayBeNoRoom(failure: TransferException) = failure.retryable || failure.error == DownloadError.LINK_EXPIRED
+
+    /** Busy, or no answer: worth waiting for as long as it takes. Any other error (a 403, a 500) may be the link's own. */
+    private fun saysNoRoom(failure: TransferException) = failure.busy || failure.error == DownloadError.CONNECTION_LOST
 
     /**
      * The saved progress counts bytes the part doesn't hold: it was deleted (and made again empty)
@@ -294,7 +298,7 @@ class DownloadTask(
         live.incrementAndGet()
         try {
             var retries = 0
-            var forbidden = 0
+            var unsure = 0
             var furthest = part.written
             while (true) {
                 val since = retrySignal.mark()
@@ -331,10 +335,10 @@ class DownloadTask(
                 }
                 // None of this download's is served, but other downloads' from the same server are: they
                 // may have all the room there is. It waits for them, not hammering the server; a link
-                // that is forbidden all along has run out after all.
-                if (noRoom && gate.othersServed > 0 && (failure.retryable || ++forbidden <= MAX_FORBIDDEN)) {
+                // that is forbidden, or answered with an error, all along is broken after all.
+                if (noRoom && gate.othersServed > 0 && (saysNoRoom(failure) || ++unsure <= MAX_UNSURE)) {
                     noteReconnecting(part)
-                    waitBeforeRetry(OTHERS_PAUSE_MS, since)
+                    waitBeforeRetry(othersPauseMs, since)
                     continue
                 }
                 // Progress beyond the high-water mark means this problem is over; non-resumable retries
@@ -526,9 +530,9 @@ class DownloadTask(
         const val IDLE_CHECK_MS = 250L
         const val NO_ROOM_PAUSE_MS = 250L
 
-        /** Between two tries while other downloads have the server's room, and how often a "forbidden" is taken for that. */
+        /** Between two tries while other downloads have the server's room, and how often a "forbidden" or an error is taken for that. */
         const val OTHERS_PAUSE_MS = 3_000L
-        const val MAX_FORBIDDEN = 20
+        const val MAX_UNSURE = 20
         const val BUFFER_BYTES = 64 * 1024
         const val OK = 200
         const val PARTIAL_CONTENT = 206

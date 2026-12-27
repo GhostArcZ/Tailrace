@@ -14,11 +14,11 @@ import kotlin.concurrent.thread
  */
 class LimitedServer(
     private val body: ByteArray,
-    private val limit: Int,
+    @Volatile var limit: Int,
     private val refusal: Refusal = Refusal.UNAVAILABLE,
     private val bytesPerSecond: Long = 2_000_000,
 ) : AutoCloseable {
-    enum class Refusal { UNAVAILABLE, FORBIDDEN, TOO_MANY, DROP }
+    enum class Refusal { UNAVAILABLE, FORBIDDEN, TOO_MANY, ERROR, DROP }
 
     private val server = ServerSocket(0)
     private val serving = AtomicInteger(0)
@@ -63,6 +63,7 @@ class LimitedServer(
                     Refusal.UNAVAILABLE -> out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                     Refusal.FORBIDDEN -> out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                     Refusal.TOO_MANY -> out.write("HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    Refusal.ERROR -> out.write("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                     Refusal.DROP -> Unit
                 }
                 out.flush()

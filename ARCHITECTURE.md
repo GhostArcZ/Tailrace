@@ -126,7 +126,8 @@ to start over.
   while others are being served means "no room", not an error: the limit is lowered, remembered for the
   host for ten minutes, and the segment waits for a free slot. Downloads from one host count together
   (`HostConnections`): one that finds no room because of another waits for it, and learns nothing
-  lasting about the host meanwhile.
+  lasting about the host meanwhile. It waits without end only while the server says it is busy, or
+  doesn't answer; a 403 or a 500 that stays is the link's own after about a minute.
 - **Servers that ignore ranges** after saying they don't are asked for the whole file in one connection,
   as long as nothing was saved yet. After that, a whole file in place of a part means the file changed.
 
@@ -265,9 +266,11 @@ resets the pieces when it does, so building on what it reports would bring back 
 
 **Files that are already there.** libtorrent takes any file under a torrent's name for its own and writes
 over it. So a new torrent that would meet some gets a folder of its own, unless the user chooses "Use the
-existing files"; those stay when the download is cancelled. A magnet link's name is known only once
-its file list arrives, so until then it writes nothing. Android leaves other apps' files out of a folder's
-list, so the torrent's own paths are asked for one by one; files it may not open aren't offered for use.
+existing files"; those stay when the download is cancelled. A magnet link's name is known only once its file
+list arrives, so until then it writes nothing, and a small file beside its resume data (`<id>.undecided`)
+says that its folder isn't settled, should it be stopped just then. Android leaves other apps' files out of
+a folder's list, so the torrent's own paths are asked for one by one; files it may not open aren't offered
+for use.
 
 **Web links.** A torrent's files can also come from ordinary web servers. libtorrent stays the only
 scheduler: `LocalWebServer` listens on the phone's loopback address and is given to libtorrent as a
