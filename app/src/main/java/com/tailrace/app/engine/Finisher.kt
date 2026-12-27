@@ -92,10 +92,19 @@ internal class Finisher(
         try {
             // The finished name is stored before the rename: if the app stops right after it, the
             // next try finds the file under that name instead of a missing part.
-            withContext(Dispatchers.IO) { files.finalLocation(d) }?.let { planned ->
-                if (planned != d.finalPath) d = store.update(id) { it.copy(finalPath = planned) } ?: return false
+            var published: Published? = null
+            var tries = 0
+            while (published == null) {
+                withContext(Dispatchers.IO) { files.finalLocation(d) }?.let { planned ->
+                    if (planned != d.finalPath) d = store.update(id) { it.copy(finalPath = planned) } ?: return false
+                }
+                published = try {
+                    withContext(Dispatchers.IO) { files.publish(d) }
+                } catch (e: NameTakenException) {
+                    if (++tries == MAX_NAMES) throw e
+                    null
+                }
             }
-            val published = withContext(Dispatchers.IO) { files.publish(d) }
             val subtitles = withContext(Dispatchers.IO) { saveSubtitles(d, published.displayName) }
             store.update(id) {
                 it.copy(
@@ -134,6 +143,7 @@ internal class Finisher(
             // When it first finished: pausing after sharing doesn't move it to the top of the day.
             it.copy(status = DownloadStatus.COMPLETED, completedAt = it.completedAt ?: time.nowMs(), finalPath = published.location, partLocation = null)
         }
+        files.torrentCopyStored(d.id)
         true
     } catch (e: CancellationException) {
         throw e
@@ -173,6 +183,9 @@ internal class Finisher(
     }
 
     companion object {
+        /** Finished names tried when each is taken before the rename. */
+        private const val MAX_NAMES = 5
+
         /** What a computed hash says against the expected one. */
         fun verdict(expected: String?, computed: String?): VerifyState = when {
             computed == null || expected.isNullOrBlank() -> VerifyState.NONE

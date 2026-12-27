@@ -225,7 +225,10 @@ class TorrentTask(
         // Decided before its folder: the copy may be checked where it is, or in app storage.
         if (restoreFirst) d = storage.restoreCopy(d) { state = TorrentState(infoHash = d.torrentInfoHash.orEmpty(), checking = 0f) }
         d = storage.moveIntoFolder(d)
-        val dir = files.torrentDir(d)
+        val firstStart = d.partLocation == null && d.finalPath == null
+        var dir = files.torrentDir(d)
+        // Decided before libtorrent sees the folder: files there under its name aren't its own.
+        if (firstStart) dir = storage.startingDir(dir)
         if (d.partLocation != dir.absolutePath) d = store.update(id) { it.copy(partLocation = dir.absolutePath) } ?: d
         // Settings changed while it got ready (a copy restored, a folder moved into) count from the
         // moment it is added, not a beat later.
@@ -303,6 +306,23 @@ class TorrentTask(
                     d = metadataArrived(h, d)
                     applyFlags(h, d)
                     saveResume(h)
+                    // Its name is known only now. Nothing was written so far (see [paramsFor]).
+                    val own = storage.startingDir(dir)
+                    if (own == dir) {
+                        withContext(Dispatchers.IO) { h.unsetFlags(TorrentSession.TorrentFlagsUploadMode) }
+                    } else {
+                        session.remove(h)
+                        dir = own
+                        d = store.update(id) { it.copy(partLocation = own.absolutePath) } ?: d
+                        val again = paramsFor(d, dir)
+                        h = session.add(again)
+                        handle = h
+                        addedWith(again, d)
+                        localLinks.handleReplaced()
+                        hadMetadata = again.torrentInfo != null
+                        applyFlags(h, d)
+                        continue
+                    }
                 }
                 if (settingsDirty.getAndSet(false)) {
                     // The row as it is now: settings changed quickly one after another are taken
@@ -502,6 +522,8 @@ class TorrentTask(
         // without its file list yet gets them too: libtorrent applies them when the list comes,
         // before it asks for a piece (by file index, one character each; padding it leaves out itself).
         val info = params.torrentInfo
+        // Without its file list yet, nothing is written until its name is known: there may be other files under it.
+        if (info == null) params.flags = params.flags.or_(TorrentSession.TorrentFlagsUploadMode)
         if (info != null) {
             params.filePriorities(planFor(d, info).files.toPriorities())
         } else {
@@ -717,7 +739,7 @@ class TorrentTask(
         if (now - trackersReadAt >= TRACKERS_EVERY_MS) {
             trackersReadAt = now
             trackerCount = runCatching { h.trackers().size }.getOrDefault(trackerCount)
-            if (magnet == null && status.hasMetadata()) magnet = runCatching { h.makeMagnetUri() }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (magnet == null && status.hasMetadata()) magnet = runCatching { shareableMagnet(h.makeMagnetUri()) }.getOrNull()
         }
         val info = if (status.hasMetadata()) h.torrentFile() else null
         val meta = info?.let { session.cachedMeta(id) { TorrentSession.metaOf(it, AddTorrentParams().apply { setTorrentInfo(it) }) } }
@@ -733,6 +755,7 @@ class TorrentTask(
                 location = if (root != null && done >= f.sizeBytes) files.torrentFileLocation(root, f.path.takeIf { meta?.rootIsFolder == true }) else null,
             )
         }
+        val filesByIndex = if (seedRows.isEmpty()) emptyMap() else torrentFiles.associateBy { it.index }
         val pieces = status.pieces()
         val pieceCount = info?.numPieces() ?: 0
         val piecesDone = pieces?.count() ?: 0
@@ -766,7 +789,7 @@ class TorrentTask(
                 if (row.fileIndex == com.tailrace.app.domain.model.WebSeed.ALL_FILES) {
                     return@map mirrors.snapshot(mirrorCtx!!, row, status.isFinished)
                 }
-                val file = torrentFiles.firstOrNull { it.index == row.fileIndex }
+                val file = filesByIndex[row.fileIndex]
                 localLinks.snapshot(row, fileDone = file != null && file.downloadedBytes >= file.sizeBytes, finished = status.isFinished, allowed = session.webSeedsAllowed())
             },
             magnet = magnet ?: d.url,
@@ -809,6 +832,16 @@ class TorrentTask(
     }
 
     companion object {
+        /**
+         * libtorrent's magnet link for a torrent, to copy and share: which torrent, its name and its
+         * trackers. Not its web sources: the user's own links, and this phone's address for them.
+         */
+        internal fun shareableMagnet(magnet: String): String? {
+            if (!magnet.startsWith("magnet:?")) return null
+            val kept = magnet.removePrefix("magnet:?").split('&').filter { it.substringBefore('=').substringBefore('.') in setOf("xt", "dn", "tr") }
+            return kept.takeIf { all -> all.any { it.startsWith("xt") } }?.joinToString("&", prefix = "magnet:?")
+        }
+
         /** errno "Operation not permitted", "Permission denied" and "No space left on device". */
         private const val EPERM = 1
         private const val EACCES = 13

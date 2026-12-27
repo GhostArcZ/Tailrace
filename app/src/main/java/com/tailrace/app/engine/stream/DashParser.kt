@@ -297,20 +297,29 @@ object DashParser {
             ?.let { resolve(base, expand(it, id, bandwidth, null, null)) }
             ?.let { StreamPart(it, 0.0) }
             ?: templates.child("Initialization")?.let { part(it, "sourceURL", "range", base, 0.0) }
+        var lastMayBeMissing = false
         val entries = timeline(templates, periodSec, budget) ?: run {
             val timescale = timescale(templates)
             val d = templates.attr("duration").toDoubleOrNull()?.takeIf { it > 0 }
             // Neither a timeline nor a duration: one segment is the whole period.
-            val count = if (d == null) 1 else ceil(periodSec * timescale / d).toLong().coerceAtLeast(1)
+            val length = if (d == null) 1.0 else periodSec * timescale / d
+            val count = wholeCount(length)
+            lastMayBeMissing = count > 1 && length - (count - 1) <= MAYBE_MISSING
             budget.take(count)
             if (d == null) listOf(0L to periodSec) else List(count.toInt()) { i -> (i * d).toLong() to d / timescale }
         }
         val parts = entries.mapIndexedNotNull { i, (time, sec) ->
             val url = resolve(base, expand(media, id, bandwidth, startNumber + i, time)) ?: return@mapIndexedNotNull null
-            StreamPart(url, sec, sequence = startNumber + i)
+            StreamPart(url, sec, sequence = startNumber + i, optional = lastMayBeMissing && i == entries.lastIndex)
         }
         return init to parts
     }
+
+    /**
+     * How many segments [length] (in segments) takes. A length in decimals rarely comes out even: a
+     * hair over a whole number is that number, not one more segment, which doesn't exist.
+     */
+    private fun wholeCount(length: Double): Long = ceil(length - ROUNDING).toLong().coerceAtLeast(1)
 
     private fun timescale(levels: List<Element>): Double = levels.attr("timescale").toDoubleOrNull()?.takeIf { it > 0 } ?: 1.0
 
@@ -335,7 +344,7 @@ object DashParser {
             val r = s.getAttribute("r").toIntOrNull() ?: 0
             // ISO/IEC 23009-1 §5.3.9.6: r < 0 repeats until the next <S>'s start time t, or period end if last.
             val until = segments.getOrNull(idx + 1)?.getAttribute("t")?.toDoubleOrNull() ?: end
-            val times = if (r >= 0) r.toLong() + 1 else ceil((until - time) / d).toLong().coerceAtLeast(1)
+            val times = if (r >= 0) r.toLong() + 1 else wholeCount((until - time) / d)
             budget.take(times)
             repeat(times.toInt()) {
                 entries += time to d / timescale
@@ -449,6 +458,12 @@ object DashParser {
 
     /** The ways a manifest lists its files. */
     private val FORMS = listOf("SegmentTemplate", "SegmentList", "SegmentBase")
+
+    /** Part of a segment that is only the rounding of the length given. */
+    private const val ROUNDING = 0.001
+
+    /** A last segment that would hold no more than this part of one is often not there. */
+    private const val MAYBE_MISSING = 0.5
 
     private const val TRICK_MODE = "http://dashif.org/guidelines/trickmode"
 

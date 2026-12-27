@@ -24,6 +24,7 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.tailrace.app.data.db.DownloadEntity
 import com.tailrace.app.domain.model.DownloadError
+import com.tailrace.app.domain.model.DownloadKind
 import com.tailrace.app.engine.ConsentRequiredException
 import com.tailrace.app.engine.FilePartHandle
 import com.tailrace.app.engine.FileRemoval
@@ -31,7 +32,9 @@ import com.tailrace.app.engine.FolderRules
 import com.tailrace.app.engine.PartFiles
 import com.tailrace.app.engine.PartHandle
 import com.tailrace.app.engine.Published
+import com.tailrace.app.engine.NameTakenException
 import com.tailrace.app.engine.Publishing
+import com.tailrace.app.engine.holdsFiles
 import com.tailrace.app.engine.TransferException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -233,6 +236,8 @@ class AndroidPartFiles @Inject constructor(
     override fun delete(download: DownloadEntity) {
         val id = download.id
         streamDir(id).deleteRecursively()
+        if (download.kind == DownloadKind.TORRENT) dropUnfinishedCopy(id)
+        synchronized(renameLock) { plannedNames.values.remove(id) }
         download.partLocation?.let(::deletePart)
         legacyPrivatePart(id).delete()
         legacyVisiblePart(id)?.delete()
@@ -261,7 +266,16 @@ class AndroidPartFiles @Inject constructor(
         download.partLocation?.takeUnless(::isContent)?.let(::File)?.let { if (it.isDirectory) return it }
         // Finished (and started again to check its files): where its files are.
         download.finalPath?.takeUnless(::isContent)?.let(::File)?.parentFile?.let { if (it.isDirectory && !it.startsWith(torrentsRoot)) return it }
-        val dir = if (Publishing.isTreeUri(download.folder)) {
+        val dir = plannedTorrentDir(download)
+        if (!dir.mkdirs() && !dir.isDirectory) {
+            throw TransferException(DownloadError.SAVE_FAILED, retryable = false, message = "Couldn't create the folder ${dir.path}")
+        }
+        return dir
+    }
+
+    /** The folder a torrent that starts now is written in. */
+    private suspend fun plannedTorrentDir(download: DownloadEntity): File =
+        if (Publishing.isTreeUri(download.folder)) {
             // A picked folder that is a real folder libtorrent can write in (in Download or
             // Documents, or anywhere on the phone or an SD card with All files access) is written
             // straight away, as Download is; others (a cloud folder, or no access) can only be
@@ -271,10 +285,10 @@ class AndroidPartFiles @Inject constructor(
             val sub = rules.subFolder(download)
             fileDir(download.folder).let { if (sub == null) it else File(it, sub) }
         }
-        if (!dir.mkdirs() && !dir.isDirectory) {
-            throw TransferException(DownloadError.SAVE_FAILED, retryable = false, message = "Couldn't create the folder ${dir.path}")
-        }
-        return dir
+
+    override suspend fun torrentWouldMeet(download: DownloadEntity, root: String): Boolean = withContext(Dispatchers.IO) {
+        val dir = plannedTorrentDir(download)
+        !isTorrentScratch(dir) && holdsFiles(File(dir, root))
     }
 
     override fun lostFolderAccess(download: DownloadEntity): Boolean {
@@ -403,19 +417,44 @@ class AndroidPartFiles @Inject constructor(
         val granted = resolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
         if (!granted) throw TransferException(DownloadError.SAVE_FAILED, retryable = false, message = "Tailrace no longer has access to the chosen folder")
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val top = copyIntoDocuments(tree, root, content, top = true)
-        return Published(top.toString(), displayName(top) ?: content.name)
+        // One the app was stopped in the middle of, or couldn't store: it would stay beside the new one.
+        dropUnfinishedCopy(download.id)
+        try {
+            val top = copyIntoDocuments(tree, root, content) { made ->
+                // Written down before anything is copied into it, for when the app is stopped meanwhile.
+                unfinishedCopies.edit(commit = true) { putString(download.id.toString(), made.toString()) }
+            }
+            return Published(top.toString(), displayName(top) ?: content.name)
+        } catch (e: Throwable) {
+            // Half a copy is of no use, and nothing else knows of it (a full disk, a pause, a removal).
+            dropUnfinishedCopy(download.id)
+            throw e
+        }
     }
 
-    /** Copies [source] (a file, or a folder with all it holds) into the document folder [parent]. */
-    private suspend fun copyIntoDocuments(tree: Uri, parent: Uri, source: File, top: Boolean = false): Uri {
+    /** Copies into picked folders under way, by download: the document made for it. */
+    private val unfinishedCopies by lazy { context.getSharedPreferences(COPIES_PREFS, Context.MODE_PRIVATE) }
+
+    private fun dropUnfinishedCopy(id: Long) {
+        val copy = unfinishedCopies.getString(id.toString(), null) ?: return
+        runCatching { DocumentsContract.deleteDocument(resolver, copy.toUri()) }
+        unfinishedCopies.edit { remove(id.toString()) }
+    }
+
+    override fun torrentCopyStored(id: Long) = unfinishedCopies.edit(commit = true) { remove(id.toString()) }
+
+    /**
+     * Copies [source] (a file, or a folder with all it holds) into the document folder [parent].
+     * [onTop]: it is the torrent's content itself, and this is told the document made for it.
+     */
+    private suspend fun copyIntoDocuments(tree: Uri, parent: Uri, source: File, onTop: ((Uri) -> Unit)? = null): Uri {
         currentCoroutineContext().ensureActive()
         if (source.isDirectory) {
             // The torrent's own folder is always a new one (the provider picks a free name): deleting
             // the download later deletes it whole, so it must never be a folder that was already there.
-            val folder = if (top) {
+            val folder = if (onTop != null) {
                 DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, fitName(source.name))
-                    ?: throw IOException("Couldn't make the folder ${source.name}")
+                    ?.also(onTop) ?: throw IOException("Couldn't make the folder ${source.name}")
             } else {
                 childFolder(tree, parent, fitName(source.name))
             }
@@ -424,6 +463,7 @@ class AndroidPartFiles @Inject constructor(
         }
         val document = DocumentsContract.createDocument(resolver, parent, mimeTypeOf(source.name, null), fitName(source.name))
             ?: throw IOException("Couldn't create ${source.name} in the chosen folder")
+        onTop?.invoke(document)
         try {
             val out = resolver.openOutputStream(document, "w") ?: throw IOException("can't write $document")
             out.use { output ->
@@ -543,10 +583,21 @@ class AndroidPartFiles @Inject constructor(
         val part = download.partLocation?.takeUnless(::isContent)?.let(::File) ?: return null
         val dir = part.parentFile ?: return null
         val planned = download.finalPath?.takeUnless(::isContent)?.let(::File)?.takeIf { it.parentFile == dir }
-        // Planned before: still free, or already taken by this download's own rename.
-        if (planned != null && (!planned.exists() || !part.exists())) return planned.absolutePath
-        return uniqueFile(dir, download.fileName).absolutePath
+        return synchronized(renameLock) {
+            // Names other downloads were promised a moment ago and haven't taken yet are no longer free.
+            val promised = plannedNames.filterValues { it != download.id }.keys
+            plannedNames.values.remove(download.id)
+            val name = when {
+                // Planned before: still free, or already taken by this download's own rename.
+                planned != null && planned.absolutePath !in promised && (!planned.exists() || !part.exists()) -> planned
+                else -> uniqueFile(dir, download.fileName, promised.map(::File).filter { it.parentFile == dir }.mapTo(HashSet()) { it.name })
+            }
+            name.absolutePath.also { plannedNames[it] = download.id }
+        }
     }
+
+    /** Finished names given out by [finalLocation] and not taken yet, by path: whose each is. */
+    private val plannedNames = HashMap<String, Long>()
 
     override fun publish(download: DownloadEntity): Published {
         val location = download.partLocation ?: throw FileNotFoundException("no part file for ${download.fileName}")
@@ -565,7 +616,11 @@ class AndroidPartFiles @Inject constructor(
         // A rename replaces a file already under the target name: two downloads finishing under
         // one name at once must not both take it, so the check and the rename go one at a time.
         val target = synchronized(renameLock) {
-            val target = planned?.takeIf { !it.exists() && it.parentFile == dir } ?: uniqueFile(dir, download.fileName)
+            // The stored name was taken meanwhile: another is stored first, or an app stopped right
+            // after this rename would find that other file under the stored one.
+            if (planned != null && planned.parentFile == dir && planned.exists()) throw NameTakenException(planned.name)
+            plannedNames.values.remove(download.id)
+            val target = planned?.takeIf { it.parentFile == dir } ?: uniqueFile(dir, download.fileName)
             if (!part.renameTo(target)) throw IOException("Couldn't rename ${part.name} to ${target.name}")
             target
         }
@@ -842,6 +897,7 @@ class AndroidPartFiles @Inject constructor(
         fun torrentsRoot(context: Context): File = File(context.noBackupFilesDir, TORRENTS_DIR)
         private const val FINISHED_DIR = "downloads"
         private const val PART_EXT = "part"
+        private const val COPIES_PREFS = "unfinished_copies"
         private const val LEGACY_PREFS = "visible_parts"
         private const val COPY_BUFFER = 1 shl 20
         private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"

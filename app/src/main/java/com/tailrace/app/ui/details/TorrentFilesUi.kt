@@ -764,11 +764,17 @@ internal fun WebSeedsCard(download: Download, onAdd: () -> Unit, onRemove: (WebS
         }
         Text(stringResource(R.string.web_seeds_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (torrent.webSeeds.isNotEmpty()) {
+            // A link for each of hundreds of files: only so many are drawn until all are asked for.
+            var all by rememberSaveable(download.id) { mutableStateOf(false) }
+            val shown = if (all) torrent.webSeeds else torrent.webSeeds.take(WEB_SEEDS_SHOWN)
+            val names = remember(torrent.files) { torrent.files.associateBy { it.index } }
             Column(verticalArrangement = Arrangement.spacedBy(Dimens.GroupGap)) {
-                torrent.webSeeds.forEachIndexed { i, seed ->
-                    val file = torrent.files.firstOrNull { it.index == seed.fileIndex }
-                    WebSeedItem(seed, file, groupPosition(i, torrent.webSeeds.size), onRemove = { onRemove(seed) }, onRetry = { onRetry(seed) })
+                shown.forEachIndexed { i, seed ->
+                    WebSeedItem(seed, names[seed.fileIndex], groupPosition(i, shown.size), onRemove = { onRemove(seed) }, onRetry = { onRetry(seed) })
                 }
+            }
+            if (shown.size < torrent.webSeeds.size) {
+                TextButton(onClick = { all = true }) { Text(stringResource(R.string.web_seeds_show_all, numberText(torrent.webSeeds.size))) }
             }
         }
         if (!finished) {
@@ -779,6 +785,8 @@ internal fun WebSeedsCard(download: Download, onAdd: () -> Unit, onRemove: (WebS
         }
     }
 }
+
+private const val WEB_SEEDS_SHOWN = 20
 
 @Composable
 private fun WebSeedItem(seed: WebSeed, file: TorrentFile?, position: GroupPosition, onRemove: () -> Unit, onRetry: () -> Unit) {

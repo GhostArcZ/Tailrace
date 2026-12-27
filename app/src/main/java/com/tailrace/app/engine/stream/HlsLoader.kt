@@ -166,9 +166,12 @@ class HlsLoader(private val client: OkHttpClient) {
     /**
      * Which of [candidates] is [stored] with a newer token: the one with the same path. Where the
      * query tells several apart (`media.m3u8?q=720&sig=…`), the one with the most of it unchanged.
+     * Null when that leaves more than one: a guess could join the parts of two qualities.
      */
-    private fun freshest(stored: String, candidates: List<String>): String? =
-        candidates.filter { samePath(it, stored) }.maxByOrNull { sharedParameters(it, stored) }
+    private fun freshest(stored: String, candidates: List<String>): String? {
+        val same = candidates.distinct().filter { samePath(it, stored) }.groupBy { sharedParameters(it, stored) }
+        return same.maxByOrNull { it.key }?.value?.singleOrNull()
+    }
 
     private fun sharedParameters(a: String, b: String): Int {
         val first = a.toHttpUrlOrNull() ?: return 0
@@ -192,8 +195,13 @@ class HlsLoader(private val client: OkHttpClient) {
         var media: HlsPlaylist.Media? = null
         var firstHttpError: Int? = null
         var firstRefusal: StreamRefusal? = null
+        var unreachable = false
         for (q in qualities.take(QUALITIES_TRIED)) {
-            val fetched = fetch(q.videoUrl, session)
+            val fetched = fetchOrNull(q.videoUrl, session)
+            if (fetched == null) {
+                unreachable = true
+                continue
+            }
             if (fetched.code !in 200..299) {
                 if (firstHttpError == null) firstHttpError = fetched.code
                 continue
@@ -210,6 +218,7 @@ class HlsLoader(private val client: OkHttpClient) {
         if (media == null) {
             firstRefusal?.let { return StreamProbe.Refused(it) }
             firstHttpError?.let { return StreamProbe.HttpError(it) }
+            if (unreachable) return StreamProbe.Unreachable
             return StreamProbe.Refused(StreamRefusal.UNSUPPORTED)
         }
         val audioOnly = variants.all { v -> v.codecs != null && !StreamCodecs.hasVideoCodec(v.codecs) }
@@ -221,9 +230,20 @@ class HlsLoader(private val client: OkHttpClient) {
         return StreamProbe.Success(success(url, qualities, media, audioOnly).info.copy(subtitles = subtitles))
     }
 
-    /** A quality's media playlist, or null when it can't be read. */
+    /** A quality's media playlist, or null when it can't be read: the server of one may be gone while the others play. */
     private suspend fun readMedia(url: String, session: BrowserSession?): HlsPlaylist.Media? =
-        fetch(url, session).takeIf { it.code in 200..299 }?.let { HlsParser.parse(it.text.orEmpty(), it.finalUrl) as? HlsPlaylist.Media }
+        fetchOrNull(url, session)?.takeIf { it.code in 200..299 }?.let { HlsParser.parse(it.text.orEmpty(), it.finalUrl) as? HlsPlaylist.Media }
+
+    /** One playlist of several; null when it can't be reached, or has no address that can be asked. */
+    private suspend fun fetchOrNull(url: String, session: BrowserSession?): FetchedManifest? = try {
+        fetch(url, session)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
 
     /**
      * About how big a media playlist's video is: its parts' own byte ranges when it has them, else

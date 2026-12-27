@@ -1008,6 +1008,11 @@
     <string name="settings_section_torrents">التورنت</string>
     <string name="torrent_folder_copied">يصل التورنت إلى هذا المجلد عبر تخزين التطبيق: يُنسخ إليه عند الاكتمال، ويعيد «فحص الملفات» نسخه.</string>
     <string name="torrent_folder_copied_allow">انقر للسماح لتطبيق Tailrace بالكتابة في أي مجلد (الوصول إلى كل الملفات).</string>
+    <string name="torrent_use_existing">استخدام الملفات الموجودة</string>
+    <string name="torrent_use_existing_off">توجد في المجلد ملفات بهذا الاسم. ستبقى كما هي، ويُحفظ التورنت في مجلد جديد خاص به.</string>
+    <string name="torrent_use_existing_on">تُفحص الملفات الموجودة في المجلد، ويُنزَّل إليها ما ينقص أو يختلف.</string>
+    <string name="web_seeds_show_all">عرض الكل (%1$s)</string>
+    <string name="web_seed_needs_vpn">لم يتم التحقق: يُسمح للتورنت باستخدام VPN فقط، ولا يوجد اتصال VPN.</string>
     <string name="settings_all_files">الكتابة في أي مجلد</string>
     <string name="settings_all_files_on">تذهب ملفات التورنت مباشرة إلى المجلد الذي تختاره، على الهاتف أو بطاقة SD. ويعمل فحص الملفات والمشاركة هناك أيضًا بلا نسخ.</string>
     <string name="settings_all_files_off">متوقف: المجلد خارج Download وDocuments يتلقى ملفات التورنت عبر تخزين التطبيق ونسخة منها. فعّل الوصول إلى كل الملفات في Android ليكتب Tailrace هناك مباشرة.</string>

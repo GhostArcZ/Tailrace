@@ -69,6 +69,22 @@ internal class TorrentStorage(
     }
 
     /**
+     * Where a torrent that starts for the first time in [dir] is written, once its file list is known.
+     * Files already there under its name are somebody else's: they stay as they are and it gets a
+     * folder of its own, unless the user chose to go on from them ([TorrentSession.useExisting]);
+     * then what is there is noted, so that Cancel leaves it.
+     */
+    suspend fun startingDir(dir: File): File = withContext(Dispatchers.IO) {
+        val meta = session.storedMeta(id) ?: return@withContext dir
+        if (files.isTorrentScratch(dir)) return@withContext dir
+        if (session.usesExisting(id)) {
+            session.noteExisting(id, meta.files.map(meta::onDisk).filter { File(dir, it).isFile })
+            return@withContext dir
+        }
+        files.torrentDirOfItsOwn(dir, meta.root)
+    }
+
+    /**
      * A torrent waiting in app storage for a picked folder that libtorrent can now write in itself
      * (All files access was given since): its files move into the folder once, before it starts,
      * and from then on it is written there. Not when the folder already has something of the same
@@ -130,7 +146,7 @@ internal class TorrentStorage(
             replaces = null
         }
         // It stays "Saving…" until it goes on sharing or ends: it is finished, not downloading.
-        return store.update(id) { it.copy(finalPath = published.location) } ?: d
+        return store.update(id) { it.copy(finalPath = published.location) }?.also { files.torrentCopyStored(id) } ?: d
     }
 
     /**

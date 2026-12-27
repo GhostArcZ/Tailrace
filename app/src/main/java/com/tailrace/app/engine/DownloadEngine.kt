@@ -139,8 +139,8 @@ class DownloadEngine @Inject constructor(
 
     private var lastNetwork: NetworkState? = null
 
-    /** What servers have shown they allow, per host: connections at once. In memory, for this run. */
-    private val hostConnectionLimits = ConcurrentHashMap<String, Int>()
+    /** What downloads have open on each server together, and what servers have shown they allow. */
+    private val hostConnections = HostConnections()
 
     /** The one speed cap every task shares; its value follows the setting. */
     private val limiter = SpeedLimiter()
@@ -171,6 +171,9 @@ class DownloadEngine @Inject constructor(
 
     /** Verify / publish steps after a transfer, and manual hash runs, keyed by download. */
     private val finishing = ConcurrentHashMap<Long, Job>()
+
+    /** How many of [finishing] run: a finished archive is still being unpacked, say. */
+    private val finishingNow = MutableStateFlow(0)
     private val hashJobs = ConcurrentHashMap<Long, Job>()
 
     /** Checking and saving a finished transfer, and hashing a file on request. */
@@ -195,6 +198,7 @@ class DownloadEngine @Inject constructor(
             try {
                 purgeDeleted()
                 migrateLegacyParts()
+                pickUpAfterStop()
             } finally {
                 initialized.complete(Unit)
             }
@@ -233,6 +237,25 @@ class DownloadEngine @Inject constructor(
         }
     }
 
+    /** What the app's end left behind that nothing else would put right. */
+    private suspend fun pickUpAfterStop() {
+        store.observeAll().first().forEach { d ->
+            // A check the user asked for that never ended: nothing would take "Checking" away.
+            if (d.verifyState == VerifyState.VERIFYING && d.status != DownloadStatus.VERIFYING && !hashJobs.containsKey(d.id)) {
+                store.update(d.id) {
+                    if (it.verifyState == VerifyState.VERIFYING && it.status != DownloadStatus.VERIFYING) {
+                        it.copy(verifyState = Finisher.verdict(it.expectedHash, it.computedHash))
+                    } else {
+                        it
+                    }
+                }
+            }
+            // "Force stop" takes the app's alarms with it. One that is still there is only set again.
+            val at = d.scheduledAt
+            if (d.status == DownloadStatus.SCHEDULED && at != null && at > time.nowMs()) scheduler.schedule(d.id, at, d.networkKind)
+        }
+    }
+
     /** Runs one reconciliation pass after startup initialization completes (e.g. on background wake). */
     suspend fun reconcileNow() {
         start()
@@ -250,9 +273,10 @@ class DownloadEngine @Inject constructor(
         counts.forEach { (_, count) -> count.incrementAndGet() }
         try {
             reconcileNow()
-            store.observeAll().first { list ->
-                list.none { it.status in Admission.pending && (kind == null || it.networkKind == kind) }
-            }
+            // Also until what follows a download is over (an archive unpacks): without a host the app may be stopped in it.
+            combine(store.observeAll(), finishingNow) { list, finishing ->
+                finishing == 0 && list.none { it.status in Admission.pending && (kind == null || it.networkKind == kind) }
+            }.first { it }
         } finally {
             var released = false
             counts.forEach { (k, count) ->
@@ -267,11 +291,12 @@ class DownloadEngine @Inject constructor(
 
     // region Commands
 
-    suspend fun enqueue(download: DownloadEntity, torrentMeta: com.tailrace.app.engine.torrent.TorrentMeta? = null): Long {
+    suspend fun enqueue(download: DownloadEntity, torrentMeta: com.tailrace.app.engine.torrent.TorrentMeta? = null, useExisting: Boolean = false): Long {
         start()
         val id = store.insertWithNextOrder(download)
         // A torrent's file list (and trackers), so it never has to be asked for again.
         torrentMeta?.let { meta -> torrents?.store(id, meta) }
+        if (useExisting) torrents?.useExisting(id)
         store.addLink(LinkHistoryEntity(downloadId = id, url = download.url, addedAt = time.nowMs(), reason = LinkReason.INITIAL, etag = download.etag, size = download.totalBytes))
         val at = download.scheduledAt
         if (download.status == DownloadStatus.SCHEDULED && at != null) scheduler.schedule(id, at, download.networkKind)
@@ -398,13 +423,21 @@ class DownloadEngine @Inject constructor(
     /** Files of [addFile] being copied into their part now. */
     private val copying: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
-    /** Throws away downloaded data and starts from byte 0. */
-    suspend fun restart(id: Long) {
+    /**
+     * Throws away downloaded data and starts from byte 0. Like [cancel] and [changeLink] not cut
+     * short with its caller (the screen that asked): half done, the download would be left paused,
+     * without its file but counting it.
+     */
+    suspend fun restart(id: Long) = withContext(NonCancellable) { restartNow(id) }
+
+    private suspend fun restartNow(id: Long) {
         // A file a page made can't be fetched again: what there is of it stays.
         if (store.get(id)?.isPageMade == true) return resume(id)
         // A torrent checks its pieces itself: there is nothing to throw away, only to go on.
         if (store.get(id)?.kind == DownloadKind.TORRENT) return resume(id)
         unschedule(id)
+        // One being checked or saved too: a reconcile in between would start that again.
+        store.update(id) { if (it.status in finishingTransfer) it.copy(status = DownloadStatus.PAUSED) else it }
         holdAndStop(id)
         // A save in flight (the transfer ended just now) must not finish a download that starts over.
         finishing.remove(id)?.cancelAndJoin()
@@ -438,7 +471,10 @@ class DownloadEngine @Inject constructor(
      * [ConsentRequiredException] (before anything is removed) when the user must approve
      * deleting a file the app no longer owns; call again after they do.
      */
-    suspend fun cancel(id: Long, askUser: Boolean = true, deleteFile: Boolean = true): FileRemoval {
+    suspend fun cancel(id: Long, askUser: Boolean = true, deleteFile: Boolean = true): FileRemoval =
+        withContext(NonCancellable) { cancelNow(id, askUser, deleteFile) }
+
+    private suspend fun cancelNow(id: Long, askUser: Boolean, deleteFile: Boolean): FileRemoval {
         // First, so a consent request leaves everything in place.
         val d = store.get(id)
         // With [deleteFile] false a finished file stays where it was saved: only the download goes.
@@ -455,8 +491,8 @@ class DownloadEngine @Inject constructor(
             }
         } ?: FileRemoval.DELETED
         // Parked first, as for any stop: a reconcile in between would otherwise start it again
-        // (a torrent so restarted wrote its data back after it was deleted).
-        store.update(id) { if (it.status in wantsToRun || it.status in parked) it.copy(status = DownloadStatus.PAUSED) else it }
+        // (a torrent so restarted wrote its data back after it was deleted), or save it once more.
+        store.update(id) { if (it.status in wantsToRun || it.status in parked || it.status in finishingTransfer) it.copy(status = DownloadStatus.PAUSED) else it }
         stopAndWait(id, StopReason.REMOVED)
         finishing.remove(id)?.cancelAndJoin()
         hashJobs.remove(id)?.cancelAndJoin()
@@ -494,7 +530,10 @@ class DownloadEngine @Inject constructor(
      * server's validators replace the old ones so `If-Range` matches the mirror. [privateSession]
      * gives the session of private tabs the new link is asked for with, from the download's; null is none.
      */
-    suspend fun changeLink(id: Long, url: String, probe: ProbeResult?, restart: Boolean, privateSession: (String) -> String? = { it }) {
+    suspend fun changeLink(id: Long, url: String, probe: ProbeResult?, restart: Boolean, privateSession: (String) -> String? = { it }) =
+        withContext(NonCancellable) { changeLinkNow(id, url, probe, restart, privateSession) }
+
+    private suspend fun changeLinkNow(id: Long, url: String, probe: ProbeResult?, restart: Boolean, privateSession: (String) -> String?) {
         unschedule(id)
         holdAndStop(id)
         // The transfer ended while the sheet was open: the file is being checked or saved, or is
@@ -772,6 +811,7 @@ class DownloadEngine @Inject constructor(
                 }
                 done += source to dest
             }
+            files.removeOwnTorrentDir(from, meta.root)
             true
         }
         if (moved) {
@@ -1237,6 +1277,7 @@ class DownloadEngine @Inject constructor(
                 onConnecting = onConnecting,
             )
         } else {
+            val share = host?.let(hostConnections::of) ?: HostConnections.Host()
             DownloadTask(
                 id = id,
                 store = store,
@@ -1246,8 +1287,9 @@ class DownloadEngine @Inject constructor(
                 retry = retryPolicy,
                 limiter = limits,
                 onFirstBytes = onFirstBytes,
-                knownConnectionLimit = host?.let { hostConnectionLimits[it] },
-                onConnectionLimit = { limit -> host?.let { hostConnectionLimits.merge(it, limit, ::minOf) } },
+                knownConnectionLimit = share.limit,
+                onConnectionLimit = share::learn,
+                host = share,
                 onConnecting = onConnecting,
             )
         }
@@ -1281,10 +1323,13 @@ class DownloadEngine @Inject constructor(
             val root = java.io.File(final)
             val parent = root.parent ?: return
             files.deleteTorrentFiles(parent, meta.files.map { f -> if (meta.rootIsFolder) "${root.name}/${f.path}" else root.name } + parts)
+            files.removeOwnTorrentDir(java.io.File(parent), meta.root)
         } else {
             // Not finished: in the folder it is being written in.
             val dir = d.partLocation?.takeIf { !java.io.File(it).startsWith(scratch) } ?: return
-            files.deleteTorrentFiles(dir, meta.allOnDisk())
+            // Those that were there before it started are the user's: cancelling it leaves them.
+            files.deleteTorrentFiles(dir, meta.allOnDisk() - torrents?.existingBefore(d.id).orEmpty())
+            files.removeOwnTorrentDir(java.io.File(dir), meta.root)
         }
     }
 
@@ -1443,6 +1488,8 @@ class DownloadEngine @Inject constructor(
             job.cancel()
             return false
         }
+        finishingNow.update { it + 1 }
+        job.invokeOnCompletion { finishingNow.update { it - 1 } }
         job.start()
         return true
     }

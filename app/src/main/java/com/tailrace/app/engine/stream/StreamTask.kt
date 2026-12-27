@@ -626,6 +626,12 @@ class StreamTask(
                     throw e
                 } catch (e: TransferException) {
                     bytes.addAndGet(-counted)
+                    if (part.optional && e.error == DownloadError.NOT_FOUND) {
+                        // The manifest's length ran a little over what there is: the video ends with the part before.
+                        FileOutputStream(tmp).close()
+                        keep(dir, track, index, part, tmp, 0)
+                        return
+                    }
                     e
                 } catch (e: IOException) {
                     bytes.addAndGet(-counted)
@@ -969,7 +975,8 @@ class StreamTask(
                         out = it
                     }
                     if (runStart) written += append(partFile(dir, k, 0), channel)
-                    written += append(part, channel)
+                    // Bare sound: the tag each part starts with would end the sound for whoever reads it (see [PackedAudio]).
+                    written += append(part, channel, skip = if (track.hasInit || next == starts[run]) 0 else tagLength(part))
                     appended += next
                     next++
                     if (next == starts[run + 1]) {
@@ -1016,15 +1023,23 @@ class StreamTask(
             }
         }
 
-        private fun append(part: File, out: FileChannel): Long = FileInputStream(part).channel.use { source ->
+        private fun tagLength(part: File): Long = FileInputStream(part).use { source ->
+            val head = ByteArray(TAG_HEADER_BYTES)
+            var n = 0
+            while (n < head.size) n += source.read(head, n, head.size - n).also { if (it < 0) return 0 }
+            PackedAudio.tagLength(head)
+        }
+
+        /** Appends [part] but for its first [skip] bytes. Returns how much that was. */
+        private fun append(part: File, out: FileChannel, skip: Long = 0): Long = FileInputStream(part).channel.use { source ->
             val size = source.size()
-            var copied = 0L
+            var copied = minOf(skip, size)
             while (copied < size) {
                 val n = source.transferTo(copied, size - copied, out)
                 if (n <= 0) throw IOException("Couldn't copy ${part.name}")
                 copied += n
             }
-            size
+            size - minOf(skip, size)
         }
 
         private fun save(nextPart: Int, length: Long) {
@@ -1422,6 +1437,9 @@ class StreamTask(
          * another worker a while ago can have run out by the time this part uses it.
          */
         private const val MAX_REFRESHES = 2
+
+        /** Enough of a part to see whether it begins with a tag. */
+        private const val TAG_HEADER_BYTES = 10
 
         /** Before a piece the server had no room for asks again. */
         private const val NO_ROOM_PAUSE_MS = 250L

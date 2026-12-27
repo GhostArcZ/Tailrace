@@ -74,6 +74,9 @@ class DownloadEngineTest {
     /** How far the engine's wall clock runs behind the real one (a clock set back, a time zone sync). */
     @Volatile private var clockBehindMs = 0L
 
+    /** What runs once a download is complete. */
+    @Volatile private var onCompleted: () -> Unit = {}
+
     /** How many times each download was handed to [PartFiles.publish]. */
     private val publishCalls = ConcurrentHashMap<Long, Int>()
 
@@ -132,6 +135,7 @@ class DownloadEngineTest {
                 muxGate?.await()
                 streamRemuxer.mux(inputs, output)
             },
+            completion = CompletionActions { onCompleted() },
             power = object : PowerMonitor {
                 override val state = this@DownloadEngineTest.power
             },
@@ -1271,6 +1275,67 @@ class DownloadEngineTest {
 
         /** A released quarantine publishes a small file at once; this long means it was dropped. */
         const val RELEASE_TIMEOUT_MS = 5_000L
+    }
+
+    @Test
+    fun aSecondDownloadWaitsForRoomOnAServerTheFirstOneFills() = runBlocking<Unit> {
+        val body = Random(5).nextBytes(1_500_000)
+        LimitedServer(body, limit = 1, bytesPerSecond = 500_000).use { limited ->
+            maxSimultaneous.value = 2
+            val first = engine.enqueue(entity("a").copy(url = limited.url("/a"), connections = 1))
+            awaitStatus(first, DownloadStatus.DOWNLOADING)
+            // Far more tries than it has retries, were each refusal a failure.
+            val second = engine.enqueue(entity("b").copy(url = limited.url("/b"), connections = 1))
+
+            awaitStatus(first, DownloadStatus.COMPLETED)
+            assertTrue("${store.get(second)!!.status}", store.get(second)!!.status != DownloadStatus.FAILED)
+            awaitStatus(second, DownloadStatus.COMPLETED)
+            assertTrue("asked now and then, not hammered: ${limited.refused.get()}", limited.refused.get() in 1..5)
+        }
+    }
+
+    @Test
+    fun aCheckTheAppWasStoppedInIsNotShownForever() = runBlocking<Unit> {
+        val id = store.insert(entity("a").copy(status = DownloadStatus.COMPLETED, verifyState = VerifyState.VERIFYING, expectedHash = "ab", computedHash = "ab"))
+        engine.start()
+        withTimeout(TIMEOUT_MS) { store.observeAll().first { it.first { d -> d.id == id }.verifyState != VerifyState.VERIFYING } }
+        assertEquals(VerifyState.VERIFIED, store.get(id)!!.verifyState)
+    }
+
+    @Test
+    fun aStartForLaterIsSetAgainWhenTheAppComesBack() = runBlocking<Unit> {
+        val at = System.currentTimeMillis() + 3_600_000
+        val id = store.insert(entity("a").copy(status = DownloadStatus.SCHEDULED, scheduledAt = at))
+        engine.reconcileNow()
+        assertTrue((id to at) in scheduledStarts)
+    }
+
+    @Test
+    fun startingOverIsNotCutShortWithTheScreenThatAskedForIt() = runBlocking<Unit> {
+        network.value = NetworkState(connected = false, unmetered = false)
+        val id = store.insert(entity("a").copy(status = DownloadStatus.PAUSED, downloadedBytes = 500, partLocation = "/gone"))
+        engine.reconcileNow()
+        val asked = launch(kotlinx.coroutines.Dispatchers.Unconfined) { engine.restart(id) }
+        asked.cancel()
+        asked.join()
+        val after = store.get(id)!!
+        assertEquals(0L, after.downloadedBytes)
+        assertNull(after.partLocation)
+        assertTrue("${after.status}", after.status == DownloadStatus.QUEUED || after.status == DownloadStatus.WAITING_FOR_NETWORK)
+    }
+
+    @Test
+    fun aHostStaysUntilWhatFollowsADownloadIsOver() = runBlocking<Unit> {
+        val unpacking = java.util.concurrent.CountDownLatch(1)
+        onCompleted = { unpacking.await() }
+        server.dispatcher = FileServer(ByteArray(1_000))
+        val id = engine.enqueue(entity("a.zip"))
+        val host = scope.launch { engine.runHost() }
+        awaitStatus(id, DownloadStatus.COMPLETED)
+        delay(300)
+        assertTrue("still unpacking", host.isActive)
+        unpacking.countDown()
+        withTimeout(TIMEOUT_MS) { host.join() }
     }
 
     private suspend fun addWith(name: String, status: DownloadStatus, order: Long, change: (DownloadEntity) -> DownloadEntity = { it }) =

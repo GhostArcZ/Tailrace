@@ -104,6 +104,9 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             }
         } catch (e: IOException) {
             // The client went (or was idle too long): nothing to answer.
+        } catch (e: RuntimeException) {
+            // This request's own trouble, never the app's: libtorrent sees it closed and asks again.
+            android.util.Log.w("LocalWebServer", "request failed", e)
         } finally {
             counted?.connections?.decrementAndGet()
         }
@@ -146,6 +149,11 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             } catch (e: LinkBusy) {
                 busy = e
             } catch (e: IOException) {
+                busy = LinkBusy(WebLink.RETRY_AFTER_S, e.message ?: "error")
+            } catch (e: OutOfMemoryError) {
+                // Too much at once: libtorrent asks again, and the app goes on.
+                busy = LinkBusy(WebLink.RETRY_AFTER_S, "out of memory")
+            } catch (e: RuntimeException) {
                 busy = LinkBusy(WebLink.RETRY_AFTER_S, e.message ?: "error")
             }
         }

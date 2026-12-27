@@ -349,6 +349,24 @@ private fun Options(state: AddTorrentUiState, onEvent: (AddTorrentEvent) -> Unit
                 Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = muted)
             }
         }
+        if (state.alreadyThere) {
+            GroupedItem(position = GroupPosition.Middle) {
+                OptionRow(
+                    icon = R.drawable.ic_folder_open,
+                    modifier = Modifier.toggleable(value = state.useExisting, role = Role.Switch, onValueChange = { onEvent(AddTorrentEvent.UseExisting(it)) }),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.torrent_use_existing), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(if (state.useExisting) R.string.torrent_use_existing_on else R.string.torrent_use_existing_off),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted,
+                        )
+                    }
+                    CheckSwitch(checked = state.useExisting, onCheckedChange = null)
+                }
+            }
+        }
         GroupedItem(position = GroupPosition.Middle) {
             OptionRow(
                 icon = R.drawable.ic_reorder,

@@ -113,6 +113,31 @@ interface PartFiles {
      */
     suspend fun torrentDir(download: DownloadEntity): File = torrentScratch(download.id).apply { mkdirs() }
 
+    /**
+     * Whether a new torrent [download] whose top folder or file is [root] would meet files already in
+     * its folder: the user's own, or another download's.
+     */
+    suspend fun torrentWouldMeet(download: DownloadEntity, root: String): Boolean = false
+
+    /**
+     * Where a torrent starting in [dir] is written so that it meets no files already there under its
+     * name ([root]), which libtorrent would take for its own and write over: [dir], or a new folder
+     * in it ("Name (1)").
+     */
+    fun torrentDirOfItsOwn(dir: File, root: String): File {
+        if (!holdsFiles(File(dir, root))) return dir
+        val name = ownDirName(root)
+        val own = generateSequence(1) { it + 1 }.map { File(dir, "$name ($it)") }.first { !it.exists() }
+        if (!own.mkdirs()) throw java.io.IOException("Couldn't make the folder ${own.path}")
+        return own
+    }
+
+    /** Takes [dir] away again when it is one [torrentDirOfItsOwn] made for [root], and empty. */
+    fun removeOwnTorrentDir(dir: File, root: String) {
+        val made = Regex(Regex.escape(ownDirName(root)) + """ \(\d+\)""").matches(dir.name)
+        if (made && dir.list()?.isEmpty() == true) dir.delete()
+    }
+
     /** Copies a finished torrent's [content] from [torrentScratch] into a picked folder. Returns where it is. */
     suspend fun exportTorrent(download: DownloadEntity, content: File): Published = Published(content.path, content.name)
 
@@ -198,8 +223,22 @@ interface PartFiles {
         }
     }
 
+    /** Where [exportTorrent]'s copy is has been stored: from here it is the download's, not one to take away. */
+    fun torrentCopyStored(id: Long) = Unit
+
     /** Deletes the folder (or file) a finished torrent was copied to in a picked folder. */
     fun deleteTorrentDocument(uri: String) = Unit
+}
+
+/** Whether [entry] is a file, or a folder with a file somewhere in it. An empty file says nothing: libtorrent makes those itself. */
+internal fun holdsFiles(entry: File): Boolean = entry.walkTopDown().any { it.isFile && it.length() > 0 }
+
+private const val MAX_OWN_DIR_NAME = 100
+
+private fun ownDirName(root: String): String {
+    val ext = root.substringAfterLast('.', "")
+    val name = if (ext.length in 1..4 && ext.all { it.isLetterOrDigit() }) root.dropLast(ext.length + 1) else root
+    return name.take(MAX_OWN_DIR_NAME).trimEnd(' ', '.').ifEmpty { "torrent" }
 }
 
 /** The sub-folder a new download's part is made in (Settings → Sort into folders); none by default. */

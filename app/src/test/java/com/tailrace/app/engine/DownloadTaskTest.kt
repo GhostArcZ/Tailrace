@@ -332,4 +332,25 @@ class DownloadTaskTest {
         task(id).run()
         assertTrue(files.partFile(id).readText().contains("expired"))
     }
+
+    @Test
+    fun aServerThatIgnoresRangesAfterAllIsAskedForTheWholeFile() = runBlocking {
+        val body = bytes(8 * MIB)
+        // The check for ranges is answered as if they worked; every real request gets the whole file.
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): mockwebserver3.MockResponse {
+                val b = mockwebserver3.MockResponse.Builder().addHeader("ETag", "\"v1\"")
+                if (request.method == "HEAD") b.addHeader("Accept-Ranges", "bytes")
+                return b.code(200).body(okio.Buffer().write(body)).build()
+            }
+        }
+        val id = newDownload(connections = 4)
+
+        val done = withTimeout(30_000) { task(id).run() }
+
+        assertArrayEquals(body, files.partFile(id).readBytes())
+        assertFalse("can't be resumed", done.resumable)
+        assertEquals(1, store.segments(id).size)
+        assertEquals(body.size.toLong(), store.get(id)!!.downloadedBytes)
+    }
 }

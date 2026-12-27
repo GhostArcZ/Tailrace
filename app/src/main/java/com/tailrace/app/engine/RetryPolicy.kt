@@ -5,7 +5,7 @@ import kotlin.math.min
 import kotlin.random.Random
 
 /** A transfer problem. [retryable] decides whether the segment tries again. */
-class TransferException(
+open class TransferException(
     val error: DownloadError,
     val retryable: Boolean,
     val retryAfterMs: Long? = null,

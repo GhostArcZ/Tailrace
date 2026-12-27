@@ -116,4 +116,11 @@ class DuplicateCheckTest {
         assertNull(found(now, page, "The valley.mp4", only = false))
         assertNull(found("https://cdn2.example/7.mp4", page, "The ridge.mp4", only = false))
     }
+
+    @Test
+    fun aFormSentWithOtherFieldsIsAnotherLink() {
+        val first = download(1, "https://a.com/get#tailrace-form=aaa", "report.pdf")
+        assertNull(DuplicateCheck.find(listOf(first), "https://a.com/get#tailrace-form=bbb", "other.pdf"))
+        assertEquals(DuplicateKind.SAME_LINK, DuplicateCheck.find(listOf(first), "https://a.com/get#tailrace-form=aaa", "other.pdf")?.kind)
+    }
 }

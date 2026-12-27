@@ -472,4 +472,20 @@ class DashParserTest {
         // Many beside one another are fine, whatever they hold.
         assertFalse(DashParser.isTooDeep("<MPD>" + """<a b="x>y"/><!-- <a> --><c d='/'></c><![CDATA[<a>]]>""".repeat(1_000) + "</MPD>"))
     }
+
+    @Test
+    fun aLengthAHairOverAWholeNumberOfSegmentsIsNotOneMore() {
+        // 10.01 s of 1.001 s segments: ten of them, and in floating point a little more.
+        fun parts(duration: String) = parse(
+            templated("""<SegmentTemplate media="s-${'$'}Number${'$'}.m4s" timescale="30000" duration="30030"/>""", duration = duration),
+        ).representations.single().parts
+        assertEquals(10, parts("PT10.01S").size)
+        assertEquals(10, parts("PT10.0101S").size)
+        assertFalse(parts("PT10.01S").last().optional)
+        // Most of a segment is one; a sliver may not be there.
+        assertEquals(11, parts("PT10.9S").size)
+        assertFalse(parts("PT10.9S").last().optional)
+        assertTrue(parts("PT10.2S").last().optional)
+        assertEquals(1, parts("PT10.2S").count { it.optional })
+    }
 }

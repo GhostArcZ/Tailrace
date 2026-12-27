@@ -41,6 +41,10 @@ import java.nio.channels.FileChannel
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+/** The whole file came back for a part of it, before anything was saved: see [DownloadTask.planWhole]. */
+private class RangesIgnoredException :
+    TransferException(DownloadError.FILE_CHANGED, retryable = false, message = "HTTP 200 to a range request (expected 206): the server ignores ranges")
+
 /**
  * Runs one download to completion: plans segments on first start, then fetches every unfinished
  * segment in parallel with `Range` + `If-Range`, writing at each segment's offset in the shared
@@ -74,6 +78,8 @@ class DownloadTask(
     private val knownConnectionLimit: Int? = null,
     /** Told when this download finds the server allows fewer connections than it asked for. */
     private val onConnectionLimit: (Int) -> Unit = {},
+    /** What every download has open on this server together. */
+    private val host: HostConnections.Host = HostConnections.Host(),
 ) : TransferTask {
     private lateinit var download: DownloadEntity
     private lateinit var parts: FileParts
@@ -113,8 +119,8 @@ class DownloadTask(
         download = store.get(id) ?: throw TransferException(DownloadError.UNKNOWN, retryable = false, message = "missing download")
         parts = FileParts(store.segments(id).ifEmpty { planSegments() })
         // Ranges split earlier don't make for more connections than were asked for.
-        val connections = minOf(parts.count, download.connections.coerceAtLeast(1))
-        gate = ConnectionGate(minOf(connections, knownConnectionLimit ?: Int.MAX_VALUE), onLimitLowered = onConnectionLimit)
+        var connections = minOf(parts.count, download.connections.coerceAtLeast(1))
+        gate = ConnectionGate(minOf(connections, knownConnectionLimit ?: Int.MAX_VALUE), onLimitLowered = onConnectionLimit, host = host)
 
         // Written straight into the destination as <name>.part.
         val location = files.prepare(download)
@@ -154,7 +160,15 @@ class DownloadTask(
                             flush(channel)
                         }
                     }
-                    List(connections) { launch { fetchParts(channel) } }.joinAll()
+                    try {
+                        fetchAll(connections, channel)
+                    } catch (e: RangesIgnoredException) {
+                        // Nothing is lost by starting again, this time asking for the whole file at once.
+                        if (downloadedBytes > 0) throw e
+                        flushLock.withLock { planWhole() }
+                        connections = 1
+                        fetchAll(connections, channel)
+                    }
                     flusher.cancel()
                 }
                 // A file of unknown size ends where the last try ended. An earlier try that got
@@ -173,6 +187,19 @@ class DownloadTask(
             }
         }
         finishedEntity()
+    }
+
+    private suspend fun fetchAll(connections: Int, channel: FileChannel) = coroutineScope {
+        List(connections) { launch { fetchParts(channel) } }.joinAll()
+    }
+
+    /** The server said it sends parts of the file, and doesn't: it is fetched in one go, which can't be resumed. */
+    private suspend fun planWhole() {
+        download = store.update(id) { it.copy(resumable = false) } ?: download.copy(resumable = false)
+        val whole = SegmentPlanner.plan(download.totalBytes, 1, resumable = false)
+            .mapIndexed { i, span -> SegmentEntity(id, i, span.start, span.endInclusive, 0) }
+        store.replaceSegments(id, whole)
+        parts = FileParts(whole)
     }
 
     /** First start: probe for fresh size and validators, then split into segments. */
@@ -205,6 +232,7 @@ class DownloadTask(
     /** The same silent retries as a segment gets, for a connection that fails before any data. */
     private suspend fun probeWithRetries(): ProbeOutcome {
         var retries = 0
+        var forbidden = 0
         while (true) {
             val since = retrySignal.mark()
             val failure = when (val outcome = prober.probe(download.url, download.session())) {
@@ -217,11 +245,18 @@ class DownloadTask(
                 is ProbeOutcome.Stream, is ProbeOutcome.StreamRefused ->
                     TransferException(DownloadError.UNKNOWN, retryable = false, message = "The link is now a streaming playlist")
             }
+            if (host.served > 0 && mayBeNoRoom(failure) && (failure.retryable || ++forbidden <= MAX_FORBIDDEN)) {
+                waitBeforeRetry(OTHERS_PAUSE_MS, since)
+                continue
+            }
             if (!retry.shouldRetry(retries, failure)) throw failure
             waitBeforeRetry(retry.delayMs(retries, failure), since)
             retries++
         }
     }
+
+    /** What a server that allows only so many connections says to one more: busy, forbidden, or nothing at all. */
+    private fun mayBeNoRoom(failure: TransferException) = failure.retryable || failure.error == DownloadError.LINK_EXPIRED
 
     /**
      * The saved progress counts bytes the part doesn't hold: it was deleted (and made again empty)
@@ -259,6 +294,7 @@ class DownloadTask(
         live.incrementAndGet()
         try {
             var retries = 0
+            var forbidden = 0
             var furthest = part.written
             while (true) {
                 val since = retrySignal.mark()
@@ -286,10 +322,19 @@ class DownloadTask(
                 // Turned away while other connections of this download are being served (a 503, a
                 // 429, a 403 or a dropped connection): the link is fine, the server just has no
                 // room. Wait for a slot instead of counting a failure.
-                if (!accepted && (failure.retryable || failure.error == DownloadError.LINK_EXPIRED) && gate.serverRefused()) {
+                val noRoom = !accepted && mayBeNoRoom(failure)
+                if (noRoom && gate.serverRefused(answered = failure.cause !is IOException)) {
                     // A moment, so a server that is still counting the connection that just ended
                     // isn't asked again at once.
                     waitBeforeRetry(NO_ROOM_PAUSE_MS, since)
+                    continue
+                }
+                // None of this download's is served, but other downloads' from the same server are: they
+                // may have all the room there is. It waits for them, not hammering the server; a link
+                // that is forbidden all along has run out after all.
+                if (noRoom && gate.othersServed > 0 && (failure.retryable || ++forbidden <= MAX_FORBIDDEN)) {
+                    noteReconnecting(part)
+                    waitBeforeRetry(OTHERS_PAUSE_MS, since)
                     continue
                 }
                 // Progress beyond the high-water mark means this problem is over; non-resumable retries
@@ -402,6 +447,8 @@ class DownloadTask(
             // A full body for a fresh single-segment request is still the whole file, provided its size matches.
             OK -> {
                 if (!(from == 0L && parts.count == 1)) {
+                    // Nothing of it is here yet, so there is nothing the file could have changed from.
+                    if (parts.written == 0L && contentLength != null && contentLength == download.totalBytes) throw RangesIgnoredException()
                     // We asked for a range with If-Range and got the whole entity: the file changed.
                     throw TransferException(DownloadError.FILE_CHANGED, retryable = false, message = "HTTP 200 to a range request (expected 206): the file changed, or the server ignores ranges")
                 }
@@ -478,6 +525,10 @@ class DownloadTask(
         const val FLUSH_INTERVAL_MS = 5_000L
         const val IDLE_CHECK_MS = 250L
         const val NO_ROOM_PAUSE_MS = 250L
+
+        /** Between two tries while other downloads have the server's room, and how often a "forbidden" is taken for that. */
+        const val OTHERS_PAUSE_MS = 3_000L
+        const val MAX_FORBIDDEN = 20
         const val BUFFER_BYTES = 64 * 1024
         const val OK = 200
         const val PARTIAL_CONTENT = 206

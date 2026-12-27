@@ -94,6 +94,8 @@ class RoomDownloadRepository @Inject constructor(
         )
     }.flowOn(Dispatchers.Default).shareIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS, replayExpirationMillis = 0), replay = 1)
 
+    override suspend fun webSourcesAllowed(): Boolean = torrents.mayConnect()
+
     override val recentSpeeds: Flow<List<Long>> = engine.recentSpeeds
 
     override fun download(id: Long): Flow<Download?> =
@@ -160,7 +162,7 @@ class RoomDownloadRepository @Inject constructor(
         val links = listOfNotNull(request.url, stream?.quality?.videoUrl, stream?.quality?.audioUrl, stream?.subtitle?.url)
         withContext(Dispatchers.IO) { links.distinct().forEach(kept::persist) }
         request.stream?.let { return engine.enqueue(streamEntity(request, it)) }
-        request.torrent?.let { return engine.enqueue(torrentEntity(request, it), it.meta) }
+        request.torrent?.let { return engine.enqueue(torrentEntity(request, it), it.meta, it.useExisting) }
         val probe = request.probe
         val entity = DownloadEntity(
             url = request.url,

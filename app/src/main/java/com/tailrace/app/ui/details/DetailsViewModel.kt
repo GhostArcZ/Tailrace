@@ -47,8 +47,6 @@ data class ChangeLinkUiState(
     val checking: Boolean = false,
     val checks: List<LinkCheck> = emptyList(),
     val error: ChangeLinkError? = null,
-    /** Whether the download was running before the sheet paused it. */
-    val wasRunning: Boolean = false,
     /** The new link's probe; its validators replace the old ones on update. */
     val probe: ProbeResult? = null,
 ) {
@@ -310,7 +308,7 @@ class DetailsViewModel @AssistedInject constructor(
             is DetailsEvent.RemoveWebSeed -> launch { repository.removeWebSeed(id, event.seedId) }
             is DetailsEvent.RetryWebSeed -> launch { repository.retryWebSeed(id, event.seedId) }
             DetailsEvent.OpenChangeLink -> openChangeLink()
-            DetailsEvent.DismissChangeLink -> dismissChangeLink(resume = true)
+            DetailsEvent.DismissChangeLink -> dismissChangeLink()
             is DetailsEvent.NewLinkChanged -> checkNewLink(event.link)
             is DetailsEvent.ApplyChangeLink -> applyChangeLink(event.restart)
         }
@@ -352,17 +350,13 @@ class DetailsViewModel @AssistedInject constructor(
     }
 
     private fun openChangeLink() {
-        val download = current ?: return
-        val running = download.status == DownloadStatus.DOWNLOADING || download.status == DownloadStatus.CONNECTING
-        changeLink.value = ChangeLinkUiState(wasRunning = running)
-        if (running) launch { repository.pause(id) }
+        // It goes on meanwhile: the new link is compared with its size and version, which don't change as it runs.
+        if (current != null) changeLink.value = ChangeLinkUiState()
     }
 
-    private fun dismissChangeLink(resume: Boolean) {
-        val sheet = changeLink.value ?: return
+    private fun dismissChangeLink() {
         probeJob?.cancel()
         changeLink.value = null
-        if (resume && sheet.wasRunning) launch { repository.resume(id) }
     }
 
     private fun checkNewLink(link: String) {
@@ -449,6 +443,10 @@ class DetailsViewModel @AssistedInject constructor(
                 webLink.update { it?.copy(check = WebLinkCheck.Problem(com.tailrace.app.domain.model.WebSeedProblem.UNREACHABLE)) }
                 return@launch
             }
+            if (!repository.webSourcesAllowed()) {
+                webLink.update { it?.copy(check = WebLinkCheck.NeedsVpn) }
+                return@launch
+            }
             webLink.update { it?.copy(check = WebLinkCheck.Checking) }
             val check = when (val outcome = prober.probe(url, null)) {
                 is com.tailrace.app.data.repository.ProbeOutcome.Success -> {
@@ -479,6 +477,10 @@ class DetailsViewModel @AssistedInject constructor(
             val normalized = com.tailrace.app.domain.model.Links.normalize(link)
             if (normalized == null) {
                 webLink.update { it?.copy(check = WebLinkCheck.Problem(com.tailrace.app.domain.model.WebSeedProblem.UNREACHABLE)) }
+                return@launch
+            }
+            if (!repository.webSourcesAllowed()) {
+                webLink.update { it?.copy(check = WebLinkCheck.NeedsVpn) }
                 return@launch
             }
             webLink.update { it?.copy(check = WebLinkCheck.Checking) }

@@ -8,6 +8,7 @@ import android.media.MediaMuxer
 import android.os.Build
 import android.system.Os
 import com.tailrace.app.engine.stream.GrowingFile
+import com.tailrace.app.engine.stream.PackedAudio
 import com.tailrace.app.engine.stream.Remuxer
 import java.io.File
 import java.io.FileDescriptor
@@ -26,7 +27,17 @@ class AndroidRemuxer internal constructor(
     @Inject constructor() : this(null)
 
     /** A file of an input, as an extractor opens it; it can be opened several times. [openToCopy]: by the one whose samples are written. */
-    private class Piece(val name: String, val openToCopy: (MediaExtractor) -> Unit, val openIn: (MediaExtractor) -> Unit = openToCopy)
+    private class Piece(
+        val name: String,
+        /** How long it is; -1 when that isn't known. */
+        val length: () -> Long,
+        /** Reads from its start into the array, as much as there is; returns how much. */
+        val head: (ByteArray) -> Int,
+        val openToCopy: (MediaExtractor) -> Unit,
+        val openIn: (MediaExtractor) -> Unit = openToCopy,
+    ) {
+        fun head(bytes: Int): ByteArray = ByteArray(bytes).let { it.copyOf(head(it).coerceAtLeast(0)) }
+    }
 
     /** [file] for an extractor, which waits here for what isn't written yet. */
     private class GrowingSource(private val file: GrowingFile, private val copies: Boolean) : MediaDataSource() {
@@ -65,6 +76,10 @@ class AndroidRemuxer internal constructor(
 
         /** How many samples were written from this input: none means it was skipped, which must not pass silently. */
         var written = 0
+
+        /** What they weighed, and whether all the tracks its first file has are copied: then that is most of what the files weigh. */
+        var bytes = 0L
+        var copiesAll = false
 
         /** Added to every sample time of the file being read, so it follows the one before. */
         var shift = 0L
@@ -221,6 +236,7 @@ class AndroidRemuxer internal constructor(
 
         /** The copied tracks in file order: how every later file is matched to them. */
         fun settle() {
+            copiesAll = muxerTracks.size == extractor.trackCount
             for ((i, track) in muxerTracks.toSortedMap()) {
                 val format = extractor.getTrackFormat(i)
                 mimes += format.getString(MediaFormat.KEY_MIME).orEmpty()
@@ -309,13 +325,25 @@ class AndroidRemuxer internal constructor(
     }
 
     override fun mux(inputs: List<List<File>>, output: FileDescriptor) =
-        combine(inputs.map { files -> files.map { file -> Piece(file.name, { it.setDataSource(file.path) }) } }, output)
+        combine(inputs.map { files -> files.map { file -> Piece(file.name, file::length, { head -> readHead(file, head) }, { it.setDataSource(file.path) }) } }, output)
+
+    private fun readHead(file: File, into: ByteArray): Int = file.inputStream().use { source ->
+        var n = 0
+        while (n < into.size) n += source.read(into, n, into.size - n).also { if (it < 0) return n }
+        n
+    }
+
+    private fun readHead(file: GrowingFile, into: ByteArray): Int {
+        var n = 0
+        while (n < into.size) n += file.readAt(n.toLong(), into, n, into.size - n).also { if (it < 0) return n }
+        return n
+    }
 
     override fun muxGrowing(inputs: List<List<GrowingFile>>, output: FileDescriptor): Boolean {
         val all = inputs.flatten()
         val pieces = inputs.map { files ->
             files.map { file ->
-                Piece(file.name, { it.setDataSource(GrowingSource(file, copies = true)) }, { it.setDataSource(GrowingSource(file, copies = false)) })
+                Piece(file.name, { file.size }, { head -> readHead(file, head) }, { it.setDataSource(GrowingSource(file, copies = true)) }, { it.setDataSource(GrowingSource(file, copies = false)) })
             }
         }
         combine(pieces, output) {
@@ -364,6 +392,7 @@ class AndroidRemuxer internal constructor(
             if (!haveAudio && refused != null) throw IOException("MP4 can't hold $refused")
             val sources = opened.filter { it.muxerTracks.isNotEmpty() }.onEach { it.settle() }
             if (sources.isEmpty()) throw IOException("No video or audio found")
+            alignPackedAudio(sources)
             muxer.start()
             started = true
             // Reading the next samples goes on while the ones before are written, on two cores.
@@ -420,7 +449,7 @@ class AndroidRemuxer internal constructor(
     /** Writes every sample, always the one that comes first in time, so audio and video interleave. */
     private fun copySamples(writer: SampleWriter, sources: List<Source>, check: () -> Unit) {
         // Streams often start at a large timestamp (10 s into a transport stream): start at zero.
-        val base = sources.filter { it.hasSample }.minOfOrNull { it.extractor.sampleTime } ?: 0L
+        val base = sources.filter { it.hasSample }.minOfOrNull { it.extractor.sampleTime + it.shift } ?: 0L
         val capacity = sources.flatMap { it.formats }.maxOf { f ->
             if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
         }.coerceAtLeast(MIN_SAMPLE_BYTES)
@@ -436,6 +465,28 @@ class AndroidRemuxer internal constructor(
         }
         // An input that gave nothing would leave its track out of the video: better to fail than save half a video.
         if (sources.any { it.written == 0 }) throw IOException("An input had no samples to copy")
+        // Nor may one that ended early without a word (an extractor stops at what it can't read).
+        for (source in sources) {
+            val all = source.files.sumOf { it.length() }
+            if (source.copiesAll && all > SMALL_INPUT_BYTES && source.bytes < all / LEAST_SHARE) {
+                throw IOException("Only ${source.bytes} of the $all bytes of ${source.files.first().name} could be read")
+            }
+        }
+    }
+
+    /**
+     * Bare sound beside a picture in a transport stream: read on its own it starts at zero, whatever
+     * the picture's clock says. The tag it begins with says when it starts on that clock.
+     */
+    private fun alignPackedAudio(sources: List<Source>) {
+        val picture = sources.firstOrNull { s -> s.mimes.any { it.startsWith("video/") } } ?: return
+        for (sound in sources) {
+            if (sound === picture || picture.mimes.size > 1) continue
+            val start = PackedAudio.startOf(sound.files.first().head(TAG_BYTES)) ?: continue
+            val first = PackedAudio.firstPicture(picture.files.first().head(PICTURE_SEARCH_BYTES)) ?: continue
+            val apart = PackedAudio.apart(start, first) ?: continue
+            sound.shift = picture.extractor.sampleTime + apart - sound.extractor.sampleTime
+        }
     }
 
     private fun interleave(writer: SampleWriter, sources: List<Source>, inputs: List<Samples>, base: Long, check: () -> Unit) {
@@ -517,6 +568,7 @@ class AndroidRemuxer internal constructor(
             sample.info.set(0, size, time, keyFrameFlag(extractor.sampleFlags))
             source.taken(track, raw)
             source.written++
+            source.bytes += size
             // How far past its start this sample reaches: several AAC frames of one packet cover their length.
             val rate = source.aacRates[track]
             val span = if (rate != null && isAdts(sample.data, size)) forEachAdtsFrame(sample.data, size, rate) { _, _, _, _ -> } else 0L
@@ -646,6 +698,14 @@ class AndroidRemuxer internal constructor(
     }
 
     private companion object {
+        /** Enough of a file for the tag bare sound starts with, and to find a transport stream's first picture. */
+        const val TAG_BYTES = 4 * 1024
+        const val PICTURE_SEARCH_BYTES = 256 * 1024
+
+        /** An input's samples are at least a quarter of it, however much its container adds; one under a megabyte isn't judged. */
+        const val LEAST_SHARE = 4
+        const val SMALL_INPUT_BYTES = 1L shl 20
+
         const val MIN_SAMPLE_BYTES = 1 shl 20
 
         /** The rotations an MP4 can say. */

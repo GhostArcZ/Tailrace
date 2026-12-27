@@ -58,6 +58,9 @@ sealed interface WebLinkCheck {
 
     data object Checking : WebLinkCheck
 
+    /** Not asked: torrents may only connect over a VPN, and there is none. */
+    data object NeedsVpn : WebLinkCheck
+
     /**
      * The same size as the file, and the server sends parts of it. For all files: [mirror] is the
      * link to give libtorrent (the folder holding the torrent's own), or [folder] the torrent's
@@ -153,6 +156,11 @@ internal fun AddWebLinkContent(
                 AppLoadingIndicator(Modifier.size(Dimens.IconLarge))
                 Text(stringResource(R.string.checking_link), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            WebLinkCheck.NeedsVpn -> InfoBanner(
+                icon = R.drawable.ic_vpn_lock,
+                text = stringResource(R.string.web_seed_needs_vpn),
+                colors = MaterialTheme.extendedColors.warn,
+            )
             is WebLinkCheck.Ok -> InfoBanner(
                 icon = R.drawable.ic_check,
                 text = if (check.checked != null) {

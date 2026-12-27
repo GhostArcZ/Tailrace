@@ -104,6 +104,8 @@ data class StreamPart(
     val wholeFile: Boolean = false,
     /** For a piece of such a file, how big the file was when it was cut: another size now is another file. */
     val fileLength: Long? = null,
+    /** The last one a manifest's length allows for, and hardly any of it: it may well not exist. */
+    val optional: Boolean = false,
 )
 
 /** Why a stream can't be saved as a file. */

@@ -6,6 +6,9 @@ data class Published(val location: String, val displayName: String)
 /** Deleting a shared file needs the user's consent (the app no longer owns it, e.g. after reinstall). */
 class ConsentRequiredException(val request: Any) : Exception("user consent required")
 
+/** The name planned for a finished file ([PartFiles.finalLocation]) went to another one meanwhile: it is planned again. */
+class NameTakenException(name: String) : java.io.IOException("$name is taken")
+
 object Publishing {
     const val DOWNLOAD_DIR = "Download"
     const val DEFAULT_FOLDER = "Download"

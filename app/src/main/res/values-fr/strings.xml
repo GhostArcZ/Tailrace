@@ -868,6 +868,11 @@
     <string name="settings_section_torrents">Torrents</string>
     <string name="torrent_folder_copied">Ce dossier reçoit le torrent via le stockage de l’appli : il y est copié une fois terminé, et Vérifier les fichiers le recopie en retour.</string>
     <string name="torrent_folder_copied_allow">Touchez pour autoriser Tailrace à écrire dans tous les dossiers (accès à tous les fichiers).</string>
+    <string name="torrent_use_existing">Utiliser les fichiers existants</string>
+    <string name="torrent_use_existing_off">Des fichiers portant ce nom sont déjà dans le dossier. Ils restent tels quels, et le torrent reçoit un nouveau dossier à lui.</string>
+    <string name="torrent_use_existing_on">Les fichiers du dossier sont vérifiés, et ce qui manque ou diffère y est téléchargé.</string>
+    <string name="web_seeds_show_all">Tout afficher (%1$s)</string>
+    <string name="web_seed_needs_vpn">Non vérifié : les torrents ne peuvent utiliser qu’un VPN, et aucun n’est connecté.</string>
     <string name="settings_all_files">Écrire dans tous les dossiers</string>
     <string name="settings_all_files_on">Les torrents vont directement dans le dossier choisi, sur le téléphone ou une carte SD. La vérification et le partage y fonctionnent aussi, sans copies.</string>
     <string name="settings_all_files_off">Désactivé : un dossier hors de Download et Documents reçoit ses torrents via le stockage de l’appli et une copie. Activez l’accès à tous les fichiers d’Android pour que Tailrace y écrive directement.</string>
