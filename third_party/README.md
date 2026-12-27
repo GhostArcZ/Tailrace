@@ -21,5 +21,3 @@ Development only, not shipped in the app:
 
 - `docs/images/badge-obtainium.png`: Obtainium's badge for the README, GPL-3.0, from
   https://github.com/ImranR98/Obtainium (`assets/graphics/badge_obtainium.png`).
-- `.claude/skills/`: skills for Claude from https://github.com/android/skills, Apache License 2.0, see
-  `.claude/skills/LICENSE.txt`. Unmodified; the version is in `.claude/skills/README.md`.
