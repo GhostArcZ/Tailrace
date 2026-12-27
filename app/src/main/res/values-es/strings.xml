@@ -107,7 +107,7 @@
     <string name="error_unknown">La descarga falló</string>
     <string name="action_pause_item">Pausar %1$s</string>
     <string name="action_resume_item">Reanudar %1$s</string>
-    <string name="action_share_torrent_item">Empezar a compartir %1$s con otros</string>
+    <string name="torrent_share_again">Compartir con otros</string>
     <string name="action_stop_sharing_item">Dejar de compartir %1$s</string>
     <string name="action_retry_item">Reintentar %1$s</string>
     <string name="action_open_item">Abrir %1$s</string>
@@ -358,7 +358,7 @@
     <string name="expected_hash">%1$s esperado</string>
     <string name="paste_hash">Pegar hash</string>
     <string name="hash_placeholder">Pega el hash de la página de descarga</string>
-    <string name="recommended">Recomendado</string>
+    <string name="recommended">%1$s es el tipo recomendado</string>
     <string name="integrity_only">Solo integridad, no es seguro</string>
     <string name="verify_banner_auto">Se comprueba automáticamente al terminar la descarga. Si no coincide, el archivo queda en cuarentena.</string>
     <string name="verify_banner_manual">Solo se comprueba al tocar Verificar. Si no coincide, el archivo queda en cuarentena.</string>
@@ -413,7 +413,7 @@
     <string name="files_title">Archivos</string>
     <string name="files_search_hint">Buscar en tus descargas</string>
     <string name="storage_of_total_used">de %1$s en uso</string>
-    <string name="storage_everything_else">Todo lo demás</string>
+    <string name="storage_everything_else">Resto del dispositivo</string>
     <string name="categories">Categorías</string>
     <string name="recent">Recientes</string>
     <plurals name="file_count">

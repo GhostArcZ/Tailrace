@@ -119,7 +119,7 @@
     <string name="error_unknown">فشل التنزيل</string>
     <string name="action_pause_item">إيقاف %1$s مؤقتًا</string>
     <string name="action_resume_item">استئناف %1$s</string>
-    <string name="action_share_torrent_item">بدء مشاركة %1$s مع الآخرين</string>
+    <string name="torrent_share_again">المشاركة مع الآخرين</string>
     <string name="action_stop_sharing_item">إيقاف مشاركة %1$s</string>
     <string name="action_retry_item">إعادة محاولة %1$s</string>
     <string name="action_open_item">فتح %1$s</string>
@@ -384,9 +384,9 @@
     <string name="queue_move_down">نقل لأسفل</string>
     <string name="queue_start_next">البدء تاليًا</string>
     <string name="speed_limit_this_title">حد السرعة لهذا التنزيل</string>
-    <string name="speed_limit_this_body">ينطبق على هذا التنزيل فقط، ضمن حد السرعة في الإعدادات عند تفعيله. الحقل الفارغ أو 0 يعني عدم وجود حد خاص به.</string>
+    <string name="speed_limit_this_body">ينطبق على هذا التنزيل فقط، ضمن حد السرعة في الإعدادات عند تفعيله. الحقل الفارغ أو الصفر يعني عدم وجود حد خاص به.</string>
     <string name="speed_limit_upload_title">حد الرفع لهذا التورنت</string>
-    <string name="speed_limit_upload_body">ينطبق على هذا التورنت فقط، ضمن حد الرفع في الإعدادات عند تفعيله. الحقل الفارغ أو 0 يعني عدم وجود حد خاص به.</string>
+    <string name="speed_limit_upload_body">ينطبق على هذا التورنت فقط، ضمن حد الرفع في الإعدادات عند تفعيله. الحقل الفارغ أو الصفر يعني عدم وجود حد خاص به.</string>
     <string name="speed_limit_this_remove">بلا حد</string>
     <string name="folder_access_failed">لا يمكن لتطبيق Tailrace الاحتفاظ بالوصول إلى هذا المجلد · اختر مجلدًا آخر</string>
     <string name="folder_picker_missing">لا يوجد منتقي مجلدات على هذا الجهاز</string>
@@ -442,7 +442,7 @@
     <string name="expected_hash">‏%1$s المتوقع</string>
     <string name="paste_hash">لصق التجزئة</string>
     <string name="hash_placeholder">الصق التجزئة من صفحة التنزيل</string>
-    <string name="recommended">موصى به</string>
+    <string name="recommended">%1$s هو النوع الموصى به</string>
     <string name="integrity_only">لسلامة الملف فقط، غير آمن</string>
     <string name="verify_banner_auto">يتم التحقق تلقائيًا عند انتهاء التنزيل. عند عدم التطابق يبقى الملف في العزل.</string>
     <string name="verify_banner_manual">يتم التحقق فقط عند النقر على «تحقق». عند عدم التطابق يبقى الملف في العزل.</string>
@@ -500,7 +500,7 @@
     <string name="files_title">الملفات</string>
     <string name="files_search_hint">البحث في تنزيلاتك</string>
     <string name="storage_of_total_used">مستخدمة من %1$s</string>
-    <string name="storage_everything_else">كل ما عدا ذلك</string>
+    <string name="storage_everything_else">بقية الجهاز</string>
     <string name="categories">الفئات</string>
     <string name="recent">الأحدث</string>
     <plurals name="file_count">
@@ -717,7 +717,7 @@
     <string name="settings_max_simultaneous">أقصى عدد للتنزيلات المتزامنة</string>
     <string name="settings_speed_limit">حد السرعة</string>
     <string name="settings_speed_limit_off_body">متوقف · تستخدم التنزيلات كل السرعة المتاحة</string>
-    <string name="settings_speed_limit_unset_body">مفعّل · اكتب سرعة أكبر من 0 لتحديدها</string>
+    <string name="settings_speed_limit_unset_body">مفعّل · اكتب سرعة أكبر من الصفر لتحديدها</string>
     <string name="settings_speed_limit_on_body">محددة بـ %1$s لكل التنزيلات معًا</string>
     <string name="settings_speed_limit_field">السرعة</string>
     <string name="settings_speed_limit_hint">الصفر يعني بلا حد</string>
@@ -734,7 +734,7 @@
     <string name="settings_hours_pick_start">البدء عند</string>
     <string name="settings_hours_pick_end">الانتهاء عند</string>
     <string name="settings_speed_format">وحدات السرعة</string>
-    <string name="settings_speed_format_body">تُستخدم لكل السرعات ولحد السرعة. ‏1 MB/s يساوي 8 Mbps.</string>
+    <string name="settings_speed_format_body">تُستخدم لكل السرعات ولحد السرعة. ‏MB/⁠s واحد يساوي ثمانية Mbps.</string>
     <string name="settings_default_connections">الاتصالات الافتراضية</string>
     <string name="settings_wifi_only">عبر Wi-Fi فقط افتراضيًا</string>
     <string name="settings_wifi_only_body">تنتظر التنزيلات الجديدة شبكة غير محدودة البيانات</string>

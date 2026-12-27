@@ -77,12 +77,12 @@ fun StartedSnackbar(data: SnackbarData, download: Download?) {
                     trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
                 )
                 val progress = download.progress?.takeIf { status == DownloadStatus.DOWNLOADING && it > 0f }
-                Text(
-                    if (progress != null) stringResource(R.string.started_progress, Formatters.percent(progress), speedText(download.bytesPerSecond)) else shortStatus(download),
+                // The speed is left out where it doesn't fit beside the percent, rather than cut in half.
+                WholeText(
+                    text = if (progress != null) stringResource(R.string.started_progress, Formatters.percent(progress), speedText(download.bytesPerSecond)) else shortStatus(download),
+                    short = if (progress != null) stringResource(R.string.percent, Formatters.percent(progress)) else shortStatus(download),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (status.isProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -118,9 +118,12 @@ private fun SnackbarCard(data: SnackbarData, content: @Composable () -> Unit) {
     }
 }
 
-/** [message] with the [buttons] at its end; under it where they would leave it less than half the width (large text, a long word). */
+/**
+ * [message] with the [buttons] at its end; under it where they would take more than [share] of the
+ * width, or leave a word of the message too little room for it (large text, a long word).
+ */
 @Composable
-private fun MessageAndButtons(modifier: Modifier, message: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit) {
+internal fun MessageAndButtons(modifier: Modifier, share: Float = 0.5f, message: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit) {
     Layout(
         contents = listOf(message, { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s), content = buttons) }),
         modifier = modifier,
@@ -129,7 +132,7 @@ private fun MessageAndButtons(modifier: Modifier, message: @Composable () -> Uni
         val gap = Spacing.m.roundToPx()
         val end = rows.single().measure(Constraints(maxWidth = width))
         val taken = if (end.width == 0) 0 else end.width + gap
-        val beside = taken <= width / 2
+        val beside = taken <= width * share && messages.single().minIntrinsicWidth(Constraints.Infinity) <= width - taken
         val text = messages.single().measure(Constraints.fixedWidth(if (beside) width - taken else width))
         val under = Spacing.xs.roundToPx()
         val height = (if (beside) maxOf(text.height, end.height) else text.height + under + end.height).coerceAtLeast(constraints.minHeight)

@@ -66,7 +66,7 @@ fun HashEditor(
             }
             if (note != null) {
                 Text(
-                    text = stringResource(note),
+                    text = if (note == R.string.recommended) stringResource(note, algorithm.label) else stringResource(note),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (algorithm.isSecure) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = Spacing.xs),

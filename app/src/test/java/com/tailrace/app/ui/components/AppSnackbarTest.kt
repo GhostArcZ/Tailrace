@@ -67,7 +67,7 @@ class AppSnackbarTest {
         val video = SampleData.downloads().first { it.status == DownloadStatus.DOWNLOADING }
         var shown by mutableStateOf<Download?>(video)
         compose.setContent { TailraceTheme(dynamicColor = false) { StartedSnackbar(data(StartedVisuals(video.id, "Download started", "View")), shown) } }
-        compose.onNodeWithText("%", substring = true).assertExists()
+        compose.onNodeWithText("B/s", substring = true).assertExists()
         shown = video.copy(status = DownloadStatus.PROCESSING, downloadedBytes = video.totalBytes!!, bytesPerSecond = 0)
         compose.waitForIdle()
         // All of it is here, and no data moves: neither a percentage nor "0 B/s".

@@ -107,7 +107,7 @@
     <string name="error_unknown">O download falhou</string>
     <string name="action_pause_item">Pausar %1$s</string>
     <string name="action_resume_item">Retomar %1$s</string>
-    <string name="action_share_torrent_item">Começar a compartilhar %1$s com outros</string>
+    <string name="torrent_share_again">Compartilhar com outros</string>
     <string name="action_stop_sharing_item">Parar de compartilhar %1$s</string>
     <string name="action_retry_item">Tentar %1$s de novo</string>
     <string name="action_open_item">Abrir %1$s</string>
@@ -359,7 +359,7 @@
     <string name="expected_hash">%1$s esperado</string>
     <string name="paste_hash">Colar hash</string>
     <string name="hash_placeholder">Cole o hash da página de download</string>
-    <string name="recommended">Recomendado</string>
+    <string name="recommended">%1$s é o tipo recomendado</string>
     <string name="integrity_only">Só integridade, não é seguro</string>
     <string name="verify_banner_auto">Verifica automaticamente quando o download termina. Se não conferir, o arquivo fica em quarentena.</string>
     <string name="verify_banner_manual">Só verifica quando você toca em Verificar. Se não conferir, o arquivo fica em quarentena.</string>
@@ -414,7 +414,7 @@
     <string name="files_title">Arquivos</string>
     <string name="files_search_hint">Pesquisar nos seus downloads</string>
     <string name="storage_of_total_used">de %1$s em uso</string>
-    <string name="storage_everything_else">Todo o resto</string>
+    <string name="storage_everything_else">Resto do dispositivo</string>
     <string name="categories">Categorias</string>
     <string name="recent">Recentes</string>
     <plurals name="file_count">

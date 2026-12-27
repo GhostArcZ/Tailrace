@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,7 +43,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import com.tailrace.app.R
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.ShapeTokens
@@ -92,7 +94,7 @@ fun <T> FloatingNavBar(
                     destination = destination,
                     selected = destination.key == selected,
                     onClick = { onSelect(destination.key) },
-                    // Only the one with its word can get smaller (the word ends in "…"), never an icon.
+                    // Only the one with its word can get smaller (it goes without the word), never an icon.
                     modifier = if (destination.key == selected) Modifier.weight(1f, fill = false) else Modifier,
                 )
             }
@@ -120,7 +122,11 @@ private fun <T> NavPillItem(destination: NavDestination<T>, selected: Boolean, o
         modifier = modifier
             .heightIn(min = Dimens.NavItemHeight)
             .widthIn(min = Dimens.NavItemWidth)
-            .semantics { role = Role.Tab },
+            .semantics {
+                role = Role.Tab
+                // Its word may be left out.
+                if (selected) contentDescription = destination.label
+            },
         shape = ShapeTokens.Full,
         color = container,
         contentColor = content,
@@ -140,12 +146,18 @@ private fun <T> NavPillItem(destination: NavDestination<T>, selected: Boolean, o
                     text = destination.label,
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = Spacing.s, end = Spacing.xs),
+                    modifier = Modifier.wholeOrNothing().padding(start = Spacing.s, end = Spacing.xs),
                 )
             }
         }
     }
+}
+
+/** Takes no room and isn't drawn where it doesn't fit: the icon alone says more than "D…". */
+private fun Modifier.wholeOrNothing() = layout { measurable, constraints ->
+    val fits = measurable.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth
+    val placed = measurable.measure(constraints)
+    if (fits) layout(placed.width, placed.height) { placed.place(0, 0) } else layout(0, placed.height) {}
 }
 
 /** A destination's icon, with how many there are of what it lists while another one is shown. */
@@ -160,13 +172,19 @@ internal fun <T> NavIcon(destination: NavDestination<T>, selected: Boolean, cont
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = if (said == null) Modifier else Modifier.clearAndSetSemantics { this.contentDescription = said },
-                ) { Text(numberText(count)) }
+                ) {
+                    // As much larger as the room above the icon allows: with more, the pill cut its top off.
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(MAX_BADGE_SCALE))) { Text(numberText(count)) }
+                }
             }
         },
     ) {
         Icon(painterResource(destination.icon), contentDescription = contentDescription)
     }
 }
+
+private const val MAX_BADGE_SCALE = 1.2f
 
 /**
  * Hides the floating nav when the content scrolls down and brings it back on scroll up. It is

@@ -327,7 +327,7 @@ private fun TransferCard(download: Download, live: TorrentLive?) {
             first = {
                 StatTile(
                     stringResource(R.string.torrent_pieces),
-                    if (torrent.pieceCount > 0) "${numberText(torrent.piecesDone)} / ${numberText(torrent.pieceCount)}" else "—",
+                    if (torrent.pieceCount > 0) stringResource(R.string.bytes_of_total, numberText(torrent.piecesDone), numberText(torrent.pieceCount)) else "—",
                     it,
                 )
             },

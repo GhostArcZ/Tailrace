@@ -1,5 +1,8 @@
 package com.tailrace.app.ui.files
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import com.tailrace.app.ui.components.ListCacheWindow
 import com.tailrace.app.ui.components.AppLoadingIndicator
 import com.tailrace.app.ui.components.rememberBatchDeleteHandler
@@ -560,18 +563,27 @@ private fun CategoryGrid(
     onToggle: (FileCategory) -> Unit,
     enabled: Boolean = true,
 ) {
-    Column(
+    val names = categories.map { stringResource(it.category.pluralLabelRes()) }
+    val nameStyle = MaterialTheme.typography.titleSmallEmphasized
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(
         modifier = Modifier
             .padding(horizontal = Dimens.ScreenGutter)
             .graphicsLayer { alpha = if (enabled) 1f else DISABLED_ALPHA },
-        verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
-        categories.chunked(GRID_COLUMNS).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                row.forEach { usage ->
-                    CategoryCard(usage, usage.category == selected, { onToggle(usage.category) }, enabled = enabled, modifier = Modifier.weight(1f))
+        // Two beside each other where a name is too long for a third of the width (large text).
+        val room = with(LocalDensity.current) { ((maxWidth - Spacing.s * (GRID_COLUMNS - 1)) / GRID_COLUMNS - Spacing.m * 2).toPx() }
+        val columns = remember(names, nameStyle, room, measurer) {
+            if (names.all { measurer.measure(it, nameStyle, softWrap = false).size.width <= room }) GRID_COLUMNS else GRID_COLUMNS - 1
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            categories.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                    row.forEach { usage ->
+                        CategoryCard(usage, usage.category == selected, { onToggle(usage.category) }, enabled = enabled, modifier = Modifier.weight(1f))
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                repeat(GRID_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

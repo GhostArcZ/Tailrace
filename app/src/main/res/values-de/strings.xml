@@ -103,7 +103,7 @@
     <string name="error_unknown">Download fehlgeschlagen</string>
     <string name="action_pause_item">%1$s pausieren</string>
     <string name="action_resume_item">%1$s fortsetzen</string>
-    <string name="action_share_torrent_item">%1$s mit anderen teilen</string>
+    <string name="torrent_share_again">Mit anderen teilen</string>
     <string name="action_stop_sharing_item">%1$s nicht mehr teilen</string>
     <string name="action_retry_item">%1$s wiederholen</string>
     <string name="action_open_item">%1$s öffnen</string>
@@ -330,7 +330,7 @@
     <string name="expected_hash">Erwarteter %1$s</string>
     <string name="paste_hash">Hash einfügen</string>
     <string name="hash_placeholder">Hash von der Downloadseite einfügen</string>
-    <string name="recommended">Empfohlen</string>
+    <string name="recommended">%1$s ist der empfohlene Typ</string>
     <string name="integrity_only">Nur Integrität, nicht sicher</string>
     <string name="verify_banner_auto">Wird nach dem Download automatisch geprüft. Bei einer Abweichung bleibt die Datei in Quarantäne.</string>
     <string name="verify_banner_manual">Wird nur geprüft, wenn du auf „Prüfen“ tippst. Bei einer Abweichung bleibt die Datei in Quarantäne.</string>
@@ -384,7 +384,7 @@
     <string name="files_title">Dateien</string>
     <string name="files_search_hint">Deine Downloads durchsuchen</string>
     <string name="storage_of_total_used">von %1$s belegt</string>
-    <string name="storage_everything_else">Alles andere</string>
+    <string name="storage_everything_else">Rest des Geräts</string>
     <string name="categories">Kategorien</string>
     <string name="recent">Zuletzt</string>
     <plurals name="file_count">
@@ -505,7 +505,7 @@
     <string name="stats_empty_title">Noch nichts heruntergeladen</string>
     <string name="stats_empty_body">Fertige Downloads werden hier zusammengezählt: wie viel, wann und woher.</string>
     <string name="stats_total">Heruntergeladen</string>
-    <string name="stats_speed">Durchschnittstempo</string>
+    <string name="stats_speed">Mittleres Tempo</string>
     <string name="stats_weeks">Letzte 8 Wochen</string>
     <string name="stats_week_of">Woche ab %1$s</string>
     <string name="stats_week_value">Woche ab %1$s: %2$s</string>

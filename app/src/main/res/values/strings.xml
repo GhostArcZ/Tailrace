@@ -26,7 +26,6 @@
     <string name="action_undo">Undo</string>
     <string name="yes">Yes</string>
     <string name="bytes_of_total">%1$s of %2$s</string>
-    <string name="bytes_slash_total" translatable="false">%1$s / %2$s</string>
     <string name="percent">%1$d%%</string>
     <plurals name="duration_seconds">
         <item quantity="one">%d sec</item>
@@ -112,7 +111,7 @@
     <string name="error_unknown">Download failed</string>
     <string name="action_pause_item">Pause %1$s</string>
     <string name="action_resume_item">Resume %1$s</string>
-    <string name="action_share_torrent_item">Start sharing %1$s with others</string>
+    <string name="torrent_share_again">Share with others</string>
     <string name="action_stop_sharing_item">Stop sharing %1$s</string>
     <string name="action_retry_item">Retry %1$s</string>
     <string name="action_open_item">Open %1$s</string>
@@ -348,7 +347,7 @@
     <string name="expected_hash">Expected %1$s</string>
     <string name="paste_hash">Paste hash</string>
     <string name="hash_placeholder">Paste the hash from the download page</string>
-    <string name="recommended">Recommended</string>
+    <string name="recommended">%1$s is the recommended type</string>
     <string name="integrity_only">Integrity only, not secure</string>
     <string name="verify_banner_auto">Checks automatically when the download finishes. A mismatch keeps the file in quarantine.</string>
     <string name="verify_banner_manual">Checks only when you tap Verify. A mismatch keeps the file in quarantine.</string>
@@ -406,7 +405,7 @@
     <string name="files_title">Files</string>
     <string name="files_search_hint">Search your downloads</string>
     <string name="storage_of_total_used">of %1$s used</string>
-    <string name="storage_everything_else">Everything else</string>
+    <string name="storage_everything_else">Rest of the device</string>
     <string name="categories">Categories</string>
     <string name="recent">Recent</string>
     <plurals name="file_count">

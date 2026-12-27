@@ -43,10 +43,9 @@ internal fun MacrobenchmarkScope.tap(what: BySelector) {
     device.waitForIdle()
 }
 
-/** Settings, from the menu of the Downloads list. */
+/** Settings, from its button on the Downloads list. */
 internal fun MacrobenchmarkScope.openSettings() {
-    tap(By.desc("More options"))
-    tap(By.text("Settings"))
+    tap(By.desc("Settings"))
     waitFor(By.text("Speed and connections"))
 }
 

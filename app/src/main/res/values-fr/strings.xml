@@ -107,7 +107,7 @@
     <string name="error_unknown">Échec du téléchargement</string>
     <string name="action_pause_item">Mettre %1$s en pause</string>
     <string name="action_resume_item">Reprendre %1$s</string>
-    <string name="action_share_torrent_item">Commencer à partager %1$s avec d’autres</string>
+    <string name="torrent_share_again">Partager avec d’autres</string>
     <string name="action_stop_sharing_item">Arrêter de partager %1$s</string>
     <string name="action_retry_item">Réessayer %1$s</string>
     <string name="action_open_item">Ouvrir %1$s</string>
@@ -359,7 +359,7 @@
     <string name="expected_hash">%1$s attendu</string>
     <string name="paste_hash">Coller le hash</string>
     <string name="hash_placeholder">Collez le hash de la page de téléchargement</string>
-    <string name="recommended">Recommandé</string>
+    <string name="recommended">%1$s est le type recommandé</string>
     <string name="integrity_only">Intégrité seulement, non sécurisé</string>
     <string name="verify_banner_auto">Vérifié automatiquement à la fin du téléchargement. En cas de différence, le fichier reste en quarantaine.</string>
     <string name="verify_banner_manual">Vérifié uniquement quand vous touchez Vérifier. En cas de différence, le fichier reste en quarantaine.</string>
@@ -414,7 +414,7 @@
     <string name="files_title">Fichiers</string>
     <string name="files_search_hint">Rechercher dans vos téléchargements</string>
     <string name="storage_of_total_used">sur %1$s utilisés</string>
-    <string name="storage_everything_else">Tout le reste</string>
+    <string name="storage_everything_else">Reste de l’appareil</string>
     <string name="categories">Catégories</string>
     <string name="recent">Récents</string>
     <plurals name="file_count">

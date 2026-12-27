@@ -69,7 +69,7 @@ internal fun QueueContent(queue: List<Download>, onReorder: (List<Long>) -> Unit
     val byId = remember(queue) { queue.associateBy { it.id } }
     // One for as long as the sheet is open: a drag that began before the queue changed goes on in it.
     val order = remember { QueueOrder(queueIds) }
-    remember(queueIds) { order.follow(queueIds) }
+    remember(queueIds) { queueIds.also(order::follow) }
     val shown = order.ids.mapNotNull { byId[it] }
     val list = rememberLazyListState()
     val gapPx = with(LocalDensity.current) { Dimens.GroupGap.toPx() }

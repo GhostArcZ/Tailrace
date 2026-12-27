@@ -1,6 +1,8 @@
 package com.tailrace.app.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,13 +21,19 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import com.tailrace.app.R
 import com.tailrace.app.ui.theme.Dimens
@@ -74,43 +82,63 @@ fun <T> ConnectedChoiceGroup(
     /** Options that can't be picked right now are shown disabled. */
     enabled: (T) -> Boolean = { true },
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-    ) {
-        options.forEachIndexed { index, option ->
-            val text = label(option)
-            ToggleButton(
-                checked = option == selected,
-                onCheckedChange = { onSelect(option) },
-                enabled = enabled(option),
-                modifier = Modifier
-                    .weight(1f)
-                    // A minimum, not a fixed height: large font sizes need the room.
-                    .heightIn(min = height)
-                    .semantics { role = Role.RadioButton },
-                shapes = when {
-                    options.size == 1 -> ToggleButtonShapes(
-                        shape = ShapeTokens.Full,
-                        pressedShape = ShapeTokens.Full,
-                        checkedShape = ShapeTokens.Full,
-                    )
-                    index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    checkedContainerColor = MaterialTheme.colorScheme.primary,
-                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                // Four in a row on a phone leave little room for the words.
-                contentPadding = PaddingValues(horizontal = Spacing.s, vertical = Spacing.xs),
-            ) {
-                Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val labels = options.map { label(it) }
+    val style = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.fillMaxWidth().selectableGroup()) {
+        val gap = ButtonGroupDefaults.ConnectedSpaceBetween
+        val room = with(LocalDensity.current) { ((maxWidth - gap * (options.size - 1)) / options.size - Spacing.s * 2).roundToPx() }
+        val beside = remember(labels, style, room, measurer) { labels.all { measurer.fitsButton(it, style, room) } }
+        if (beside) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                options.forEachIndexed { index, option -> Choice(labels[index], option == selected, { onSelect(option) }, enabled(option), height, index, options.size, Modifier.weight(1f)) }
+            }
+        } else {
+            // One under the other, each on the full width: a word is never broken in two.
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                options.forEachIndexed { index, option -> Choice(labels[index], option == selected, { onSelect(option) }, enabled(option), height, 0, 1, Modifier.fillMaxWidth()) }
             }
         }
+    }
+}
+
+/** Whether [label] fits a button [room] pixels wide inside: on two lines at most, and no word broken. */
+private fun TextMeasurer.fitsButton(label: String, style: TextStyle, room: Int): Boolean {
+    if (room <= 0) return false
+    if (label.split(' ', '\n').any { measure(it, style, softWrap = false).size.width > room }) return false
+    return !measure(label, style, maxLines = 2, constraints = Constraints(maxWidth = room)).hasVisualOverflow
+}
+
+@Composable
+private fun Choice(text: String, checked: Boolean, onSelect: () -> Unit, enabled: Boolean, height: Dp, index: Int, count: Int, modifier: Modifier) {
+    ToggleButton(
+        checked = checked,
+        onCheckedChange = { onSelect() },
+        enabled = enabled,
+        modifier = modifier
+            // A minimum, not a fixed height: large font sizes need the room.
+            .heightIn(min = height)
+            .semantics { role = Role.RadioButton },
+        shapes = when {
+            count == 1 -> ToggleButtonShapes(
+                shape = ShapeTokens.Full,
+                pressedShape = ShapeTokens.Full,
+                checkedShape = ShapeTokens.Full,
+            )
+            index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+            index == count - 1 -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+        },
+        colors = ToggleButtonDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            checkedContainerColor = MaterialTheme.colorScheme.primary,
+            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        // Four in a row on a phone leave little room for the words.
+        contentPadding = PaddingValues(horizontal = Spacing.s, vertical = Spacing.xs),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

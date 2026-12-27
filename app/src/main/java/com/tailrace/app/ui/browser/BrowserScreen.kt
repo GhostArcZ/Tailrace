@@ -896,7 +896,8 @@ private fun BrowserBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.s, vertical = Spacing.s),
+                // The start screen's bar starts where the cards under it do; over a page the close button has its own room.
+                .padding(start = if (state.pageOpen) Spacing.s else Dimens.ScreenGutter, end = Spacing.s, top = Spacing.s, bottom = Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
@@ -1003,7 +1004,12 @@ private fun BrowserBar(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        // Material's menus stop at 280 dp, whatever the size of the text.
+                        modifier = if (LocalDensity.current.fontScale > 1.2f) Modifier.width(LargeTextMenuWidth) else Modifier,
+                    ) {
                         BrowserMenuContent(state, actions, onDismiss = { menuOpen = false }, onFind = { onFindingChange(true) }, onSiteSettings = { siteSettings = true })
                     }
                 }
@@ -1030,6 +1036,8 @@ private fun BrowserBar(
         }
     }
 }
+
+private val LargeTextMenuWidth = 340.dp
 
 /** While [on] (a private tab) the keyboard is asked not to learn what is typed in [field]. */
 @OptIn(ExperimentalComposeUiApi::class)

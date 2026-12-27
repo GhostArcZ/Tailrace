@@ -150,7 +150,11 @@ meanwhile. A change of network ends the wait at once. Errors that waiting won't 
 their network, battery and time rules allow it. The next status of a finished task is written before
 the task leaves the running set, under the same lock, so nothing is started twice.
 
-Speed, progress and time left are all updated by one clock, once a second.
+Speed, progress and time left are all updated by one clock, once a second. The same clock counts how long
+each download was really running, for the average speed in Statistics: waiting and pauses aren't in it.
+
+**The speed limit** in Settings is one limit for everything. File downloads share one part of it and each
+running torrent has its own, handed out again every second by what each of them used (`SpeedShare`).
 
 ## Background work
 
@@ -191,6 +195,9 @@ from the background.
   and deleting one reports nothing. The app tells these apart, asks for the system's consent where
   Android offers it, and says so when a file stays on the device.
 
+- **Apps** (`.apk`) are never installed from here, which would need a permission that app stores and
+  users look at twice. Opening one shows a warning and "Show in Files".
+
 ## Hash verification
 
 SHA-256, SHA-512, SHA-1, MD5, CRC32 and BLAKE3. A pasted hash is cleaned up (prefixes, `sha256sum` and
@@ -226,6 +233,9 @@ result without re-encoding.
   clocks that start over between parts, and streams whose sound is in a file of its own. A transport
   stream that can't be repackaged is saved as `.ts`. If the extractor silently reads only a small part of
   a file, that counts as a failure and the joined tracks are kept.
+- **Breaks.** After an advertisement the clock starts over, and the picture may have other parameter sets.
+  Runs that belong together share a `RunClock`, so sound and picture are moved by the same amount.
+- **Subtitles** are saved as one WebVTT file, with each piece's lines at the time the piece plays.
 - **Bare sound** (`PackedAudio`). HLS may send AAC or MP3 without a container, each part behind an ID3 tag
   with its start time. Those tags would end the sound early, so only the first is kept; it lines the
   sound up with the picture.
@@ -304,6 +314,9 @@ older ones save their state and are rebuilt when shown. All WebViews share one r
 can crash or be ended for memory: each tab then drops its view and loads again, rather than taking the
 app down with it. A WebView is made with the activity's context, because password managers rely on it.
 
+**Out of sight.** Pages' timers stop while the Browser isn't on screen, unless a page is handing over a
+file. They stop for all WebViews together; Android has no way to stop them for one.
+
 **Private tabs** use a WebView profile of their own. Its cookies and storage are cleared when the last
 one closes, and nothing is written to the history.
 
@@ -326,7 +339,9 @@ engine.
   and Roboto Mono are bundled, so they work without Google services. Icons are single vector drawables.
 - **Layout.** Phones have a floating navigation bar. From 600 dp there is a navigation rail, and from
   840 dp the list and details are side by side and sheets become dialogs.
-- **Large text.** Rows of buttons stack when a label would be cut off (`FittingButtonRow`).
+- **Large text.** Rows of buttons stack when a label would be cut off (`FittingButtonRow`), and so
+  do choices (`ConnectedChoiceGroup`). A line that doesn't fit is said shorter, but read out whole
+  (`WholeText`). `RoomForWordsTest` and `ScreensTest` check this.
 - **Predictive back.** `BackGestureSurface` draws the gesture between screens as Android's own apps do.
 - **Pictures of files.** `SystemThumbnails` makes a small picture of each finished photo and video once.
   `KeptThumbnails` keeps it in the app's cache until its download leaves the list, or its file changes.

@@ -2,6 +2,7 @@ package com.tailrace.app.ui.navigation
 
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.navigation.NavController
 import kotlinx.coroutines.flow.first
 import com.tailrace.app.domain.model.Links
 import com.tailrace.app.ui.newdownload.BatchDownloadSheet
@@ -661,7 +662,7 @@ private fun AppNavHost(
             BackGestureSurface(entry, backGesture, currentEntry) {
                 DetailsScreenRoute(
                     id = entry.toRoute<DetailsRoute>().id,
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.back(entry) },
                     onFileLeftOnDevice = { files.reportLeftOnDevice(resources.getString(R.string.file_left_single, it)) },
                 )
             }
@@ -669,7 +670,7 @@ private fun AppNavHost(
         composable<SettingsRoute> { entry ->
             BackGestureSurface(entry, backGesture, currentEntry) {
                 SettingsScreenRoute(
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.back(entry) },
                     onOpenPage = { page, sought -> navController.navigate(SettingsPageRoute(page.name, sought ?: -1)) { launchSingleTop = true } },
                 )
             }
@@ -678,7 +679,7 @@ private fun AppNavHost(
             val route = entry.toRoute<SettingsPageRoute>()
             BackGestureSurface(entry, backGesture, currentEntry) {
                 SettingsScreenRoute(
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.back(entry) },
                     onOpenStats = { navController.navigate(StatsRoute) },
                     page = SettingsPage.valueOf(route.page),
                     sought = SearchableSettings.getOrNull(route.sought)?.let { stringResource(it.title) },
@@ -687,10 +688,18 @@ private fun AppNavHost(
         }
         composable<StatsRoute> { entry ->
             BackGestureSurface(entry, backGesture, currentEntry) {
-                com.tailrace.app.ui.stats.StatsRoute(onBack = { navController.popBackStack() })
+                com.tailrace.app.ui.stats.StatsRoute(onBack = { navController.back(entry) })
             }
         }
     }
+}
+
+/**
+ * Leaves [from], once: a second quick tap on its arrow, while it is already on its way out, would
+ * take the screen under it away too and leave nothing.
+ */
+internal fun NavController.back(from: NavBackStackEntry) {
+    if (currentBackStackEntry?.id == from.id) popBackStack()
 }
 
 /** The main screen this is, null for one opened from a main screen (Settings, Details). */

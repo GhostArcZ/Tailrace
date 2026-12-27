@@ -153,6 +153,9 @@ enum class SpeedUnit(val format: SpeedFormat, private val bytesPerUnit: Double) 
 
     fun toBytesPerSecond(value: Double): Double = value * bytesPerUnit
 
+    /** The limit it starts from when it is switched on with none typed: 1 MB/s, as this unit has it. */
+    val firstLimit: Double get() = MBYTES.bytesPerUnit / bytesPerUnit
+
     companion object {
         /** The most that can be typed, in any unit: 100,000 Mbps is 100 Gbps, no link has more. */
         const val MAX_VALUE = 100_000.0
