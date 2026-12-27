@@ -108,7 +108,7 @@ import com.tailrace.app.ui.theme.extendedColors
 import com.tailrace.app.ui.theme.shape
 import com.tailrace.app.util.ClipboardLinks
 import com.tailrace.app.util.FileActions
-import com.tailrace.app.util.folderLabel
+import com.tailrace.app.util.folderPath
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -632,7 +632,7 @@ private fun Options(
                     Text(stringResource(R.string.save_to), style = MaterialTheme.typography.bodyLarge)
                     Text(
                         listOfNotNull(
-                            folderText(folderLabel(state.folder)),
+                            folderText(folderPath(state.folder)),
                             freeBytes?.let { stringResource(R.string.save_to_free, bytesText(it)) },
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,

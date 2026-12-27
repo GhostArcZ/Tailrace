@@ -9,7 +9,7 @@ data class StoredFile(
     val category: FileCategory,
     val sizeBytes: Long,
     val completedAt: Instant,
-    /** Folder label for display. */
+    /** The whole path of the folder it is in. */
     val location: String,
     /** Content URI or file path, for open / share / delete. */
     val uri: String? = null,

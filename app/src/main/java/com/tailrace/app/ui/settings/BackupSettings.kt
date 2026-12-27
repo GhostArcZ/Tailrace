@@ -42,7 +42,7 @@ import com.tailrace.app.ui.components.dateTimeText
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
-import com.tailrace.app.util.folderLabel
+import com.tailrace.app.util.folderPath
 
 /** What the backup rows of Settings do. */
 class BackupActions(
@@ -79,7 +79,7 @@ internal fun AutoBackupRows(state: AutoBackupState, actions: BackupActions) {
         LinkSetting(
             icon = R.drawable.ic_folder,
             title = stringResource(R.string.auto_backup_folder),
-            body = folderText(folderLabel(state.folder.orEmpty())),
+            body = folderText(folderPath(state.folder.orEmpty())),
             error = if (state.failing) stringResource(R.string.auto_backup_failing) else null,
         )
     }

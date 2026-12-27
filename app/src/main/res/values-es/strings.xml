@@ -959,7 +959,6 @@
     <string name="torrent_info_hash">Info hash</string>
     <string name="torrent_magnet_copied">Enlace magnet copiado</string>
     <string name="file_priority_high">Alta</string>
-    <string name="file_priority_skip_short">Omitir</string>
     <string name="torrent_sharing_until">Hasta ratio %1$s · ahora %2$s</string>
     <string name="torrent_sharing_always">Hasta que lo pauses · ratio %1$s ahora</string>
     <string name="torrent_uploaded">Subido: %1$s</string>
@@ -1041,7 +1040,6 @@
     <string name="action_share_file">Compartir archivo</string>
     <string name="settings_language">Idioma</string>
     <string name="settings_language_system">El del teléfono</string>
-    <string name="internal_storage">Almacenamiento interno</string>
     <string name="stats_site_torrents">Torrents</string>
     <string name="browser_find_count">%1$d de %2$d</string>
     <string name="proxy_wrong_login">El proxy no aceptó el usuario o la contraseña</string>
