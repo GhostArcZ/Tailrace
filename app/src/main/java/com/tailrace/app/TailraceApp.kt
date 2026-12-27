@@ -9,16 +9,23 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.tailrace.app.background.DownloadNotifications
 import com.tailrace.app.background.NotificationController
+import com.tailrace.app.data.db.AppDatabase
 import com.tailrace.app.data.settings.FolderGrants
 import com.tailrace.app.di.ApplicationScope
 import com.tailrace.app.engine.DownloadEngine
+import com.tailrace.app.ui.components.KeptThumbnails
 import com.tailrace.app.util.AppLanguage
 import com.tailrace.app.util.launchAction
 import com.tailrace.app.widget.TailraceWidget
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
@@ -37,6 +44,8 @@ class TailraceApp : Application(), Configuration.Provider {
     @Inject lateinit var proxySync: com.tailrace.app.data.network.ProxySync
 
     @Inject lateinit var autoBackup: com.tailrace.app.data.backup.AutoBackup
+
+    @Inject lateinit var database: AppDatabase
 
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
@@ -89,6 +98,11 @@ class TailraceApp : Application(), Configuration.Provider {
             appScope.launchAction("Keep automatic backups going") { autoBackup.resume() }
             AppShortcuts.publish(this@TailraceApp)
             TailraceWidget.publishPreviews(this@TailraceApp)
+            // A download's small picture goes when it does, however it was removed.
+            val thumbnails = KeptThumbnails(this@TailraceApp)
+            database.downloadDao().observeIds().map { it.toSet() }.distinctUntilChanged().flowOn(Dispatchers.IO).collect { ids ->
+                withContext(Dispatchers.IO) { thumbnails.keepOnly(ids) }
+            }
         }
     }
 
