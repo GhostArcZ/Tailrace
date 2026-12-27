@@ -1115,7 +1115,6 @@
     <string name="torrent_info_hash">تجزئة المعلومات</string>
     <string name="torrent_magnet_copied">تم نسخ الرابط المغناطيسي</string>
     <string name="file_priority_high">عالية</string>
-    <string name="file_priority_skip_short">تخطي</string>
     <string name="torrent_sharing_until">حتى النسبة %1$s · الآن %2$s</string>
     <string name="torrent_sharing_always">حتى توقفه مؤقتًا · النسبة الآن %1$s</string>
     <string name="torrent_uploaded">تم رفع %1$s</string>
@@ -1203,7 +1202,6 @@
     <string name="action_share_file">مشاركة الملف</string>
     <string name="settings_language">اللغة</string>
     <string name="settings_language_system">لغة الهاتف</string>
-    <string name="internal_storage">التخزين الداخلي</string>
     <string name="stats_site_torrents">التورنت</string>
     <string name="browser_find_count">%1$d من %2$d</string>
     <string name="proxy_wrong_login">لم يقبل الوكيل اسم المستخدم أو كلمة المرور</string>

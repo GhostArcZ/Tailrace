@@ -7,7 +7,7 @@ import com.tailrace.app.domain.model.CategoryUsage
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.StorageSummary
 import com.tailrace.app.domain.model.StoredFile
-import com.tailrace.app.util.folderLabel
+import com.tailrace.app.util.savedPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -40,7 +40,7 @@ class RoomFilesRepository @Inject constructor(
                 category = it.category,
                 sizeBytes = it.totalBytes ?: it.downloadedBytes,
                 completedAt = Instant.ofEpochMilli(it.completedAt ?: it.createdAt),
-                location = folderLabel(it.folder),
+                location = savedPath(it.folder, it.finalPath),
                 // A torrent of several files opens its main one: a folder can't be opened.
                 uri = if (it.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) openable?.first else it.finalPath,
                 mimeType = if (it.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) openable?.third else it.mimeType,

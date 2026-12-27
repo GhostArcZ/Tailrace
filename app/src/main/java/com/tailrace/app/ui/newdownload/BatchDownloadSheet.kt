@@ -59,7 +59,7 @@ import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.groupPosition
-import com.tailrace.app.util.folderLabel
+import com.tailrace.app.util.folderPath
 
 /**
  * Several links at once: each one with what checking it found and a tick, then one set of options
@@ -175,7 +175,7 @@ internal fun BatchContent(
                     OptionRow(icon = R.drawable.ic_folder) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.save_to), style = MaterialTheme.typography.bodyLarge)
-                            Text(folderText(folderLabel(state.folder)), style = MaterialTheme.typography.bodySmall, color = muted)
+                            Text(folderText(folderPath(state.folder)), style = MaterialTheme.typography.bodySmall, color = muted)
                         }
                         Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = muted)
                     }

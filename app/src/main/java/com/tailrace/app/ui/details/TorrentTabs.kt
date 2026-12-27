@@ -631,7 +631,7 @@ private fun InfoTab(download: Download, live: TorrentLive?, onEvent: (DetailsEve
         if (live?.isPrivate == true) add(R.string.torrent_info_private to stringResource(R.string.yes))
     }
     val placeRows = buildList<Pair<Int, String>> {
-        add(R.string.saved_to to (live?.savePath ?: folderText(download.savedTo)))
+        add(R.string.saved_to to folderText(live?.savePath ?: download.savedTo))
         add(R.string.torrent_info_added to dateTimeText(download.createdAt))
         download.completedAt?.let { add(R.string.torrent_info_finished to dateTimeText(it)) }
     }

@@ -18,14 +18,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -50,17 +56,25 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.tailrace.app.ui.components.numberText
 import com.tailrace.app.R
@@ -237,12 +251,12 @@ internal fun fileRows(root: FolderNode, rootFolder: String?, open: Set<String>, 
 /**
  * The torrent's files as a card of a lazy list: how many are wanted, then an M3 grouped list. The
  * files at the top come first, then the folders, each a header with its size that opens and closes
- * to show what is in it. Each row: the kind of file, its name, size and how far it is, and a
- * priority button (High, Normal, Low, Don't download; a web link for it), also once finished (a
+ * to show what is in it. Each row: the kind of file, its whole name, size and how far it is, and
+ * a priority button (High, Normal, Low, Don't download; a web link for it), also once finished (a
  * file left out can still be fetched). A tap on a row opens its file.
  *
  * Used by Details and the Add torrent sheet (nothing fetched yet, no file to open or web link to
- * add; [actions] there are All and None). The list draws the card itself: [torrentFilesCard].
+ * add; there a tap ticks the file, [ticks], and [actions] are All and None). The list draws the card itself: [torrentFilesCard].
  */
 internal fun LazyListScope.torrentFiles(
     list: TorrentFileList,
@@ -252,6 +266,8 @@ internal fun LazyListScope.torrentFiles(
     onOpenFile: ((TorrentFile) -> Unit)?,
     onAddWebLink: ((TorrentFile) -> Unit)?,
     webLinked: Set<Int> = emptySet(),
+    /** A box on every row to take the file or leave it out (Add torrent); a tap on the row ticks it. */
+    ticks: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     item(key = "files:head", contentType = "files:head") {
@@ -276,18 +292,16 @@ internal fun LazyListScope.torrentFiles(
         Box(
             Modifier
                 .animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec())
-                .padding(start = Spacing.xl + Spacing.m * row.depth, end = Spacing.xl, top = if (row.joined) Dimens.GroupGap else Spacing.m),
+                .padding(start = Spacing.s + Spacing.s * minOf(row.depth, INDENTED_DEPTH), end = Spacing.s, top = if (row.joined) Dimens.GroupGap else Spacing.s),
         ) {
             when (row) {
                 is FileRow.Folder -> FolderHeader(
-                    folder = row.node.name,
-                    fileCount = row.node.allFiles.size,
-                    totalBytes = row.node.totalBytes,
-                    sharedPriority = row.node.sharedPriority,
+                    folder = row.node,
                     expanded = row.expanded,
                     onToggle = { list.toggle(row.node.path) },
                     editable = editable,
-                    onPriority = { onFolderPriority(row.node.allFiles, it) },
+                    ticks = ticks,
+                    onPriority = onFolderPriority,
                 )
                 is FileRow.File -> {
                     val file = list.file(row)
@@ -295,6 +309,7 @@ internal fun LazyListScope.torrentFiles(
                         file = file,
                         position = row.position,
                         editable = editable,
+                        ticks = ticks,
                         hasWebLink = file.index in webLinked,
                         onPriority = { onPriority(file, it) },
                         onClick = onOpenFile?.let { openFile -> { openFile(file) } },
@@ -311,7 +326,7 @@ internal fun LazyListScope.torrentFiles(
         }
     }
     item(key = "files:foot", contentType = "files:foot") {
-        Spacer(Modifier.animateItem(null, MaterialTheme.motionScheme.defaultSpatialSpec(), null).height(Spacing.xl))
+        Spacer(Modifier.animateItem(null, MaterialTheme.motionScheme.defaultSpatialSpec(), null).height(Spacing.s))
     }
 }
 
@@ -383,8 +398,10 @@ internal class FolderNode(
     val totalBytes: Long,
     /** The priority all of them have, or null when they differ. */
     val sharedPriority: FilePriority?,
+    /** On when every file is fetched, Off when none is. */
+    val taken: ToggleableState,
 ) {
-    fun named(name: String, path: String) = FolderNode(name, path, files, folders, allFiles, totalBytes, sharedPriority)
+    fun named(name: String, path: String) = FolderNode(name, path, files, folders, allFiles, totalBytes, sharedPriority, taken)
 }
 
 /** The torrent's files as a tree: the top (path ""), its files in order and its folders by name. */
@@ -428,64 +445,103 @@ internal fun folderTree(files: List<TorrentFile>): FolderNode {
             allFiles = all,
             totalBytes = all.sumOf { it.sizeBytes },
             sharedPriority = priority.takeIf { all.all { it.priority == priority } },
+            taken = when {
+                all.all { it.wanted } -> ToggleableState.On
+                all.none { it.wanted } -> ToggleableState.Off
+                else -> ToggleableState.Indeterminate
+            },
         )
     }
     return build(top)
 }
 
+/**
+ * A folder: its name on up to two lines, how much is in it, one priority for all of it, and with
+ * [ticks] a box that takes all of it or leaves it out.
+ */
 @Composable
 private fun FolderHeader(
-    folder: String,
-    fileCount: Int,
-    totalBytes: Long,
-    sharedPriority: FilePriority?,
+    folder: FolderNode,
     expanded: Boolean,
     onToggle: () -> Unit,
     editable: Boolean,
-    onPriority: (FilePriority) -> Unit,
+    ticks: Boolean,
+    onPriority: (List<TorrentFile>, FilePriority) -> Unit,
 ) {
-    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 90f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "folder")
+    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "folder")
     val state = stringResource(if (expanded) R.string.folder_open else R.string.folder_closed)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClickLabel = stringResource(if (expanded) R.string.folder_close_action else R.string.folder_open_action), onClick = onToggle)
-            .semantics { stateDescription = state }
-            .padding(start = Spacing.xs, top = Spacing.xs, bottom = Spacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-    ) {
-        Icon(
-            painterResource(R.drawable.ic_chevron_right),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (ticks) {
+            Box(
+                modifier = Modifier
+                    // Over the middle of the boxes of the files below it.
+                    .padding(start = Spacing.m - (Dimens.MinTouchTarget - RowSlot) / 2)
+                    .size(Dimens.MinTouchTarget)
+                    .clip(CircleShape)
+                    .triStateToggleable(
+                        state = folder.taken,
+                        role = Role.Checkbox,
+                        // Ticked again, only the files left out come back: the others keep their priority.
+                        onClick = {
+                            if (folder.taken == ToggleableState.On) {
+                                onPriority(folder.allFiles, FilePriority.SKIP)
+                            } else {
+                                onPriority(folder.allFiles.filter { !it.wanted }, FilePriority.NORMAL)
+                            }
+                        },
+                    )
+                    .semantics { contentDescription = folder.name },
+                contentAlignment = Alignment.Center,
+            ) {
+                TriStateCheckbox(state = folder.taken, onClick = null)
+            }
+        }
+        Row(
             modifier = Modifier
-                .size(Dimens.IconMedium)
-                .graphicsLayer { rotationZ = rotation },
-        )
-        Icon(painterResource(if (expanded) R.drawable.ic_folder_open else R.drawable.ic_folder), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(Dimens.IconSmall))
-        Column(Modifier.weight(1f)) {
-            Text(folder, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            Text(
-                pluralStringResource(R.plurals.torrent_file_count, fileCount, fileCount) + " · " + bytesText(totalBytes),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                .weight(1f)
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(onClickLabel = stringResource(if (expanded) R.string.folder_close_action else R.string.folder_open_action), onClick = onToggle)
+                .semantics { stateDescription = state }
+                .heightIn(min = Dimens.MinTouchTarget)
+                .padding(start = if (ticks) Spacing.xs else Spacing.m, top = Spacing.xs, bottom = Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (ticks) Spacing.s else Spacing.m),
+        ) {
+            Box(if (ticks) Modifier else Modifier.width(RowSlot), contentAlignment = Alignment.Center) {
+                Icon(painterResource(if (expanded) R.drawable.ic_folder_open else R.drawable.ic_folder), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(Dimens.IconMedium))
+            }
+            Column(Modifier.weight(1f)) {
+                NameText(folder.name, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 2)
+                Text(
+                    pluralStringResource(R.plurals.torrent_file_count, folder.allFiles.size, folder.allFiles.size) + " · " + bytesText(folder.totalBytes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                painterResource(R.drawable.ic_expand_more),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(Dimens.IconMedium)
+                    .graphicsLayer { rotationZ = rotation },
             )
         }
         // One priority for all of them: theirs when they share it, "Mixed" when not.
-        if (editable) {
-            PriorityButton(sharedPriority, folder, onPriority, onAddWebLink = null, forFolder = true)
-        }
+        if (editable) PriorityButton(folder.sharedPriority, folder.name, { onPriority(folder.allFiles, it) }, onAddWebLink = null, forFolder = true)
     }
 }
 
+/**
+ * A file: what kind it is (with [ticks], a box to take it or leave it out), its whole name on as
+ * many lines as it needs, its size and how far it is, and its priority.
+ */
 @Composable
 private fun TorrentFileItem(
     file: TorrentFile,
     position: GroupPosition,
     editable: Boolean,
+    ticks: Boolean,
     hasWebLink: Boolean,
     onPriority: (FilePriority) -> Unit,
     onAddWebLink: (() -> Unit)?,
@@ -493,75 +549,123 @@ private fun TorrentFileItem(
     onClick: (() -> Unit)? = null,
 ) {
     val skipped = !file.wanted
-    val row: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.padding(start = Spacing.m, top = Spacing.m, bottom = Spacing.m, end = Spacing.s),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-        ) {
-            CategoryTile(
-                FileCategory.of(null, file.name),
-                size = FileTile,
-                iconSize = Dimens.IconMedium,
-                shape = ShapeTokens.Inset,
-                modifier = Modifier.alpha(if (skipped) SKIPPED_ALPHA else 1f),
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Text(
+    val tapped = when {
+        ticks -> Modifier.toggleable(value = file.wanted, role = Role.Checkbox, onValueChange = { onPriority(if (it) FilePriority.NORMAL else FilePriority.SKIP) })
+        onClick != null -> Modifier.clickable(onClick = onClick)
+        else -> Modifier
+    }
+    Surface(shape = position.shape(), color = MaterialTheme.extendedColors.cardInset, modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = tapped.heightIn(min = FileRowHeight).padding(start = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
+            if (ticks) {
+                Box(Modifier.width(RowSlot), contentAlignment = Alignment.Center) { Checkbox(checked = file.wanted, onCheckedChange = null) }
+            } else {
+                CategoryTile(
+                    FileCategory.of(null, file.name),
+                    size = RowSlot,
+                    iconSize = Dimens.IconSmall,
+                    shape = ShapeTokens.Chip,
+                    modifier = Modifier.alpha(if (skipped) SKIPPED_ALPHA else 1f),
+                )
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(start = Spacing.m, top = Spacing.s, bottom = Spacing.s),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs / 2),
+            ) {
+                NameText(
                     file.name,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMediumEmphasized,
+                    maxLines = NAME_LINES,
                     color = if (skipped) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.MiddleEllipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    Text(fileStatus(file), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(
+                        // A box left empty says by itself that the file isn't fetched.
+                        if (ticks && skipped) bytesText(file.sizeBytes) else fileStatus(file),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     if (hasWebLink) {
                         Icon(painterResource(R.drawable.ic_link), contentDescription = stringResource(R.string.web_seed_has_link), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                     }
                 }
                 if (file.wanted && !file.isDone && file.downloadedBytes > 0) {
-                    DownloadProgressBar(progress = file.progress, thickness = Dimens.ThinProgress / 2)
+                    DownloadProgressBar(progress = file.progress, thickness = Dimens.ThinProgress / 2, modifier = Modifier.padding(top = Spacing.xs / 2))
                 }
             }
-            // No Open button: a tap on the row opens the file.
-            if (editable) PriorityButton(file.priority, file.name, onPriority, onAddWebLink, forFolder = false)
+            when {
+                // Left out by its box: no priority to pick, but its room stays, so no name moves.
+                ticks && skipped -> Spacer(Modifier.width(Dimens.MinTouchTarget))
+                // No Open button: a tap on the row opens the file.
+                editable -> PriorityButton(file.priority, file.name, onPriority, onAddWebLink, forFolder = false)
+                else -> Spacer(Modifier.width(Spacing.m))
+            }
         }
-    }
-    val shape = position.shape()
-    val color = MaterialTheme.extendedColors.cardInset
-    if (onClick != null) {
-        Surface(onClick = onClick, shape = shape, color = color, modifier = Modifier.fillMaxWidth(), content = row)
-    } else {
-        Surface(shape = shape, color = color, modifier = Modifier.fillMaxWidth(), content = row)
     }
 }
 
-/** "1.2 GB · 58%", "1.2 GB · Done", "640 MB · Not downloaded". */
+/** The name of a file or a folder, over up to [maxLines] lines; read aloud as it is written. */
+@Composable
+private fun NameText(name: String, style: TextStyle, maxLines: Int, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Text(
+        // Kept together (a first-strong isolate), so a right-to-left screen doesn't move its dots and brackets.
+        remember(name, rtl) { breakableName(name).let { if (rtl) "\u2068$it\u2069" else it } },
+        style = style,
+        color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.clearAndSetSemantics { text = AnnotatedString(name) },
+    )
+}
+
+/**
+ * [name] with places a line may end at after each dot, underscore and hyphen (zero-width spaces):
+ * "The.Show.S01E01.1080p.mkv" has no space, and would break in the middle of a word. None before
+ * the ending, so ".mkv" is never alone on a line.
+ */
+internal fun breakableName(name: String): String {
+    val ending = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+    return buildString(name.length + 16) {
+        name.forEachIndexed { i, c ->
+            append(c)
+            if (i in 1..<ending - 1 && c in "._-") append('\u200B')
+        }
+    }
+}
+
+/** "1.2 GB · 58%", "High · 1.2 GB · Done", "640 MB · Not downloaded": the button shows a priority only as its sign. */
 @Composable
 private fun fileStatus(file: TorrentFile): String {
     val size = bytesText(file.sizeBytes)
-    return when {
+    val status = when {
         !file.wanted -> stringResource(R.string.torrent_file_skipped, size)
         file.isDone -> stringResource(R.string.torrent_file_done, size)
         file.downloadedBytes > 0 -> "$size · ${stringResource(R.string.percent, Formatters.percent(file.progress))}"
         else -> size
     }
+    return when (file.priority) {
+        FilePriority.HIGH -> "${stringResource(R.string.file_priority_high)} · $status"
+        FilePriority.LOW -> "${stringResource(R.string.file_priority_low)} · $status"
+        FilePriority.NORMAL, FilePriority.SKIP -> status
+    }
 }
 
-/** [label] in the menu, [short] on the button (a row's name keeps the room). */
-private data class PriorityChoice(val priority: FilePriority, @StringRes val label: Int, @StringRes val short: Int, @DrawableRes val icon: Int)
+private data class PriorityChoice(val priority: FilePriority, @StringRes val label: Int, @DrawableRes val icon: Int)
 
 private val priorityChoices = listOf(
-    PriorityChoice(FilePriority.HIGH, R.string.file_priority_high, R.string.file_priority_high, R.drawable.ic_priority_high),
-    PriorityChoice(FilePriority.NORMAL, R.string.file_priority_normal_name, R.string.file_priority_normal_name, R.drawable.ic_priority_normal),
-    PriorityChoice(FilePriority.LOW, R.string.file_priority_low, R.string.file_priority_low, R.drawable.ic_priority_low),
-    PriorityChoice(FilePriority.SKIP, R.string.file_priority_skip_name, R.string.file_priority_skip_short, R.drawable.ic_block),
+    PriorityChoice(FilePriority.HIGH, R.string.file_priority_high, R.drawable.ic_priority_high),
+    PriorityChoice(FilePriority.NORMAL, R.string.file_priority_normal_name, R.drawable.ic_priority_normal),
+    PriorityChoice(FilePriority.LOW, R.string.file_priority_low, R.drawable.ic_priority_low),
+    PriorityChoice(FilePriority.SKIP, R.string.file_priority_skip_name, R.drawable.ic_block),
 )
 
 /**
- * A small tonal button with a priority (a file's, or a folder's: [current] null when its files
- * differ, "Mixed"); its menu changes it, and for a file adds a web link for it.
+ * A priority as its sign alone, so the name has the room (a file's, or a folder's: [current] null
+ * when its files differ, "Mixed"). Its menu says the whole name and changes the priority, and for
+ * a file adds a web link for it.
  */
 @Composable
 private fun PriorityButton(
@@ -576,25 +680,37 @@ private fun PriorityButton(
     val label = choice?.let { stringResource(it.label) } ?: stringResource(R.string.file_priority_mixed)
     val description = stringResource(R.string.file_priority_of, name, label)
     Box {
-        FilledTonalButton(
-            onClick = { open = true },
+        Box(
             modifier = Modifier
-                .heightIn(min = 36.dp)
+                .size(Dimens.MinTouchTarget)
+                .clip(CircleShape)
+                .clickable(role = Role.Button) { open = true }
                 .semantics { contentDescription = description },
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = Spacing.m),
-            colors = if (current == FilePriority.HIGH) {
-                androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            } else {
-                androidx.compose.material3.ButtonDefaults.filledTonalButtonColors()
-            },
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(painterResource(choice?.icon ?: R.drawable.ic_tune), contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(choice?.let { stringResource(it.short) } ?: label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Spacing.xs), maxLines = 1)
+            val high = current == FilePriority.HIGH
+            Box(
+                modifier = Modifier
+                    .size(PrioritySign)
+                    .background(if (high) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(choice?.icon ?: R.drawable.ic_tune),
+                    contentDescription = null,
+                    tint = if (high) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(Dimens.IconMedium),
+                )
+            }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = MaterialTheme.shapes.large) {
+            NameText(
+                name,
+                style = MaterialTheme.typography.bodyMediumEmphasized,
+                maxLines = Int.MAX_VALUE,
+                modifier = Modifier.widthIn(max = MenuWidth).padding(horizontal = Spacing.l, vertical = Spacing.s),
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.xs))
             Text(
                 stringResource(if (forFolder) R.string.folder_priority_title else R.string.file_priority_title),
                 style = MaterialTheme.typography.labelLarge,
@@ -737,6 +853,22 @@ internal fun webSeedProblemText(problem: WebSeedProblem): String = stringResourc
 )
 
 private val FileTile = 40.dp
+
+/** What starts a row of the file list: the kind of file, a box to tick or a folder's sign, all in one column. */
+private val RowSlot = 32.dp
+private val FileRowHeight = 56.dp
+
+/** The circle behind High. */
+private val PrioritySign = 36.dp
+
+/** As wide as Material lets a menu be. */
+private val MenuWidth = 280.dp
+
+/** The lines a file's name may take; the priority menu has the whole of a longer one. */
+private const val NAME_LINES = 4
+
+/** Folders deeper than this start where the one above does: the names keep their room. */
+private const val INDENTED_DEPTH = 4
 
 /** As [ShapeTokens.Card]. */
 private val CardCorner = 28.dp
