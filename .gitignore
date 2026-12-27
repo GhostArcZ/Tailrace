@@ -1,30 +1,82 @@
-# Gradle / build
-.gradle/
-build/
-**/build/
-.kotlin/
-local.properties
-captures/
-*.apk
-*.aab
+# This repository is public. Keys, passwords, personal data and machine paths stay out of it.
+# A rule here does nothing for a file git already has: that one needs `git rm --cached`.
 
-# IDE
-.idea/
-*.iml
-.DS_Store
-
-# Signing
+# Signing keys and certificates
 *.jks
 *.keystore
-
-# Other
-*.hprof
+*.p12
+*.pfx
+*.pepk
+*.pem
+*.der
 *.pass
+keystore.properties
+signing.properties
+key.properties
+
+# Passwords, tokens and accounts
+.env
+.env.*
+!.env.example
+.envrc
+.netrc
+secrets.*
+credentials.*
+client_secret*.json
+service-account*.json
+google-services.json
+play-publisher*.json
+
+# This computer's own settings (paths, user name)
+local.properties
+
+# What the app or a phone gives out: backups (links, cookies, settings), databases, reports
+tailrace-backup-*.json
+tailrace-auto-backup-*.json
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+bugreport-*
+logcat*.txt
+*.log
+*.hprof
+*.perfetto-trace
+*.pftrace
+*.trace
+
+# Builds
+.gradle/
+build/
+.kotlin/
 .cxx/
+.externalNativeBuild/
+captures/
+/release/
+*.apk
+*.apks
+*.aab
+*.idsig
+mapping.txt
 
-# Design reference (kept locally, not in the repo)
-File Downloader App Design.pdf
+# Editors and systems
+.idea/
+*.iml
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
 
-# Local agent instructions (kept locally, not in the repo)
+# Agents' settings, notes and instructions. Only the skills are shared.
+/.claude/*
+!/.claude/skills/
+.mcp.json
+CLAUDE.local.md
 AGENTS.md
 .agents/
+
+# Design reference
+File Downloader App Design.pdf
