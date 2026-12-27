@@ -305,6 +305,12 @@ internal fun SslErrorDialog(
     )
 }
 
+/** What the site calls its sign-in, on one short line: it can be any text, long enough to push the site's name away. */
+internal fun shortRealm(realm: String): String? =
+    realm.map { if (it.isWhitespace() || it.isISOControl()) ' ' else it }.joinToString("").trim().take(MAX_REALM).takeIf { it.isNotEmpty() }
+
+private const val MAX_REALM = 60
+
 /** Website HTTP Basic/Digest sign-in dialog (for non-proxy challenges). */
 @Composable
 internal fun HttpAuthDialog(
@@ -325,7 +331,7 @@ internal fun HttpAuthDialog(
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 Text(
-                    stringResource(R.string.browser_auth_body, realm?.takeIf { it.isNotBlank() }?.let { "$host ($it)" } ?: host),
+                    stringResource(R.string.browser_auth_body, realm?.let(::shortRealm)?.let { "$host ($it)" } ?: host),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

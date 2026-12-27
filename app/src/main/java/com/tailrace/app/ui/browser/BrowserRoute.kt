@@ -182,6 +182,7 @@ fun BrowserRoute(
     val tabBlank = tab?.isBlank == true
     var state by remember(tabKey, tabBlank) { mutableStateOf(BrowserUiState(url = tab?.takeIf { !it.isBlank }?.let { it.url.orEmpty() })) }
     val pullProgress = remember(tabKey, tabBlank) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val certificateExceptions by viewModel.certificateExceptions.collectAsStateWithLifecycle()
     val videos by (tab?.pageVideos ?: NoVideos).collectAsStateWithLifecycle()
     val videoTitle by (tab?.videoTitle ?: NoTitle).collectAsStateWithLifecycle()
     val videoDetails by (tab?.videoDetails ?: NoDetails).collectAsStateWithLifecycle()
@@ -431,6 +432,22 @@ fun BrowserRoute(
     }
 
     /**
+     * What was to load in [from] was a file: the address box goes back to the page still shown. A tab
+     * with no page yet closes, back to the start screen (later, not from inside its own WebView's call).
+     */
+    fun backToPage(from: BrowserTab, view: WebView) {
+        val page = view.url?.takeIf { view.copyBackForwardList().size > 0 }
+        if (from.url == page) return
+        from.stayedOn(page, view.title)
+        currentPage.set(page)
+        if (page == null) {
+            scope.launch { viewModel.closeTab(from) }
+        } else if (viewModel.current.value === from) {
+            state = state.copy(url = page, loading = false)
+        }
+    }
+
+    /**
      * A file the page asked for that it can't show: to the New download sheet, whose probe finds the
      * name and size. The page it came from is the referrer; for a new window opened only for the
      * file (a download button with `target="_blank"`), that is the page that opened the window.
@@ -477,7 +494,11 @@ fun BrowserRoute(
         } else {
             scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.browser_download_unsupported)) }
         }
-        if (emptyWindow) closeEmptyWindow(from)
+        if (emptyWindow) {
+            closeEmptyWindow(from)
+        } else {
+            backToPage(from, view)
+        }
     }
 
     // One question at a time, whatever a page asks for.
@@ -591,8 +612,17 @@ fun BrowserRoute(
 
     // A hidden page stops its scripts and media; a paused app's page too.
     LifecycleResumeEffect(webView) {
-        webView?.onResume()
-        onPauseOrDispose { webView?.onPause() }
+        val view = webView
+        if (view != null) {
+            view.onResume()
+            viewModel.runTimers(view, true)
+        }
+        onPauseOrDispose {
+            if (view != null) {
+                view.onPause()
+                viewModel.runTimers(view, false)
+            }
+        }
     }
 
     /** Reads the page's videos, title and what its player shows; [then] runs once that is known (or at once with no page). */
@@ -632,6 +662,8 @@ fun BrowserRoute(
     // Pending SSL certificate warning or website HTTP Basic/Digest sign-in challenge (cancelled on dispose).
     var pendingSsl by remember { mutableStateOf<PendingSslError?>(null) }
     var pendingAuth by remember { mutableStateOf<PendingHttpAuth?>(null) }
+    // How often a site's sign-in was cancelled since the tab was last reloaded by hand.
+    val signInsRefused = remember(tabKey) { HashMap<String, Int>() }
     DisposableEffect(Unit) {
         onDispose {
             pendingSsl?.handler?.cancel()
@@ -774,7 +806,10 @@ fun BrowserRoute(
         },
         onClose = { tab?.let(viewModel::closeTab)?.let { offerBack(listOf(it), select = true) } },
         onForward = { webView?.goForward() },
-        onReload = { webView?.reload() },
+        onReload = {
+            signInsRefused.clear()
+            webView?.reload()
+        },
         onStop = { webView?.stopLoading() },
         onCopyLink = {
             state.url?.takeIf { it.isNotEmpty() }?.let { url ->
@@ -1001,6 +1036,8 @@ fun BrowserRoute(
             tabCount = tabs.size,
             tabId = tab?.id,
             private = tab?.private == true,
+            badCertificate = state.url?.takeIf { it.startsWith("https://", ignoreCase = true) }?.toHttpUrlOrNull()?.host
+                ?.let { (it to (tab?.private == true)) in certificateExceptions } == true,
             searchEngine = searchEngine,
             canReopen = canReopen,
             previousTab = if (shownIndex > 0) tabs[shownIndex - 1] else null,
@@ -1028,10 +1065,21 @@ fun BrowserRoute(
                         // The proxy from Settings → Network (or the relay to it) asking for its sign-in gets it;
                         // website HTTP Basic/Digest auth prompts the user instead of failing silently.
                         override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String, realm: String?) {
-                            if (!viewModel.handleProxyAuth(view, handler, host, realm)) {
-                                pendingAuth?.handler?.cancel()
-                                pendingAuth = PendingHttpAuth(host, realm, handler)
+                            if (viewModel.handleProxyAuth(view, handler, host, realm)) return
+                            // Only the page itself may ask: an embedded picture's sign-in window looks like the page's.
+                            // Nor one that keeps asking after "Cancel".
+                            if (!ofThePage(view, host) || (signInsRefused[host] ?: 0) >= MAX_SIGN_IN_ASKS) {
+                                handler.cancel()
+                                return
                             }
+                            pendingAuth?.handler?.cancel()
+                            pendingAuth = PendingHttpAuth(host, realm, handler)
+                        }
+
+                        /** Whether [host] is the site of the page shown, or of the one being loaded. */
+                        private fun ofThePage(view: WebView, host: String): Boolean {
+                            val mainHost = view.url?.toHttpUrlOrNull()?.host ?: return true
+                            return host.equals(mainHost, ignoreCase = true) || host.equals(loadingHost.get(), ignoreCase = true)
                         }
 
                         @android.annotation.SuppressLint("WebViewClientOnReceivedSslError")
@@ -1043,10 +1091,8 @@ fun BrowserRoute(
                             val failingHost = error.url?.toHttpUrlOrNull()?.host
                                 ?: view.url?.toHttpUrlOrNull()?.host
                                 ?: error.url.orEmpty()
-                            val mainHost = view.url?.toHttpUrlOrNull()?.host
                             // Subresource cert failures are rejected silently; main-frame errors prompt the user.
-                            val ofThePage = failingHost.equals(mainHost, ignoreCase = true) || failingHost.equals(loadingHost.get(), ignoreCase = true)
-                            if (mainHost != null && failingHost.isNotEmpty() && !ofThePage) {
+                            if (failingHost.isNotEmpty() && !ofThePage(view, failingHost)) {
                                 handler.cancel()
                                 return
                             }
@@ -1055,6 +1101,7 @@ fun BrowserRoute(
                         }
 
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            viewModel.refused(request)?.let { return it }
                             // The page's own requests, on a network thread: a video file asked for is one to offer.
                             // A new page's own request comes first, before the WebView says the page started.
                             if (request.isForMainFrame) {
@@ -1084,10 +1131,7 @@ fun BrowserRoute(
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                             viewModel.clearProxyAuthAttempt(view)
                             findMatch = null
-                            detector.reset()
-                            pageTab.videoTitleFound(null)
-                            pageTab.pageStarted()
-                            pageTab.addressIs(url, loaded = true)
+                            pageTab.newPage(url)
                             forgetFiles { it.tab === pageTab }
                             // A new page starts at its top, with the bars in view.
                             showNav()
@@ -1186,6 +1230,7 @@ fun BrowserRoute(
                                 }
 
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                    viewModel.refused(request)?.let { return it }
                                     if (request.isForMainFrame) window.detector.mainFrameRequested()
                                     val pageUrl = if (request.isForMainFrame) request.url.toString() else window.url ?: pageTab.url
                                     if (viewModel.shouldBlockAd(request.url.toString(), pageUrl)) {
@@ -1413,6 +1458,7 @@ fun BrowserRoute(
             },
             onContinue = {
                 pendingSsl = null
+                viewModel.acceptCertificate(ssl.host, tab?.private == true)
                 ssl.handler.proceed()
             },
         )
@@ -1428,6 +1474,7 @@ fun BrowserRoute(
             },
             onCancel = {
                 pendingAuth = null
+                signInsRefused.merge(auth.host, 1, Int::plus)
                 auth.handler.cancel()
             },
         )
@@ -1509,6 +1556,9 @@ private class OfferedFile(val file: PageFile, val tab: BrowserTab, val page: Str
 
 /** How many of them wait for an answer at most. */
 private const val MAX_OFFERED_FILES = 10
+
+/** A site whose sign-in was cancelled this often isn't asked for again until the page is reloaded. */
+private const val MAX_SIGN_IN_ASKS = 2
 
 private class PendingSslError(val host: String, @param:androidx.annotation.StringRes val reason: Int, val handler: android.webkit.SslErrorHandler)
 private class PendingHttpAuth(val host: String, val realm: String?, val handler: android.webkit.HttpAuthHandler)

@@ -473,11 +473,18 @@ class VideoDetector(
         pump()
     }
 
+    /** Called inside [change]: [c], which a `<video>` element plays, couldn't be checked. */
+    private fun offerUnchecked(c: Candidate) {
+        if (c.details == null) c.details = VideoDetails(failed = true)
+        c.state = State.OFFERED
+    }
+
     /** A stronger source for a candidate already known: held to that source's rule now. */
     private fun upgrade(c: Candidate, strength: Strength, now: Long) {
         c.strength = strength
         when (c.state) {
             State.WAITING -> c.notBefore = minOf(c.notBefore, now)
+            State.FAILED -> if (strength == Strength.STRONG) offerUnchecked(c)
             State.REJECTED -> {
                 // Rejected as a piece or as too small for what a script fetched: a `<video>` playing
                 // it, or the page naming it, says otherwise, unless a stream owns it.
@@ -617,11 +624,8 @@ class VideoDetector(
                 } else {
                     c.state = State.FAILED
                 }
-                // What a `<video>` element plays is offered even unchecked (it may be checked when chosen).
-                if (c.strength == Strength.STRONG && c.details == null) {
-                    c.details = VideoDetails(failed = true)
-                    if (c.state == State.FAILED) c.state = State.OFFERED
-                }
+                // What a `<video>` element plays is offered even unchecked, once no try is left (it may be checked when chosen).
+                if (c.state == State.FAILED && c.strength == Strength.STRONG) offerUnchecked(c)
             }
             is Verdict.NotVideo -> {
                 own(verdict.hide, emptyMap(), c.key, now, pieces = false)

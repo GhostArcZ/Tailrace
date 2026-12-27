@@ -346,4 +346,40 @@ class HlsLoaderTest {
         )
         assertEquals(1, StreamQualities.playing(dash, "https://cdn.example.com/m.mpd?x=1#rep=v1", null))
     }
+
+    @Test
+    fun aQualityWhoseServerIsGoneDoesntHideTheOthers() = runBlocking {
+        val gone = java.net.ServerSocket(0).use { it.localPort }
+        hls.put(
+            "/movie/master.m3u8",
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080\nhttp://localhost:$gone/high.m3u8\n" +
+                "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow/media.m3u8\n",
+        )
+        hls.put("/movie/low/media.m3u8", HlsFixtures.bytes("ts/media.m3u8"))
+        val probe = loader.probe(url("/movie/master.m3u8"), null)
+        assertTrue("$probe", probe is StreamProbe.Success)
+        assertTrue(loader.classify(url("/movie/master.m3u8"), null).toString(), loader.classify(url("/movie/master.m3u8"), null) != StreamClassification.Failed)
+
+        hls.put("/movie/none.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nhttp://localhost:$gone/high.m3u8\n")
+        assertEquals(StreamProbe.Unreachable, loader.probe(url("/movie/none.m3u8"), null))
+    }
+
+    @Test
+    fun aQualityThatCantBeToldFromAnotherKeepsItsAddress() = runBlocking {
+        hls.put(
+            "/movie/master.m3u8",
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nmedia.m3u8?sig=new1\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nmedia.m3u8?sig=new2\n",
+        )
+        val stored = url("/movie/media.m3u8?sig=old2")
+        assertEquals("not a guess", stored, loader.current(url("/movie/master.m3u8"), stored, null, null).first)
+    }
+
+    @Test
+    fun theMainSoundInsideTheVideoIsNotReplacedByAnotherLanguage() {
+        val variant = HlsVariant("https://x.example/v.m3u8", 1, null, null, null, null, audioGroup = "a")
+        fun sound(name: String, url: String?, default: Boolean) = HlsRendition("AUDIO", "a", name, name, url, default)
+        assertEquals(null, HlsLoader.audioUrlFor(variant, listOf(sound("fr", "https://x.example/fr", false), sound("en", null, true))))
+        assertEquals("https://x.example/en", HlsLoader.audioUrlFor(variant, listOf(sound("fr", null, false), sound("en", "https://x.example/en", true))))
+        assertEquals("https://x.example/fr", HlsLoader.audioUrlFor(variant, listOf(sound("fr", "https://x.example/fr", false))))
+    }
 }

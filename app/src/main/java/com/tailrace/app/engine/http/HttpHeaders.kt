@@ -64,7 +64,16 @@ object HttpHeaders {
             .joinToString("")
             .trim()
             .trim('.')
-            .take(MAX_NAME_LENGTH)
+            .let(::shortened)
+
+    /** [name] cut to what a file name may be, its extension kept: without it the file opens in no app. */
+    private fun shortened(name: String): String {
+        if (name.length <= MAX_NAME_LENGTH) return name
+        val ext = name.substringAfterLast('.', "").takeIf { it.length in 1..MAX_EXTENSION_LENGTH }?.let { ".$it" }.orEmpty()
+        val base = name.take(MAX_NAME_LENGTH - ext.length)
+        // Never half of a character that takes two places (an emoji).
+        return (if (base.last().isHighSurrogate()) base.dropLast(1) else base).trimEnd(' ', '.') + ext
+    }
 
     private fun splitParams(value: String): Map<String, String> {
         val result = mutableMapOf<String, String>()
@@ -123,6 +132,7 @@ object HttpHeaders {
     }
 
     private const val MAX_NAME_LENGTH = 200
+    private const val MAX_EXTENSION_LENGTH = 16
 
     /** How long [response] asks to wait before another try, in seconds (see [retryAfterSeconds]). */
     fun retryAfterOf(response: Response): Long? = retryAfterSeconds(response.header(RETRY_AFTER), response.header(DATE))

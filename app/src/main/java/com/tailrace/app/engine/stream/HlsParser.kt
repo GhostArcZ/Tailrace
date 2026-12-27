@@ -1,5 +1,6 @@
 package com.tailrace.app.engine.stream
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** A master playlist's choice of quality. [url] is its media playlist, already resolved. */
@@ -115,6 +116,11 @@ object HlsParser {
         // Where the previous byte range of a file ended: `EXT-X-BYTERANGE` without an offset carries on from it.
         val rangeEnds = HashMap<String, Long>()
         val parts = mutableListOf<StreamPart>()
+        // Parts the stream itself says are missing (EXT-X-GAP): players jump over them, and so does the download.
+        var gap = false
+        var gaps = 0
+        var gapSec = 0.0
+        val base = baseUrl.toHttpUrlOrNull()
 
         for (line in lines) {
             when {
@@ -124,6 +130,7 @@ object HlsParser {
                 line.startsWith("#EXT-X-I-FRAMES-ONLY") -> iFramesOnly = true
                 line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE") -> Unit
                 line.startsWith("#EXT-X-DISCONTINUITY") -> discontinuity = true
+                line.startsWith("#EXT-X-GAP") -> gap = true
                 line.startsWith("#EXTINF:") -> duration = line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0
                 line.startsWith("#EXT-X-BYTERANGE:") -> range = byteRange(line.substringAfter(':').trim())
                 line.startsWith("#EXT-X-KEY:") -> {
@@ -133,7 +140,7 @@ object HlsParser {
                     when {
                         method == "NONE" -> key = null
                         method == "AES-128" && format == "identity" -> {
-                            val uri = a["URI"]?.let { resolve(baseUrl, it) }
+                            val uri = a["URI"]?.let { resolve(base, it) }
                             if (uri == null) {
                                 refusal = StreamRefusal.UNSUPPORTED
                             } else {
@@ -146,7 +153,7 @@ object HlsParser {
                 }
                 line.startsWith("#EXT-X-MAP:") -> {
                     val a = attributes(line.substringAfter(':'))
-                    val uri = a["URI"]?.let { resolve(baseUrl, it) } ?: continue
+                    val uri = a["URI"]?.let { resolve(base, it) } ?: continue
                     val r = a["BYTERANGE"]?.let(::byteRange)
                     // A map's range without an offset starts at the first byte (RFC 8216, 4.3.2.5); it never carries on.
                     val map = StreamPart(uri, 0.0, offset = r?.let { it.first ?: 0L }, length = r?.second, key = key, sequence = sequence)
@@ -155,7 +162,7 @@ object HlsParser {
                     if (init == null) init = map
                 }
                 !line.startsWith("#") -> {
-                    val uri = resolve(baseUrl, line) ?: continue
+                    val uri = resolve(base, line) ?: continue
                     var offset: Long? = null
                     var length: Long? = null
                     val r = range
@@ -166,7 +173,15 @@ object HlsParser {
                         rangeEnds[uri] = start + r.second
                     }
                     range = null
-                    parts += StreamPart(uri, duration, offset, length, key, sequence + parts.size, discontinuity)
+                    if (gap) {
+                        // A break marked on it holds for the part after it.
+                        gap = false
+                        gaps++
+                        gapSec += duration
+                        duration = 0.0
+                        continue
+                    }
+                    parts += StreamPart(uri, duration, offset, length, key, sequence + parts.size + gaps, discontinuity, skippedSec = gapSec)
                     duration = 0.0
                     discontinuity = false
                 }
@@ -230,5 +245,7 @@ object HlsParser {
 
     /** [reference] against the address of the playlist it was read from; null if it isn't an http(s) address. */
     fun resolve(baseUrl: String, reference: String): String? =
-        baseUrl.toHttpUrlOrNull()?.resolve(reference.trim())?.toString()
+        resolve(baseUrl.toHttpUrlOrNull(), reference)
+
+    private fun resolve(base: HttpUrl?, reference: String): String? = base?.resolve(reference.trim())?.toString()
 }

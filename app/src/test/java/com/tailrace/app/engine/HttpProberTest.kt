@@ -217,4 +217,31 @@ class HttpProberTest {
         assertEquals(ProbeOutcome.HttpError(404), prober.peek(url))
         assertEquals(listOf("HEAD", "HEAD", "HEAD"), methods)
     }
+
+    @Test
+    fun aServerThatDropsHeadRequestsIsAskedForOneByte() = runBlocking {
+        respond { request ->
+            if (request.method == "HEAD") {
+                MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()
+            } else {
+                MockResponse.Builder().code(206).addHeader("Content-Range", "bytes 0-0/500").body("x").build()
+            }
+        }
+        val result = (prober.probe(server.url("/a.zip").toString()) as ProbeOutcome.Success).result
+        assertEquals(500L, result.totalBytes)
+        assertEquals(null, prober.peek(server.url("/a.zip").toString()))
+    }
+
+    @Test
+    fun whenABusyServerSaysToAskAgainIsPassedOn() = runBlocking {
+        respond { MockResponse.Builder().code(503).addHeader("Retry-After", "7").build() }
+        assertEquals(ProbeOutcome.HttpError(503, retryAfterSeconds = 7), prober.probe(server.url("/a.zip").toString()))
+    }
+
+    @Test
+    fun aVeryLongNameKeepsItsExtension() {
+        val name = com.tailrace.app.engine.http.HttpHeaders.sanitizeFileName("a".repeat(300) + ".mp4")
+        assertEquals("a".repeat(196) + ".mp4", name)
+        assertEquals(200, com.tailrace.app.engine.http.HttpHeaders.sanitizeFileName("b".repeat(300)).length)
+    }
 }

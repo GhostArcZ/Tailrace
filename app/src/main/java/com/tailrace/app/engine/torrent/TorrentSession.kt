@@ -3,6 +3,7 @@ package com.tailrace.app.engine.torrent
 import android.content.Context
 import android.util.Log
 import androidx.core.net.toUri
+import com.tailrace.app.data.network.ProxyRouting.Companion.sendingThrough
 import com.tailrace.app.engine.writeAtomically
 import com.tailrace.app.BuildConfig
 import com.tailrace.app.data.settings.SettingsRepository
@@ -19,12 +20,15 @@ import com.tailrace.app.engine.TransferException
 import com.tailrace.app.engine.withLimitOfTheHour
 import com.tailrace.app.engine.VpnMonitor
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -212,21 +216,39 @@ class TorrentSession @Inject constructor(
     var peerSources = PeerSources(dht = true, pex = true, lsd = true)
         private set
 
-    /** What a stopped torrent's saved data says of it: its trackers, and what its file says of itself. */
+    /** A saved state as last read by [liveFromResume], and the file it was read from as it was then. */
+    private class ReadResume(val id: Long, val modified: Long, val size: Long, val live: com.tailrace.app.domain.model.TorrentLive?)
+
+    @Volatile
+    private var lastRead: ReadResume? = null
+
+    /**
+     * What a stopped torrent's saved data says of it: its trackers, and what its file says of
+     * itself. The details screen asks every second: the file (megabytes, for a big torrent) is
+     * read again only once it has changed.
+     */
     fun liveFromResume(id: Long): com.tailrace.app.domain.model.TorrentLive? {
-        val params = resumeFile(id).takeIf { it.isFile }?.readBytes()?.let(::readResume) ?: return null
+        val file = resumeFile(id)
+        val modified = file.lastModified()
+        val size = file.length()
+        val read = lastRead?.takeIf { it.id == id && it.modified == modified && it.size == size }
+            ?: ReadResume(id, modified, size, readLive(file)).also { lastRead = it }
+        val live = read.live ?: return null
+        // Settings, not the torrent: they can change meanwhile.
+        val sources = peerSources
+        return live.copy(dht = sources.dht && !live.isPrivate, pex = sources.pex && !live.isPrivate, lsd = sources.lsd && !live.isPrivate)
+    }
+
+    private fun readLive(file: File): com.tailrace.app.domain.model.TorrentLive? {
+        val params = file.takeIf { it.isFile }?.readBytes()?.let(::readResume) ?: return null
         val swig = params.swig()
         val tiers = runCatching { params.trackerTiers }.getOrNull()
         val trackers = params.trackers.orEmpty().mapIndexed { i, url ->
             com.tailrace.app.domain.model.TorrentTracker(url, tier = tiers?.getOrNull(i)?.coerceAtLeast(0) ?: 0)
         }
         val private = params.torrentInfo?.isPrivate == true
-        val sources = peerSources
         return com.tailrace.app.domain.model.TorrentLive(
             trackers = trackers,
-            dht = sources.dht && !private,
-            pex = sources.pex && !private,
-            lsd = sources.lsd && !private,
             comment = runCatching { swig.comment }.getOrNull()?.takeIf { it.isNotBlank() },
             createdBy = runCatching { swig.created_by }.getOrNull()?.takeIf { it.isNotBlank() },
             createdAt = runCatching { swig.creation_date }.getOrNull()?.takeIf { it > 0 }?.let { java.time.Instant.ofEpochSecond(it) },
@@ -292,6 +314,9 @@ class TorrentSession @Inject constructor(
     /** Connections to each web link: as many as a download gets (Settings → Default connections). */
     fun webSeedConnections(): Int = lastSettings?.defaultConnections ?: 1
 
+    /** Whether torrents and their web sources may connect, by the settings as they are now (the session may not have started). */
+    suspend fun mayConnect(): Boolean = !settings.settings.first().torrentVpnOnly || vpn.state.value.connected
+
     /** Web sources may fetch: not while "VPN only" is on and no VPN is connected (nothing may leave then). */
     fun webSeedsAllowed(): Boolean = !(lastSettings?.torrentVpnOnly == true && !vpn.state.value.connected)
 
@@ -308,6 +333,10 @@ class TorrentSession @Inject constructor(
 
     @Volatile
     private var localWebServer: LocalWebServer? = null
+
+    /** What all web links keep of what they fetched, and how many of them are checked at once. */
+    internal val linkChunks = ChunkCache()
+    internal val linkChecks = kotlinx.coroutines.sync.Semaphore(LINK_CHECKS)
 
     /** Links whose first check passed, until the app is closed: a pause and resume doesn't read a piece from them again. */
     private val verifiedLinks = ConcurrentHashMap.newKeySet<String>()
@@ -333,15 +362,8 @@ class TorrentSession @Inject constructor(
     private var webSeedClient: Pair<com.tailrace.app.domain.model.ProxySettings?, ClientFor>? = null
 
     private fun buildWebSeedClient(base: okhttp3.OkHttpClient, proxy: com.tailrace.app.domain.model.ProxySettings?): okhttp3.OkHttpClient {
-        val chosen = com.tailrace.app.data.network.ProxyRouting.proxyFor(proxy)
         return base.newBuilder()
-            .proxySelector(
-                object : java.net.ProxySelector() {
-                    override fun select(uri: java.net.URI?): List<java.net.Proxy> = listOf(chosen)
-
-                    override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?) = Unit
-                },
-            )
+            .sendingThrough { proxy }
             .proxyAuthenticator(com.tailrace.app.data.network.ProxyRouting.proxyAuthenticator { proxy ?: com.tailrace.app.domain.model.ProxySettings() })
             .build()
             .withSeparateConnections()
@@ -412,6 +434,8 @@ class TorrentSession @Inject constructor(
         pack.activeSeeds(-1)
         pack.activeLimit(-1)
         pack.connectionsLimit(CONNECTIONS)
+        // A torrent with very many files has a file list over libtorrent's 3 MB: a magnet link to it never got one.
+        pack.setInteger(settings_pack.int_types.max_metadata_size.swigValue(), MAX_METADATA_BYTES)
         pack.setInteger(settings_pack.int_types.urlseed_wait_retry.swigValue(), WEB_SEED_RETRY_S)
         pack.setInteger(settings_pack.int_types.urlseed_max_request_bytes.swigValue(), WEB_SEED_REQUEST_BYTES)
         pack.setInteger(settings_pack.int_types.max_web_seed_connections.swigValue(), WEB_SEED_CONNECTIONS)
@@ -426,6 +450,7 @@ class TorrentSession @Inject constructor(
         pack.setInteger(settings_pack.int_types.disk_write_mode.swigValue(), settings_pack.mmap_write_mode_t.always_pwrite.swigValue())
         pack.setInteger(settings_pack.int_types.mmap_file_size_cutoff.swigValue(), Int.MAX_VALUE)
         pack.uploadRateLimit(s.torrentUploadLimit.coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
+        // The engine shares this out among files and torrents ([SpeedShare]); here it only holds the torrents together to it.
         pack.downloadRateLimit(s.speedLimit.coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
 
         val forced = s.torrentRequireEncryption
@@ -494,7 +519,19 @@ class TorrentSession @Inject constructor(
      * only for its file list is taken out first (its fetch notices and stops), so the download
      * owns its handle; one another download runs is an error.
      */
-    suspend fun add(params: AddTorrentParams): TorrentHandle = withContext(Dispatchers.IO) {
+    suspend fun add(params: AddTorrentParams): TorrentHandle {
+        var added: TorrentHandle? = null
+        try {
+            return withContext(Dispatchers.IO) { addAlone(params) { added = it } }
+        } catch (e: CancellationException) {
+            // Paused or removed as it was added: with nobody left holding it, it would run on, and
+            // the download couldn't start again.
+            added?.let { withContext(NonCancellable) { remove(it) } }
+            throw e
+        }
+    }
+
+    private suspend fun addAlone(params: AddTorrentParams, onAdded: (TorrentHandle) -> Unit): TorrentHandle {
         val session = session()
         val best = params.infoHashes.best
         peeking.remove(best.toHex())?.let { peek -> if (peek.isValid) runCatching { session.remove(peek) } }
@@ -507,7 +544,8 @@ class TorrentSession @Inject constructor(
         session.find(best)?.takeIf { it.isValid }?.let {
             throw TransferException(DownloadError.UNKNOWN, retryable = true, message = "The torrent is already running")
         }
-        addRaw(session, params)
+        currentCoroutineContext().ensureActive()
+        return addRaw(session, params).also(onAdded)
     }
 
     private fun addRaw(session: SessionManager, params: AddTorrentParams): TorrentHandle {
@@ -531,7 +569,16 @@ class TorrentSession @Inject constructor(
         // Asked twice at once (Check files tapped twice): both get libtorrent's one answer.
         var asked = false
         val waiter = resumeWaiters.computeIfAbsent(key) { asked = true; CompletableDeferred() }
-        if (asked) withContext(Dispatchers.IO) { handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
+        if (asked) {
+            try {
+                // Asked for even when cancelled right here: the save made as the torrent stops would
+                // otherwise wait for this one's answer, which never came.
+                withContext(NonCancellable + Dispatchers.IO) { handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
+            } catch (e: Exception) {
+                resumeWaiters.remove(key, waiter)
+                throw e
+            }
+        }
         return withTimeoutOrNull(RESUME_TIMEOUT_MS) { waiter.await() }.also { resumeWaiters.remove(key, waiter) }
     }
 
@@ -540,7 +587,10 @@ class TorrentSession @Inject constructor(
     /** File lists by download, read once: from a running torrent, or a stopped one's resume data. */
     private val metaCache = ConcurrentHashMap<Long, TorrentMeta>()
 
-    fun cachedMeta(id: Long, compute: () -> TorrentMeta): TorrentMeta = metaCache.getOrPut(id, compute)
+    fun cachedMeta(id: Long, compute: () -> TorrentMeta): TorrentMeta = metaCache.getOrPut(id) { compute().withoutBytes() }
+
+    /** The list alone: the metadata itself (megabytes for a big torrent) is on disk. */
+    private fun TorrentMeta.withoutBytes() = if (bytes.isEmpty()) this else copy(bytes = ByteArray(0))
 
     /**
      * A stopped torrent's file list, from the small file written beside its resume data (no
@@ -570,6 +620,12 @@ class TorrentSession @Inject constructor(
         return meta
     }
 
+    /** Saves download [id]'s resume data, which may hold a file list it didn't before. */
+    fun saveResume(id: Long, bytes: ByteArray) {
+        resumeFile(id).writeAtomically(bytes)
+        noMeta -= id
+    }
+
     /** Saves a new torrent's resume data ([TorrentMeta.bytes]) and file list for download [id]. */
     fun store(id: Long, meta: TorrentMeta) {
         if (meta.bytes.isNotEmpty()) resumeFile(id).writeAtomically(meta.bytes)
@@ -594,7 +650,7 @@ class TorrentSession @Inject constructor(
 
     /** Keeps [meta]'s file list for download [id] (when it arrives, for a magnet link). */
     fun remember(id: Long, meta: TorrentMeta) {
-        metaCache[id] = meta
+        metaCache[id] = meta.withoutBytes()
         noMeta -= id
         runCatching { filesFile(id).writeAtomically(Json.encodeToString(StoredFiles.serializer(), StoredFiles.of(meta)).toByteArray()) }
     }
@@ -605,12 +661,43 @@ class TorrentSession @Inject constructor(
      */
     fun replacedCopyFile(id: Long): File = File(dataDir, "$id.replaces")
 
+    /** Kept beside a torrent that goes on from files that were there: their paths, once it has started. */
+    private fun existingFile(id: Long): File = File(dataDir, "$id.existing")
+
+    /** The user chose to go on from the files already in the folder of download [id]. */
+    fun useExisting(id: Long) = existingFile(id).writeAtomically(ByteArray(0))
+
+    fun usesExisting(id: Long): Boolean = existingFile(id).isFile
+
+    fun noteExisting(id: Long, paths: List<String>) = existingFile(id).writeAtomically(Json.encodeToString(paths).toByteArray())
+
+    /** There while the folder of download [id] may still change: its name, so what it could meet there, isn't known yet. */
+    private fun undecidedFile(id: Long): File = File(dataDir, "$id.undecided")
+
+    /**
+     * Whether download [id] is a magnet link that hasn't settled on its folder ([TorrentStorage.startingDir]).
+     * Its resume data can't tell: that may hold the file list already, saved as it was stopped just then.
+     */
+    fun isFolderUndecided(id: Long): Boolean = undecidedFile(id).isFile
+
+    fun setFolderUndecided(id: Long, undecided: Boolean) {
+        val file = undecidedFile(id)
+        if (undecided) file.writeAtomically(ByteArray(0)) else file.delete()
+    }
+
+    /** Files that were there before download [id] started (relative to its folder): the user's, not the download's. */
+    fun existingBefore(id: Long): Set<String> = runCatching {
+        existingFile(id).takeIf { it.isFile }?.readText()?.takeIf { it.isNotEmpty() }?.let { Json.decodeFromString<List<String>>(it) }.orEmpty().toSet()
+    }.getOrDefault(emptySet())
+
     /** Forgets everything kept for download [id]: it was removed. */
     fun discard(id: Long) {
-        val hash = metaCache.remove(id)?.infoHash
+        val hash = metaCache.remove(id)?.sessionHash
         resumeFile(id).delete()
         filesFile(id).delete()
         replacedCopyFile(id).delete()
+        existingFile(id).delete()
+        undecidedFile(id).delete()
         noMeta -= id
         if (hash != null) {
             fileErrors.remove(hash)
@@ -647,7 +734,9 @@ class TorrentSession @Inject constructor(
         try {
             file.writeBytes(bytes)
             val ec = error_code()
-            val raw = libtorrent.load_torrent_file(file.absolutePath, ec, org.libtorrent4j.swig.load_torrent_limits())
+            // The app's own limit has been checked: libtorrent's is lower.
+            val limits = org.libtorrent4j.swig.load_torrent_limits().apply { max_buffer_size = maxOf(max_buffer_size, bytes.size) }
+            val raw = libtorrent.load_torrent_file(file.absolutePath, ec, limits)
             val ti = raw.ti_ptr()
             if (ec.value() != 0 || ti == null || !ti.is_valid) {
                 throw TransferException(DownloadError.TORRENT_INVALID, retryable = false, message = ec.message().ifBlank { "Not a valid torrent" })
@@ -734,6 +823,8 @@ class TorrentSession @Inject constructor(
         private const val TAG = "TorrentSession"
         const val PORT = 6881
         private const val CONNECTIONS = 200
+        private const val LINK_CHECKS = 4
+        private const val MAX_METADATA_BYTES = 30 * 1024 * 1024
 
         /** Open files kept, across all torrents: enough that none is closed and opened again. */
         private const val FILE_POOL = 1_000
@@ -787,7 +878,7 @@ class TorrentSession @Inject constructor(
             val trackers = params.trackers.size
             val magnet = runCatching { libtorrent.make_magnet_uri(params.swig()) }.getOrNull()
                 ?: "magnet:?xt=urn:btih:${info.infoHash().toHex()}"
-            val hash = if (info.hasV1()) info.infoHash().toHex() else info.infoHashes().best.toHex()
+            val hash = hashOf(info)
             Log.d(TAG, "Read torrent $hash: ${files.size} files")
             return TorrentMeta(
                 name = name,
@@ -800,7 +891,18 @@ class TorrentSession @Inject constructor(
                 bytes = AddTorrentParams.writeResumeDataBuf(params),
                 root = root,
                 rootIsFolder = rootIsFolder,
+                sessionHash = info.infoHash().toHex(),
             )
+        }
+
+        /**
+         * The hash [info] is known by (see [TorrentMeta.infoHash]). libtorrent's own
+         * `info_hash()` is the start of the v2 one for a torrent that has both, which no magnet
+         * link has: the same torrent then counted as another.
+         */
+        fun hashOf(info: TorrentInfo): String {
+            val hashes = info.infoHashes().swig()
+            return if (hashes.has_v1()) hashes.v1.to_hex() else hashes.v2.to_hex()
         }
     }
 }
@@ -817,6 +919,7 @@ private data class StoredFiles(
     val files: List<StoredFile>,
     val root: String? = null,
     val rootIsFolder: Boolean? = null,
+    val sessionHash: String? = null,
 ) {
     @Serializable
     data class StoredFile(val index: Int, val path: String, val size: Long)
@@ -832,6 +935,7 @@ private data class StoredFiles(
         bytes = ByteArray(0),
         root = root ?: name,
         rootIsFolder = rootIsFolder ?: (files.size > 1),
+        sessionHash = sessionHash ?: infoHash,
     )
 
     companion object {
@@ -840,6 +944,7 @@ private data class StoredFiles(
             meta.files.map { StoredFile(it.index, it.path, it.sizeBytes) },
             meta.root,
             meta.rootIsFolder,
+            meta.sessionHash,
         )
     }
 }

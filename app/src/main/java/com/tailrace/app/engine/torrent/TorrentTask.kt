@@ -14,7 +14,6 @@ import com.tailrace.app.engine.PartFiles
 import com.tailrace.app.engine.SharingTask
 import com.tailrace.app.engine.TransferException
 import com.tailrace.app.engine.TransferTask
-import com.tailrace.app.engine.writeAtomically
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -22,6 +21,7 @@ import kotlinx.coroutines.withContext
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentStatus
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -88,6 +88,9 @@ class TorrentTask(
     @Volatile
     override var totalBytes: Long? = null
         private set
+
+    /** Not all it wants is here (or how much that is isn't known yet): it takes part in the speed limit. */
+    val wantsMore: Boolean get() = totalBytes?.let { downloadedBytes < it } ?: true
 
     @Volatile
     var uploadBytesPerSecond: Long = 0
@@ -225,13 +228,24 @@ class TorrentTask(
         // Decided before its folder: the copy may be checked where it is, or in app storage.
         if (restoreFirst) d = storage.restoreCopy(d) { state = TorrentState(infoHash = d.torrentInfoHash.orEmpty(), checking = 0f) }
         d = storage.moveIntoFolder(d)
-        val dir = files.torrentDir(d)
+        val firstStart = d.partLocation == null && d.finalPath == null || session.isFolderUndecided(id)
+        var dir = files.torrentDir(d)
+        // Decided before libtorrent sees the folder: files there under its name aren't its own.
+        if (firstStart) dir = storage.startingDir(dir)
         if (d.partLocation != dir.absolutePath) d = store.update(id) { it.copy(partLocation = dir.absolutePath) } ?: d
         // Settings changed while it got ready (a copy restored, a folder moved into) count from the
         // moment it is added, not a beat later.
         settingsDirty.set(false)
         d = store.get(id) ?: d
         val params = paramsFor(d, dir)
+        val info = params.torrentInfo
+        if (info == null) {
+            session.setFolderUndecided(id, true)
+        } else if (session.isFolderUndecided(id)) {
+            // Stopped just as its file list came: its name and size weren't taken from it, its folder was above.
+            d = metadataArrived(info, d)
+            session.setFolderUndecided(id, false)
+        }
         var h = session.add(params)
         handle = h
         addedWith(params, d)
@@ -244,6 +258,8 @@ class TorrentTask(
         var firstBytes = false
         var lastResume = System.currentTimeMillis()
         var finishedAt: Long? = null
+        // Since when every file has been left out.
+        var idleSince: Long? = null
         var markedSeeding = d.status == DownloadStatus.SEEDING
         // Asked for a check: libtorrent starts it a moment later, and until it is seen to run its
         // "finished" is the one from before the check.
@@ -255,9 +271,11 @@ class TorrentTask(
                 kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("TorrentTask", "web source of $id failed", e) },
         )
         try {
+            // In here, as it can be stopped while it saves: the torrent is then taken out of the session below.
+            d = withItsRealHash(params, d)
             applyFlags(h, d)
             while (true) {
-                if (recheckRequested.get() && h.torrentFile() != null) {
+                if (recheckRequested.get() && hadMetadata && h.torrentFile() != null) {
                     recheckRequested.set(false)
                     // Taken out of the session and added again: libtorrent closes its files and
                     // opens them anew, so the check reads what is on disk now (files it kept open
@@ -300,9 +318,28 @@ class TorrentTask(
                 }
                 if (status.hasMetadata() && !hadMetadata) {
                     hadMetadata = true
-                    d = metadataArrived(h, d)
+                    d = h.torrentFile()?.let { metadataArrived(it, d) } ?: d
                     applyFlags(h, d)
                     saveResume(h)
+                    // Its name is known only now. Nothing was written so far (see [paramsFor]).
+                    val own = storage.startingDir(dir)
+                    if (own == dir) {
+                        session.setFolderUndecided(id, false)
+                        withContext(Dispatchers.IO) { h.unsetFlags(TorrentSession.TorrentFlagsUploadMode) }
+                    } else {
+                        session.remove(h)
+                        dir = own
+                        d = store.update(id) { it.copy(partLocation = own.absolutePath) } ?: d
+                        session.setFolderUndecided(id, false)
+                        val again = paramsFor(d, dir)
+                        h = session.add(again)
+                        handle = h
+                        addedWith(again, d)
+                        localLinks.handleReplaced()
+                        hadMetadata = again.torrentInfo != null
+                        applyFlags(h, d)
+                        continue
+                    }
                 }
                 if (settingsDirty.getAndSet(false)) {
                     // The row as it is now: settings changed quickly one after another are taken
@@ -325,7 +362,19 @@ class TorrentTask(
                     firstBytes = true
                     onFirstBytes()
                 }
-                val doneNow = status.hasMetadata() && status.isFinished && status.totalWanted() > 0
+                // Nothing to fetch: every file asked for is empty (it is finished as it is), or none is asked for.
+                val nothingToFetch = settled && !checking && status.hasMetadata() && status.totalWanted() == 0L
+                val onlyEmptyFiles = nothingToFetch && makeEmptyFiles(d, dir)
+                val doneNow = status.hasMetadata() && (status.isFinished && status.totalWanted() > 0 || onlyEmptyFiles)
+                if (nothingToFetch && !onlyEmptyFiles) {
+                    val since = idleSince ?: System.currentTimeMillis().also { idleSince = it }
+                    // Not at once: files are often unticked and others ticked in turn.
+                    if (System.currentTimeMillis() - since >= NOTHING_WANTED_MS) {
+                        store.update(id) { if (it.status in sharingFrom) it.copy(status = DownloadStatus.PAUSED) else it }
+                    }
+                } else {
+                    idleSince = null
+                }
                 peersAcrossFinish(h, d, status, checking)
                 syncWebSeeds(h, fetchScope, run = status.hasMetadata() && !doneNow && !checking)
                 state = stateOf(h, status, d, checking = checking, checkingNow = checkingNow)
@@ -349,7 +398,7 @@ class TorrentTask(
                     // It shares from the files it wrote (a picked folder's: from its own copy in app storage).
                     val goal = if (finishAfterCheck) SeedGoal.OFF else seedGoal()
                     val ratio = status.allTimeUpload().toFloat() / status.totalWanted().coerceAtLeast(1)
-                    if (goal == SeedGoal.OFF || goal.reached(ratio) || stopSharing.get()) {
+                    if (goal == SeedGoal.OFF || onlyEmptyFiles || goal.reached(ratio) || stopSharing.get()) {
                         // A change that came in during this beat is taken up first: it may want more.
                         if (settingsDirty.get()) continue
                         finished = Finished(planFrom?.first ?: d.torrentFilePriorities)
@@ -383,6 +432,15 @@ class TorrentTask(
                 uploadBytesPerSecond = 0
             }
         }
+    }
+
+    /** Whether all files asked for are empty ones (and at least one is): they are made, if libtorrent hasn't. */
+    private suspend fun makeEmptyFiles(d: DownloadEntity, dir: File): Boolean = withContext(Dispatchers.IO) {
+        val meta = session.storedMeta(id) ?: return@withContext false
+        val wanted = meta.files.filter { d.priorityOf(it.index) != FilePriority.SKIP }
+        if (wanted.isEmpty() || wanted.any { it.sizeBytes > 0 }) return@withContext false
+        wanted.forEach { f -> File(dir, meta.onDisk(f)).run { parentFile?.mkdirs(); createNewFile() } }
+        true
     }
 
     /** Peers it dialed while it wanted something ("host" to port), newest last; a few dozen at most. */
@@ -472,6 +530,14 @@ class TorrentTask(
         while (dialedPeers.size > MAX_DIALED_PEERS) dialedPeers.remove(dialedPeers.first())
     }
 
+    /** One added by an older version may have been given another hash than its magnet link's (see [TorrentSession.hashOf]). */
+    private suspend fun withItsRealHash(params: AddTorrentParams, d: DownloadEntity): DownloadEntity {
+        val hash = params.torrentInfo?.let { info -> runCatching { TorrentSession.hashOf(info) }.getOrNull() } ?: return d
+        if (hash.equals(d.torrentInfoHash, ignoreCase = true)) return d
+        session.storedMeta(id)?.takeIf { it.infoHash != hash }?.let { session.remember(id, it.copy(infoHash = hash)) }
+        return store.update(id) { it.copy(torrentInfoHash = hash) } ?: d
+    }
+
     /** From the saved resume data when there is some (it holds the file list), else the magnet link. */
     private fun paramsFor(d: DownloadEntity, dir: File): AddTorrentParams {
         val saved = session.resumeFile(id).takeIf { it.isFile }?.readBytes()?.let(session::readResume)
@@ -502,6 +568,8 @@ class TorrentTask(
         // without its file list yet gets them too: libtorrent applies them when the list comes,
         // before it asks for a piece (by file index, one character each; padding it leaves out itself).
         val info = params.torrentInfo
+        // Without its file list yet, nothing is written until its name is known: there may be other files under it.
+        if (info == null) params.flags = params.flags.or_(TorrentSession.TorrentFlagsUploadMode)
         if (info != null) {
             params.filePriorities(planFor(d, info).files.toPriorities())
         } else {
@@ -630,8 +698,7 @@ class TorrentTask(
     // endregion
 
     /** A magnet link's file list came: the download takes the torrent's name, size and kind. */
-    private suspend fun metadataArrived(h: TorrentHandle, d: DownloadEntity): DownloadEntity {
-        val info = h.torrentFile() ?: return d
+    private suspend fun metadataArrived(info: TorrentInfo, d: DownloadEntity): DownloadEntity {
         val meta = TorrentSession.metaOf(info, AddTorrentParams().apply { setTorrentInfo(info) })
         session.remember(id, meta)
         val main = meta.files.maxByOrNull { it.sizeBytes }
@@ -650,7 +717,7 @@ class TorrentTask(
         val bytes = session.resumeData(h) ?: return
         // Removed meanwhile: nothing of it may come back.
         if (store.get(id) == null) return
-        withContext(Dispatchers.IO) { session.resumeFile(id).writeAtomically(bytes) }
+        withContext(Dispatchers.IO) { session.saveResume(id, bytes) }
         // What is on disk now, for the list while the torrent is stopped (and what it has sent).
         val status = runCatching { h.status() }.getOrNull()
         store.update(id) {
@@ -717,7 +784,7 @@ class TorrentTask(
         if (now - trackersReadAt >= TRACKERS_EVERY_MS) {
             trackersReadAt = now
             trackerCount = runCatching { h.trackers().size }.getOrDefault(trackerCount)
-            if (magnet == null && status.hasMetadata()) magnet = runCatching { h.makeMagnetUri() }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (magnet == null && status.hasMetadata()) magnet = runCatching { shareableMagnet(h.makeMagnetUri()) }.getOrNull()
         }
         val info = if (status.hasMetadata()) h.torrentFile() else null
         val meta = info?.let { session.cachedMeta(id) { TorrentSession.metaOf(it, AddTorrentParams().apply { setTorrentInfo(it) }) } }
@@ -733,6 +800,7 @@ class TorrentTask(
                 location = if (root != null && done >= f.sizeBytes) files.torrentFileLocation(root, f.path.takeIf { meta?.rootIsFolder == true }) else null,
             )
         }
+        val filesByIndex = if (seedRows.isEmpty()) emptyMap() else torrentFiles.associateBy { it.index }
         val pieces = status.pieces()
         val pieceCount = info?.numPieces() ?: 0
         val piecesDone = pieces?.count() ?: 0
@@ -766,7 +834,7 @@ class TorrentTask(
                 if (row.fileIndex == com.tailrace.app.domain.model.WebSeed.ALL_FILES) {
                     return@map mirrors.snapshot(mirrorCtx!!, row, status.isFinished)
                 }
-                val file = torrentFiles.firstOrNull { it.index == row.fileIndex }
+                val file = filesByIndex[row.fileIndex]
                 localLinks.snapshot(row, fileDone = file != null && file.downloadedBytes >= file.sizeBytes, finished = status.isFinished, allowed = session.webSeedsAllowed())
             },
             magnet = magnet ?: d.url,
@@ -809,6 +877,16 @@ class TorrentTask(
     }
 
     companion object {
+        /**
+         * libtorrent's magnet link for a torrent, to copy and share: which torrent, its name and its
+         * trackers. Not its web sources: the user's own links, and this phone's address for them.
+         */
+        internal fun shareableMagnet(magnet: String): String? {
+            if (!magnet.startsWith("magnet:?")) return null
+            val kept = magnet.removePrefix("magnet:?").split('&').filter { it.substringBefore('=').substringBefore('.') in setOf("xt", "dn", "tr") }
+            return kept.takeIf { all -> all.any { it.startsWith("xt") } }?.joinToString("&", prefix = "magnet:?")
+        }
+
         /** errno "Operation not permitted", "Permission denied" and "No space left on device". */
         private const val EPERM = 1
         private const val EACCES = 13
@@ -820,6 +898,8 @@ class TorrentTask(
         /** How long a check asked for may take to begin before "finished" is believed again. */
         private const val CHECK_START_MS = 5_000L
         private const val POLL_MS = 1_000L
+        /** How long a torrent may run with every file left out before it is paused. */
+        private const val NOTHING_WANTED_MS = 60_000L
         private const val RESUME_EVERY_MS = 60_000L
         private const val TRACKERS_EVERY_MS = 10_000L
         /** How often libtorrent's priorities are checked against the plan. */

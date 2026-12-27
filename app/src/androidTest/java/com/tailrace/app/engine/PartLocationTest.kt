@@ -98,8 +98,8 @@ class PartLocationTest {
             File(location).writeText("download $i")
             d.copy(partLocation = location).let { it.copy(finalPath = files.finalLocation(it)) }
         }
-        // All planned under the same free name before any of them is renamed.
-        assertEquals(1, placed.map { it.finalPath }.toSet().size)
+        // Each is promised a name of its own before any of them is renamed.
+        assertEquals(6, placed.map { it.finalPath }.toSet().size)
         val published = placed.map { d -> async(Dispatchers.IO) { files.publish(d) } }.awaitAll()
         assertEquals(published.toString(), 6, published.map { it.location }.toSet().size)
         assertEquals((0 until 6).map { "download $it" }.toSet(), published.map { File(it.location).readText() }.toSet())

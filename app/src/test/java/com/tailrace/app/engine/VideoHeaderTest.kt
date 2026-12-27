@@ -110,4 +110,15 @@ class VideoHeaderTest {
     private fun ByteArray.indexOfBox(type: String): Int = (0 until size - 4).first { i -> type.indices.all { this[i + it] == type[it].code.toByte() } } - 4
 
     private fun size(value: Int) = byteArrayOf((value shr 24).toByte(), (value shr 16).toByte(), (value shr 8).toByte(), value.toByte())
+
+    /** A page can link such a file: read without an end, it kept a thread busy until the app was closed. */
+    @Test(timeout = 5_000)
+    fun aBoxOfAnImpossibleSizeEndsTheReading() {
+        for (huge in listOf(Long.MAX_VALUE - 15, Long.MAX_VALUE, Long.MAX_VALUE - 31)) {
+            val header = size(16) + "ftypisom".toByteArray() + ByteArray(4) +
+                size(1) + "free".toByteArray() + java.nio.ByteBuffer.allocate(8).putLong(huge).array()
+            assertEquals(32, header.size)
+            assertNull(VideoHeader.read(header).facts)
+        }
+    }
 }

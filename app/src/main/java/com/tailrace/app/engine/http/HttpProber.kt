@@ -16,12 +16,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
+import javax.net.ssl.SSLException
 
 /**
  * Asks the server about a link: HEAD first, then `GET Range: bytes=0-0` when HEAD is refused
- * (any error status) or says too little. The GET's answer is the one that counts. Redirects are followed by the client; [ProbeResult.finalUrl] is where they end.
+ * (any error status, or the connection dropped) or says too little. The GET's answer is the one that counts. Redirects are followed by the client; [ProbeResult.finalUrl] is where they end.
  */
 @Singleton
 class HttpProber @Inject constructor(
@@ -67,9 +72,20 @@ class HttpProber @Inject constructor(
                     }
                 }
             } catch (e: IOException) {
-                ProbeOutcome.Unreachable
+                // Dropped for asking with HEAD says as little of the file as a refusal.
+                if (isUnreachable(e)) ProbeOutcome.Unreachable else null
             }
         }
+    }
+
+    /**
+     * Whether the server itself couldn't be reached, so asking it another way won't help. Anything
+     * else (the connection closed or left silent once it was made) may be its answer to HEAD.
+     */
+    private fun isUnreachable(e: IOException): Boolean = when (e) {
+        is UnknownHostException, is ConnectException, is NoRouteToHostException, is SSLException -> true
+        is SocketTimeoutException -> e.message.orEmpty().contains("connect", ignoreCase = true)
+        else -> false
     }
 
     private suspend fun probeFile(url: String, session: BrowserSession?): ProbeOutcome {
@@ -94,18 +110,26 @@ class HttpProber @Inject constructor(
     private suspend fun probeHead(url: String, session: BrowserSession?): ProbeOutcome? {
         val request = Request.Builder().url(url).head().header(ACCEPT_ENCODING, IDENTITY).session(session).build()
         // Cancellable: a download removed while its link is being checked stops at once.
-        return client.executeCancellable(request) { response ->
-            val length = response.header(CONTENT_LENGTH)?.toLongOrNull()
-            val ranges = response.header(ACCEPT_RANGES)?.contains("bytes", ignoreCase = true) == true
-            // Any refusal is asked again with a GET: links signed for GET only (S3, CloudFront)
-            // turn HEAD away with 403, and some servers answer HEAD with 404 or 405.
-            // A length of 0 is as often a server that leaves the size out of HEAD answers as an
-            // empty file: the GET tells which.
-            if (!response.isSuccessful || length == null || length == 0L || !ranges) {
-                null
-            } else {
-                ProbeOutcome.Success(result(response, length, resumable = true))
-            }
+        return try {
+            client.executeCancellable(request) { headAnswer(it) }
+        } catch (e: IOException) {
+            // Some servers close the connection on a HEAD, or never answer it.
+            if (isUnreachable(e)) throw e
+            null
+        }
+    }
+
+    private fun headAnswer(response: Response): ProbeOutcome? {
+        val length = response.header(CONTENT_LENGTH)?.toLongOrNull()
+        val ranges = response.header(ACCEPT_RANGES)?.contains("bytes", ignoreCase = true) == true
+        // Any refusal is asked again with a GET: links signed for GET only (S3, CloudFront)
+        // turn HEAD away with 403, and some servers answer HEAD with 404 or 405.
+        // A length of 0 is as often a server that leaves the size out of HEAD answers as an
+        // empty file: the GET tells which.
+        return if (!response.isSuccessful || length == null || length == 0L || !ranges) {
+            null
+        } else {
+            ProbeOutcome.Success(result(response, length, resumable = true))
         }
     }
 
@@ -126,7 +150,7 @@ class HttpProber @Inject constructor(
                     val total = HttpHeaders.parseUnsatisfiedTotal(response.header(CONTENT_RANGE))
                     if (total == 0L) ProbeOutcome.Success(result(response, 0L, resumable = true)) else ProbeOutcome.HttpError(response.code)
                 }
-                else -> ProbeOutcome.HttpError(response.code)
+                else -> ProbeOutcome.HttpError(response.code, HttpHeaders.retryAfterOf(response))
             }
         }
     }

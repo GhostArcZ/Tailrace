@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import com.tailrace.app.data.settings.SettingsRepository
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.conflate
@@ -62,6 +64,14 @@ class NotificationController @Inject constructor(
         scope.launch { store.observeAll().collect { saved.value = it } }
         scope.launch {
             var rendered: List<DownloadEntity>? = null
+            // Of downloads deleted from now on, whichever run of the app announced them.
+            shown += notifications.shownDownloads()
+            launch {
+                hostEnded.collect {
+                    // The job's own notification stays when the job ends (it is the summary while others go on).
+                    if (saved.value.orEmpty().none { it.status in progressStates }) notifications.cancelHost()
+                }
+            }
             kotlinx.coroutines.flow.merge(
                 engine.ticks.map { true },
                 saved.filterNotNull().map { list -> list.map { it.id to it.status } }.distinctUntilChanged().map { false },
@@ -75,6 +85,13 @@ class NotificationController @Inject constructor(
                 render(list, live, progress = onBeat)
             }
         }
+    }
+
+    private val hostEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** A background job that showed the summary has ended: it goes, unless something is still under way. */
+    fun onHostEnded() {
+        hostEnded.tryEmit(Unit)
     }
 
     /** Returns how many notifications were posted. */

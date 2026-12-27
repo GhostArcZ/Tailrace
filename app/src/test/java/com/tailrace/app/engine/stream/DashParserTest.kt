@@ -462,4 +462,30 @@ class DashParserTest {
         assertEquals("en", sub.language)
         assertEquals(listOf("sub-1.vtt", "sub-2.vtt", "sub-3.vtt"), sub.parts.map { it.url.substringAfterLast('/') })
     }
+
+    /** On a phone the document is built one call inside another for each level: too many end the app. */
+    @Test
+    fun elementsNestedWithoutEndAreRefused() {
+        val deep = "<MPD>" + "<a>".repeat(100_000) + "</a>".repeat(100_000) + "</MPD>"
+        assertEquals(StreamRefusal.UNSUPPORTED, parse(deep).refusal)
+        assertEquals(StreamRefusal.UNSUPPORTED, parse("<MPD>" + "<a>".repeat(100_000)).refusal)
+        // Many beside one another are fine, whatever they hold.
+        assertFalse(DashParser.isTooDeep("<MPD>" + """<a b="x>y"/><!-- <a> --><c d='/'></c><![CDATA[<a>]]>""".repeat(1_000) + "</MPD>"))
+    }
+
+    @Test
+    fun aLengthAHairOverAWholeNumberOfSegmentsIsNotOneMore() {
+        // 10.01 s of 1.001 s segments: ten of them, and in floating point a little more.
+        fun parts(duration: String) = parse(
+            templated("""<SegmentTemplate media="s-${'$'}Number${'$'}.m4s" timescale="30000" duration="30030"/>""", duration = duration),
+        ).representations.single().parts
+        assertEquals(10, parts("PT10.01S").size)
+        assertEquals(10, parts("PT10.0101S").size)
+        assertFalse(parts("PT10.01S").last().optional)
+        // Most of a segment is one; a sliver may not be there.
+        assertEquals(11, parts("PT10.9S").size)
+        assertFalse(parts("PT10.9S").last().optional)
+        assertTrue(parts("PT10.2S").last().optional)
+        assertEquals(1, parts("PT10.2S").count { it.optional })
+    }
 }

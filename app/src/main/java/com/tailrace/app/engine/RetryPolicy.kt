@@ -4,11 +4,15 @@ import com.tailrace.app.domain.model.DownloadError
 import kotlin.math.min
 import kotlin.random.Random
 
-/** A transfer problem. [retryable] decides whether the segment tries again. */
-class TransferException(
+/**
+ * A transfer problem. [retryable] decides whether the segment tries again. [busy]: the server itself
+ * said that it has no room or time now (429, 503, 408), so the link may well be fine.
+ */
+open class TransferException(
     val error: DownloadError,
     val retryable: Boolean,
     val retryAfterMs: Long? = null,
+    val busy: Boolean = false,
     message: String? = null,
     cause: Throwable? = null,
 ) : Exception(message ?: error.name, cause)
@@ -60,7 +64,7 @@ class RetryPolicy(
             in 200..299 -> null
             401, 403, 410 -> TransferException(DownloadError.LINK_EXPIRED, retryable = false, message = "HTTP $code")
             404 -> TransferException(DownloadError.NOT_FOUND, retryable = false, message = "HTTP 404")
-            408, 429 -> TransferException(DownloadError.SERVER_ERROR, retryable = true, retryAfterMs = retryAfterMs(retryAfterSeconds), message = "HTTP $code")
+            408, 429, 503 -> TransferException(DownloadError.SERVER_ERROR, retryable = true, retryAfterMs = retryAfterMs(retryAfterSeconds), busy = true, message = "HTTP $code")
             in 500..599 -> TransferException(DownloadError.SERVER_ERROR, retryable = true, retryAfterMs = retryAfterMs(retryAfterSeconds), message = "HTTP $code")
             else -> TransferException(DownloadError.UNKNOWN, retryable = false, message = "HTTP $code")
         }

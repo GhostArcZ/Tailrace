@@ -33,6 +33,25 @@ object BrowserAddress {
     fun display(url: String): String =
         url.removePrefix("https://").removePrefix("http://").removePrefix("www.").removeSuffix("/")
 
+    /**
+     * [display] for the narrow bar, which shows the beginning only: of a long host its end stays,
+     * which says whose page it is ("…evil.example" and not "www.bank.example.a-long-name").
+     */
+    fun inBar(url: String): String {
+        val shown = display(url)
+        val host = shown.takeWhile { it != '/' && it != '?' && it != '#' }
+        if (host.length <= MAX_HOST_SHOWN || host.startsWith('[')) return shown
+        val labels = host.split('.')
+        // A site's name takes two labels, three where the last ones are like "co.uk".
+        var kept = if ((labels.getOrNull(labels.size - 2)?.length ?: 0) <= SHORT_LABEL) 3 else 2
+        while (kept < labels.size && labels.takeLast(kept + 1).joinToString(".").length < MAX_HOST_SHOWN) kept++
+        if (kept >= labels.size) return shown
+        return "…" + labels.takeLast(kept).joinToString(".") + shown.removePrefix(host)
+    }
+
+    private const val MAX_HOST_SHOWN = 26
+    private const val SHORT_LABEL = 3
+
     private fun looksLikeHost(host: String): Boolean =
         host == "localhost" || host.contains('.') || host.contains(':')
 

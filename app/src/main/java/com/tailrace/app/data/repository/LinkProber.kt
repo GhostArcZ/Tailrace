@@ -25,8 +25,8 @@ sealed interface ProbeOutcome {
     data object InvalidUrl : ProbeOutcome
     data object Unreachable : ProbeOutcome
 
-    /** The server answered with an error status. */
-    data class HttpError(val code: Int) : ProbeOutcome
+    /** The server answered with an error status, and may say in how many seconds to ask again. */
+    data class HttpError(val code: Int, val retryAfterSeconds: Long? = null) : ProbeOutcome
 
     /** A streaming video (an HLS playlist) that can be saved as a file. */
     data class Stream(val info: StreamInfo) : ProbeOutcome

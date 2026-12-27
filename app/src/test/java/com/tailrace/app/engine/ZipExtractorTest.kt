@@ -94,4 +94,21 @@ class ZipExtractorTest {
         }
         assertFalse(isZipArchive("photos", "application/pdf"))
     }
+
+    @Test
+    fun namesOfOlderToolsAreReadInTheirOldEncoding() {
+        // "Café.txt" as DOS tools wrote it, and "über.txt" in UTF-8 that doesn't say it is.
+        val bytes = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out, charset("IBM437")).use { z -> z.putNextEntry(ZipEntry("Café.txt")); z.write(1); z.closeEntry() }
+        }.toByteArray()
+        val names = mutableListOf<String>()
+        val target = object : ExtractTarget {
+            override fun file(path: List<String>) = ByteArrayOutputStream().also { names += path.joinToString("/") }
+            override fun discard() = Unit
+        }
+        ZipExtractor.extract(ByteArrayInputStream(bytes), target, maxBytes = 1_000)
+        assertEquals(listOf("Café.txt"), names)
+        assertEquals("über.txt", ZipNames.decode(java.nio.ByteBuffer.wrap("über.txt".toByteArray())).toString())
+        assertEquals("日本.txt", ZipNames.decode(java.nio.ByteBuffer.wrap("日本.txt".toByteArray())).toString())
+    }
 }

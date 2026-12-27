@@ -22,12 +22,15 @@ import com.tailrace.app.domain.model.SortOrder
 import com.tailrace.app.domain.model.Organize
 import com.tailrace.app.domain.model.TimeWindow
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
 import com.tailrace.app.di.ProxyDataStore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -46,15 +49,34 @@ class SettingsRepository @Inject constructor(
     /** Convenience constructor for tests sharing a single Preferences DataStore. */
     constructor(dataStore: DataStore<Preferences>) : this(dataStore, dataStore)
 
-    /** A settings file that can't be read gives the defaults rather than stopping the app. */
+    /**
+     * A settings file that can't be read gives the defaults rather than stopping the app. Not so the
+     * proxy's: its default is none, and everything would connect directly for someone who set one.
+     * Until it can be read (it is tried again) nothing connects: see [ProxySettings.Unreadable].
+     */
     val settings: Flow<AppSettings> = combine(
         dataStore.data.catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e },
-        proxyStore.data.catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e },
+        proxyStore.data.retryWhen { e, attempt ->
+            if (e !is IOException) return@retryWhen false
+            emit(unreadableProxy())
+            delay((PROXY_RETRY_MS shl attempt.coerceAtMost(PROXY_RETRY_DOUBLINGS).toInt()))
+            true
+        },
     ) { main, proxy ->
         main.toSettings(proxy)
     }
 
-    suspend fun setDefaultFolder(value: String) = edit { it[Keys.defaultFolder] = value }
+    suspend fun setDefaultFolder(value: String) = edit {
+        it[Keys.defaultFolder] = value
+        it.remove(Keys.defaultFolderLost)
+    }
+
+    /** The default folder [lost] can't be written to any more: Download again, and Settings says so until one is chosen. */
+    suspend fun defaultFolderLost(lost: String) = edit {
+        if (it[Keys.defaultFolder] != lost) return@edit
+        it.remove(Keys.defaultFolder)
+        it[Keys.defaultFolderLost] = true
+    }
 
     /** Reads the saved default folder directly, returning null on I/O error rather than falling back to defaults. */
     suspend fun readDefaultFolderOrNull(): String? = try {
@@ -146,6 +168,7 @@ class SettingsRepository @Inject constructor(
     /** Every setting at once, from a backup. */
     suspend fun restore(s: AppSettings) = edit {
         it[Keys.defaultFolder] = s.defaultFolder
+        it.remove(Keys.defaultFolderLost)
         it[Keys.maxSimultaneous] = s.maxSimultaneous
         it[Keys.defaultConnections] = s.defaultConnections
         it[Keys.wifiOnly] = s.wifiOnlyByDefault
@@ -232,6 +255,16 @@ class SettingsRepository @Inject constructor(
         edit { prefs -> Keys.proxyKeys.forEach { prefs.remove(it) } }
     }
 
+    companion object {
+        private const val PROXY_RETRY_MS = 1_000L
+        private const val PROXY_RETRY_DOUBLINGS = 6L
+
+        /** What a proxy file that is damaged or can't be read stands for. */
+        fun unreadableProxy(): Preferences = with(ProxySettings.Unreadable) {
+            preferencesOf(Keys.proxyType to type.name, Keys.proxyHost to host, Keys.proxyPort to port)
+        }
+    }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         dataStore.edit { block(it) }
     }
@@ -251,6 +284,7 @@ class SettingsRepository @Inject constructor(
         )
         return AppSettings(
             defaultFolder = this[Keys.defaultFolder] ?: defaults.defaultFolder,
+            defaultFolderLost = this[Keys.defaultFolderLost] ?: false,
             maxSimultaneous = this[Keys.maxSimultaneous] ?: defaults.maxSimultaneous,
             defaultConnections = this[Keys.defaultConnections] ?: defaults.defaultConnections,
             wifiOnlyByDefault = this[Keys.wifiOnly] ?: defaults.wifiOnlyByDefault,
@@ -315,6 +349,7 @@ class SettingsRepository @Inject constructor(
         val downloadsFilter = stringPreferencesKey("downloads_filter")
         val speedFormat = stringPreferencesKey("speed_format")
         val defaultFolder = stringPreferencesKey("default_folder")
+        val defaultFolderLost = booleanPreferencesKey("default_folder_lost")
         val maxSimultaneous = intPreferencesKey("max_simultaneous")
         val defaultConnections = intPreferencesKey("default_connections")
         val wifiOnly = booleanPreferencesKey("wifi_only_default")

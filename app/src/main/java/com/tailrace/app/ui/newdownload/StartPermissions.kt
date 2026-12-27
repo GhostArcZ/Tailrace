@@ -25,13 +25,22 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailrace.app.R
 import java.time.Instant
+import java.util.UUID
+
+/** The start that waits for an answer. Kept while the screen is made again (rotated, folded): the answer would find nothing to start. */
+class WaitingStart : ViewModel() {
+    var action by mutableStateOf<(() -> Unit)?>(null)
+}
 
 /**
  * Shared pre-start permission gate for New download, Add torrent, and Batch download sheets:
  * asks for legacy `WRITE_EXTERNAL_STORAGE` on Android 8–10 (when saving to a public path) and
- * shows the one-time `POST_NOTIFICATIONS` explanation dialog on Android 13+.
+ * shows the one-time `POST_NOTIFICATIONS` explanation dialog on Android 13+. The action handed to it
+ * may run after the screen was made again, so it should only call what outlives it (a ViewModel).
  */
 @Composable
 fun rememberStartPermissionGate(
@@ -43,23 +52,24 @@ fun rememberStartPermissionGate(
     val currentFolder by rememberUpdatedState(folder)
     val currentPromptShown by rememberUpdatedState(notificationPromptShown)
     val currentOnShown by rememberUpdatedState(onNotificationPromptShown)
-    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Its own for each place that asks: the Browser's stays apart from a sheet's.
+    val waiting = viewModel<WaitingStart>(key = rememberSaveable { UUID.randomUUID().toString() })
     var showNotificationPrompt by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        val next = pending
-        pending = null
+        val next = waiting.action
+        waiting.action = null
         next?.invoke()
     }
 
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        val next = pending
-        pending = null
+        val next = waiting.action
+        waiting.action = null
         if (next != null) {
             val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !currentPromptShown &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             if (needsNotif) {
-                pending = next
+                waiting.action = next
                 showNotificationPrompt = true
             } else {
                 next()
@@ -67,7 +77,8 @@ fun rememberStartPermissionGate(
         }
     }
 
-    if (showNotificationPrompt) {
+    // With the app stopped meanwhile there is nothing left to start: the sheet is simply there again.
+    if (showNotificationPrompt && waiting.action != null) {
         AlertDialog(
             onDismissRequest = {},
             icon = { Icon(painterResource(R.drawable.ic_download), contentDescription = null) },
@@ -80,8 +91,8 @@ fun rememberStartPermissionGate(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
-                        val next = pending
-                        pending = null
+                        val next = waiting.action
+                        waiting.action = null
                         next?.invoke()
                     }
                 }) { Text(stringResource(R.string.notif_permission_allow)) }
@@ -90,26 +101,26 @@ fun rememberStartPermissionGate(
                 TextButton(onClick = {
                     showNotificationPrompt = false
                     currentOnShown()
-                    val next = pending
-                    pending = null
+                    val next = waiting.action
+                    waiting.action = null
                     next?.invoke()
                 }) { Text(stringResource(R.string.not_now)) }
             },
         )
     }
 
-    return remember(context) {
+    return remember(context, waiting) {
         { action ->
             val needsStorage = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && !currentFolder.startsWith("content://") &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
             if (needsStorage) {
-                pending = action
+                waiting.action = action
                 storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             } else {
                 val needsPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !currentPromptShown &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 if (needsPrompt) {
-                    pending = action
+                    waiting.action = action
                     showNotificationPrompt = true
                 } else {
                     action()

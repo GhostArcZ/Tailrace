@@ -4,12 +4,16 @@ import android.content.Context
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tailrace.app.data.db.DownloadEntity
 import com.tailrace.app.data.db.code
 import com.tailrace.app.data.repository.DownloadRepository
 import com.tailrace.app.data.repository.NewDownloadRequest
 import com.tailrace.app.data.repository.TorrentChoice
 import com.tailrace.app.data.settings.SettingsRepository
 import com.tailrace.app.domain.model.DownloadError
+import com.tailrace.app.domain.model.DownloadKind
+import com.tailrace.app.domain.model.DownloadStatus
+import com.tailrace.app.domain.model.FileCategory
 import com.tailrace.app.domain.model.DuplicateCheck
 import com.tailrace.app.domain.model.FilePriority
 import com.tailrace.app.domain.model.TorrentFile
@@ -47,7 +51,7 @@ sealed interface TorrentPhase {
 }
 
 data class AddTorrentUiState(
-    /** A magnet link, or the name of the `.torrent` file it was read from. */
+    /** The name of the `.torrent` file it was read from (empty until it is known); null for a magnet link. */
     val fromFile: String? = null,
     val magnet: String? = null,
     val name: String = "",
@@ -65,6 +69,9 @@ data class AddTorrentUiState(
      * downloads in app storage and is copied there when finished.
      */
     val copiedToFolder: Boolean = false,
+    /** Files under the torrent's name are in the folder already: [useExisting] goes on from them, else it gets a folder of its own. */
+    val alreadyThere: Boolean = false,
+    val useExisting: Boolean = false,
     val starting: Boolean = false,
     /** The same torrent is already one of the downloads: adding it again would fight over its files. */
     val alreadyAdded: Boolean = false,
@@ -104,6 +111,8 @@ sealed interface AddTorrentEvent {
     data class Sequential(val on: Boolean) : AddTorrentEvent
 
     data class FirstLastFirst(val on: Boolean) : AddTorrentEvent
+
+    data class UseExisting(val on: Boolean) : AddTorrentEvent
 
     data class WifiOnly(val on: Boolean) : AddTorrentEvent
 
@@ -146,7 +155,7 @@ class AddTorrentViewModel @Inject constructor(
         val magnet = MagnetLinks.find(link)
         _state.value = AddTorrentUiState(
             magnet = magnet,
-            fromFile = if (magnet == null) displayName(link) else null,
+            fromFile = if (magnet == null) "" else null,
             name = magnet?.let { MagnetLinks.displayName(it) ?: MagnetLinks.infoHash(it) }.orEmpty(),
         )
         loading = viewModelScope.launch {
@@ -176,6 +185,11 @@ class AddTorrentViewModel @Inject constructor(
                 }
             } else {
                 try {
+                    // The app the file is from is asked for its name: one that takes its time must not hold the screen up.
+                    launch {
+                        val name = withContext(Dispatchers.IO) { displayName(link) }
+                        _state.update { it.copy(fromFile = name) }
+                    }
                     val bytes = withContext(Dispatchers.IO) {
                         // A .torrent is kilobytes, a few megabytes at most: anything bigger was picked by mistake.
                         context.contentResolver.openInputStream(link.toUri())?.use { input ->
@@ -184,7 +198,7 @@ class AddTorrentViewModel @Inject constructor(
                             read
                         }
                     } ?: throw java.io.IOException("Can't read the file")
-                    ready(inspector.parse(bytes))
+                    ready(withContext(Dispatchers.Default) { inspector.parse(bytes) })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -211,6 +225,7 @@ class AddTorrentViewModel @Inject constructor(
     private suspend fun ready(meta: TorrentMeta) {
         markIfAdded(meta.infoHash)
         _state.update { it.copy(phase = TorrentPhase.Ready(meta), name = meta.name, priorities = emptyMap()) }
+        checkFolder()
     }
 
     fun onEvent(event: AddTorrentEvent) {
@@ -226,6 +241,7 @@ class AddTorrentViewModel @Inject constructor(
             AddTorrentEvent.CheckFolder -> checkFolder()
             is AddTorrentEvent.Sequential -> _state.update { it.copy(sequential = event.on) }
             is AddTorrentEvent.FirstLastFirst -> _state.update { it.copy(firstLastFirst = event.on) }
+            is AddTorrentEvent.UseExisting -> _state.update { it.copy(useExisting = event.on) }
             is AddTorrentEvent.WifiOnly -> _state.update { it.copy(wifiOnly = event.on) }
             is AddTorrentEvent.Start -> start(event.at)
             AddTorrentEvent.NotificationPromptShown -> {
@@ -262,6 +278,7 @@ class AddTorrentViewModel @Inject constructor(
                             priorities = priorities,
                             sequential = s.sequential,
                             firstLastFirst = s.firstLastFirst,
+                            useExisting = s.alreadyThere && s.useExisting,
                         ),
                     ),
                 )
@@ -290,9 +307,23 @@ class AddTorrentViewModel @Inject constructor(
 
     private fun checkFolder() {
         val folder = _state.value.folder
+        val meta = _state.value.meta
         viewModelScope.launch {
             val copied = folder.isNotEmpty() && withContext(Dispatchers.IO) { !partFiles.torrentWritesInPlace(folder) }
-            _state.update { if (it.folder == folder) it.copy(copiedToFolder = copied) else it }
+            val there = folder.isNotEmpty() && meta != null && runCatching {
+                partFiles.torrentWouldMeet(
+                    DownloadEntity(
+                        url = _state.value.magnet ?: meta.magnet, fileName = meta.name, folder = folder, connections = 1, createdAt = 0,
+                        category = meta.files.maxByOrNull { it.sizeBytes }?.let { FileCategory.of(null, it.name) } ?: FileCategory.OTHER,
+                        status = DownloadStatus.QUEUED, kind = DownloadKind.TORRENT,
+                    ),
+                    meta.root,
+                    meta.files.map(meta::onDisk),
+                )
+            }.getOrDefault(false)
+            _state.update {
+                if (it.folder == folder && it.meta === meta) it.copy(copiedToFolder = copied, alreadyThere = there, useExisting = it.useExisting && there) else it
+            }
         }
     }
 

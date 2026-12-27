@@ -340,4 +340,20 @@ class DashLoaderTest {
             assertEquals(0, hls.requestsFor("/b/a.mp4").size)
         }
     }
+
+    @Test
+    fun theMainSoundWinsOverADubOfAHigherBitRate() {
+        fun sound(id: String, lang: String, rate: Int, extra: String = "") =
+            "<AdaptationSet mimeType=\"audio/mp4\" lang=\"$lang\">$extra<Representation id=\"$id\" bandwidth=\"$rate\" codecs=\"mp4a.40.2\"><BaseURL>$id.mp4</BaseURL></Representation></AdaptationSet>"
+        fun role(value: String) = "<Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"$value\"/>"
+        fun chosen(vararg sounds: String): String? {
+            val text = "<MPD type=\"static\" mediaPresentationDuration=\"PT10S\"><Period><AdaptationSet mimeType=\"video/mp4\">" +
+                "<Representation id=\"v\" bandwidth=\"9\" codecs=\"avc1.4d401e\"><BaseURL>v.mp4</BaseURL></Representation></AdaptationSet>${sounds.joinToString("")}</Period></MPD>"
+            val probe = DashLoader(okhttp3.OkHttpClient()).probe(FetchedManifest(200, "https://x.example/m.mpd", text)) as StreamProbe.Success
+            return probe.info.qualities.single().audioUrl?.substringAfter("#")
+        }
+        assertEquals("rep=main", chosen(sound("dub", "fr", 300, role("dub")), sound("main", "en", 100, role("main"))))
+        assertEquals("the first language", "rep=hi", chosen(sound("lo", "en", 64), sound("hi", "en", 128), sound("de", "de", 300)))
+        assertEquals("rep=en", chosen(sound("ad", "en", 300, "<Accessibility schemeIdUri=\"urn:tva:metadata:cs:AudioPurposeCS:2007\" value=\"1\"/>"), sound("en", "en", 128)))
+    }
 }

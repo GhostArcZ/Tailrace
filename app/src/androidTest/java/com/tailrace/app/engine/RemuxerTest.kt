@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tailrace.app.engine.android.AndroidRemuxer
 import com.tailrace.app.engine.stream.GrowingFile
+import com.tailrace.app.engine.stream.TransportTail
 import com.tailrace.app.engine.stream.mux
 import com.tailrace.app.engine.stream.muxFiles
 import org.junit.Assert.assertEquals
@@ -449,5 +450,64 @@ class RemuxerTest {
         muxing.join(10_000)
         assertTrue("stopped", !muxing.isAlive)
         assertTrue("and says so: $result", result!!.isFailure || growing.isStopped)
+    }
+
+    /** [join], with the end of the last picture as a download has it. */
+    private fun joinEnded(name: String, vararg assetPaths: String): File = join(name, *assetPaths).also { file ->
+        val bytes = file.readBytes()
+        file.appendBytes(TransportTail.of(bytes, bytes)!!)
+    }
+
+    private fun pictures(file: File) = samples(file).filter { it.startsWith("video/") }
+
+    @Test
+    fun theLastPictureOfATransportStreamIsKept() {
+        val out = File(dir, "last.mp4")
+        AndroidRemuxer().muxFiles(listOf(joinEnded("last.ts", *first)), out)
+        assertEquals("pictures", 90, pictures(out).size)
+        assertPlayable(out)
+        assertBareAacFrames(out)
+    }
+
+    @Test
+    fun theLastPictureBeforeEachBreakIsKept() {
+        val out = File(dir, "last2.mp4")
+        AndroidRemuxer().mux(listOf(listOf(joinEnded("last-a.ts", *first), joinEnded("last-b.ts", *shifted))), out)
+        assertEquals("pictures", 180, pictures(out).size)
+        assertPlayable(out, seconds = 12.0)
+    }
+
+    @Test
+    fun theLastPictureIsKeptWhenCombinedWhileItGrows() =
+        assertGrowingIsTheSame("g-last", listOf(listOf(joinEnded("gl1.ts", *first), joinEnded("gl2.ts", *shifted))))
+
+    private fun soundRate(file: File): Pair<Int, Int> {
+        val e = MediaExtractor()
+        try {
+            e.setDataSource(file.path)
+            val format = (0 until e.trackCount).map(e::getTrackFormat).first { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
+            return format.getInteger(MediaFormat.KEY_SAMPLE_RATE) to format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        } finally {
+            e.release()
+        }
+    }
+
+    /** The advert first has 48 kHz stereo, the show 44.1 kHz mono: the show must not play at the wrong pitch. */
+    @Test
+    fun theSoundIsDescribedAsMostOfTheStreamHasIt() {
+        val out = File(dir, "sound.mp4")
+        AndroidRemuxer().mux(listOf(listOf(joinEnded("ad.ts", "sound/ad.ts"), joinEnded("show.ts", "sound/show.ts"))), out)
+        assertEquals(44_100 to 1, soundRate(out))
+        assertPlayable(out, seconds = 8.0)
+    }
+
+    @Test
+    fun soundThatChangesWhileItIsCombinedIsLeftForTheEnd() {
+        val inputs = listOf("sound/ad.ts", "sound/show.ts").mapIndexed { i, path -> joinEnded("grow-sound$i.ts", path) }
+        val growing = inputs.map { file -> GrowingFile(file).also { it.grew(file.length(), complete = true) } }
+        java.io.RandomAccessFile(File(dir, "grow-sound.mp4"), "rw").use { out ->
+            val made = runCatching { AndroidRemuxer().muxGrowing(listOf(growing), out.fd) }
+            assertTrue("$made", made.getOrDefault(false).not())
+        }
     }
 }

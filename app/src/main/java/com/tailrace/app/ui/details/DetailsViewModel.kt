@@ -47,8 +47,6 @@ data class ChangeLinkUiState(
     val checking: Boolean = false,
     val checks: List<LinkCheck> = emptyList(),
     val error: ChangeLinkError? = null,
-    /** Whether the download was running before the sheet paused it. */
-    val wasRunning: Boolean = false,
     /** The new link's probe; its validators replace the old ones on update. */
     val probe: ProbeResult? = null,
 ) {
@@ -310,7 +308,7 @@ class DetailsViewModel @AssistedInject constructor(
             is DetailsEvent.RemoveWebSeed -> launch { repository.removeWebSeed(id, event.seedId) }
             is DetailsEvent.RetryWebSeed -> launch { repository.retryWebSeed(id, event.seedId) }
             DetailsEvent.OpenChangeLink -> openChangeLink()
-            DetailsEvent.DismissChangeLink -> dismissChangeLink(resume = true)
+            DetailsEvent.DismissChangeLink -> dismissChangeLink()
             is DetailsEvent.NewLinkChanged -> checkNewLink(event.link)
             is DetailsEvent.ApplyChangeLink -> applyChangeLink(event.restart)
         }
@@ -352,17 +350,13 @@ class DetailsViewModel @AssistedInject constructor(
     }
 
     private fun openChangeLink() {
-        val download = current ?: return
-        val running = download.status == DownloadStatus.DOWNLOADING || download.status == DownloadStatus.CONNECTING
-        changeLink.value = ChangeLinkUiState(wasRunning = running)
-        if (running) launch { repository.pause(id) }
+        // It goes on meanwhile: the new link is compared with its size and version, which don't change as it runs.
+        if (current != null) changeLink.value = ChangeLinkUiState()
     }
 
-    private fun dismissChangeLink(resume: Boolean) {
-        val sheet = changeLink.value ?: return
+    private fun dismissChangeLink() {
         probeJob?.cancel()
         changeLink.value = null
-        if (resume && sheet.wasRunning) launch { repository.resume(id) }
     }
 
     private fun checkNewLink(link: String) {
@@ -420,7 +414,7 @@ class DetailsViewModel @AssistedInject constructor(
     /** A link typed or pasted: the file it names is picked when the torrent has one by that name, then it is checked. */
     private fun webLinkChanged(link: String) {
         val files = current?.torrent?.files.orEmpty()
-        val name = runCatching { java.net.URLDecoder.decode(link.trim().substringBefore('?').substringAfterLast('/'), "UTF-8") }.getOrNull()
+        val name = com.tailrace.app.domain.model.Links.decodeSegment(link.trim().substringBefore('?').substringBefore('#').substringAfterLast('/'))
         val named = files.firstOrNull { name != null && it.name.equals(name, ignoreCase = true) }
         // A folder ("…/" or the torrent's own name): all files.
         val root = current?.torrent?.rootFolder
@@ -447,6 +441,10 @@ class DetailsViewModel @AssistedInject constructor(
             val url = com.tailrace.app.domain.model.Links.normalize(link)
             if (url == null) {
                 webLink.update { it?.copy(check = WebLinkCheck.Problem(com.tailrace.app.domain.model.WebSeedProblem.UNREACHABLE)) }
+                return@launch
+            }
+            if (!repository.webSourcesAllowed()) {
+                webLink.update { it?.copy(check = WebLinkCheck.NeedsVpn) }
                 return@launch
             }
             webLink.update { it?.copy(check = WebLinkCheck.Checking) }
@@ -481,6 +479,10 @@ class DetailsViewModel @AssistedInject constructor(
                 webLink.update { it?.copy(check = WebLinkCheck.Problem(com.tailrace.app.domain.model.WebSeedProblem.UNREACHABLE)) }
                 return@launch
             }
+            if (!repository.webSourcesAllowed()) {
+                webLink.update { it?.copy(check = WebLinkCheck.NeedsVpn) }
+                return@launch
+            }
             webLink.update { it?.copy(check = WebLinkCheck.Checking) }
             val base = normalized.substringBefore('?').let { if (it.endsWith("/")) it else "$it/" }
             val path = file.path.split('/').joinToString("/", transform = ::urlSegment)
@@ -493,7 +495,7 @@ class DetailsViewModel @AssistedInject constructor(
                 }
                 return outcome.result.resumable
             }
-            val lastSegment = runCatching { java.net.URLDecoder.decode(base.trimEnd('/').substringAfterLast('/'), "UTF-8") }.getOrNull()
+            val lastSegment = com.tailrace.app.domain.model.Links.decodeSegment(base.trimEnd('/').substringAfterLast('/'))
             val check = when {
                 // The folder holding the torrent's: libtorrent's own web seed.
                 works(base + urlSegment(root) + "/" + path) -> WebLinkCheck.Ok(file.sizeBytes, mirror = base, checked = file.name)

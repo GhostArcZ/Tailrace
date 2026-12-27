@@ -427,7 +427,8 @@ class BrowserRelay internal constructor(
                 if (head.leftover.isNotEmpty()) writeAll(remote, head.leftover)
                 val upstreamSender = Thread({
                     runCatching { copyBlocking(client, remote) }
-                    runCatching { remote.shutdownOutput() }
+                    // It ends when the page's side is closed: nobody waits for the answer any more.
+                    runCatching { remote.close() }
                 }, "browser-relay-chunked-up").apply {
                     isDaemon = true
                     start()
@@ -445,14 +446,19 @@ class BrowserRelay internal constructor(
 
             // Send fixed-length body (if any) before waiting for upstream response so servers don't deadlock.
             val remainingClient = forwardFixedBody(client, remote, head.leftover, contentLength)
-            val respHead = readAndRelayResponseHead(client, remote, way) ?: run {
+            // Until the server answers, however long that takes; not once the page is gone, or a server
+            // that never does would keep this thread, and enough of them every page's.
+            val early = ByteArrayOutputStream().apply { write(remainingClient) }
+            remote.socket().soTimeout = CLIENT_CHECK_MS
+            val respHead = readAndRelayResponseHead(client, remote, way, whileWaiting = { takeWhatCame(client, early) }) ?: run {
                 endChannel(remote)
                 return false
             }
+            remote.socket().soTimeout = 0
             handOver(
                 client = client,
                 remote = remote,
-                initialClientToRemote = remainingClient,
+                initialClientToRemote = early.toByteArray(),
                 initialRemoteToClient = respHead.leftover,
             )
             return true
@@ -468,10 +474,10 @@ class BrowserRelay internal constructor(
      * upstream 407 challenge into 502 Bad Gateway, writes the sanitized response head to [client],
      * and returns the final [ParsedHead] (carrying any leftover response body bytes).
      */
-    private fun readAndRelayResponseHead(client: SocketChannel, remote: SocketChannel, way: Upstream): ParsedHead? {
+    private fun readAndRelayResponseHead(client: SocketChannel, remote: SocketChannel, way: Upstream, whileWaiting: (() -> Unit)? = null): ParsedHead? {
         var carry = ByteArray(0)
         while (true) {
-            val response = readHead(remote, carry) ?: run {
+            val response = readHead(remote, carry, whileWaiting) ?: run {
                 reply(client, "502 Bad Gateway", close = true)
                 return null
             }
@@ -574,7 +580,25 @@ class BrowserRelay internal constructor(
 
     internal data class ParsedHead(val lines: List<String>, val leftover: ByteArray)
 
-    private fun readHead(channel: SocketChannel, preloaded: ByteArray = ByteArray(0)): ParsedHead? {
+    /** What [client] sent meanwhile goes to [into], without waiting for more. Throws when it is closed. */
+    private fun takeWhatCame(client: SocketChannel, into: ByteArrayOutputStream) {
+        val buf = ByteBuffer.allocate(HEAD_CHUNK)
+        client.configureBlocking(false)
+        try {
+            while (into.size() < MAX_HEAD) {
+                buf.clear()
+                val n = client.read(buf)
+                if (n < 0) throw IOException("The page is gone")
+                if (n == 0) return
+                into.write(buf.array(), 0, n)
+            }
+        } finally {
+            client.configureBlocking(true)
+        }
+    }
+
+    /** [whileWaiting]: called each time the read timeout passes with nothing read, instead of giving up. */
+    private fun readHead(channel: SocketChannel, preloaded: ByteArray = ByteArray(0), whileWaiting: (() -> Unit)? = null): ParsedHead? {
         val bytes = ByteArrayOutputStream()
         if (preloaded.isNotEmpty()) {
             bytes.write(preloaded)
@@ -585,7 +609,12 @@ class BrowserRelay internal constructor(
         val chunk = ByteBuffer.allocate(HEAD_CHUNK)
         while (bytes.size() < MAX_HEAD) {
             chunk.clear()
-            val n = readSome(channel, chunk)
+            val n = try {
+                readSome(channel, chunk)
+            } catch (e: java.net.SocketTimeoutException) {
+                (whileWaiting ?: throw e)()
+                continue
+            }
             if (n < 0) return null
             if (n == 0) continue
             bytes.write(chunk.array(), 0, n)
@@ -641,6 +670,9 @@ class BrowserRelay internal constructor(
         const val MAX_HEAD = 64 * 1024
         const val CONNECT_MS = 20_000
         const val HANDSHAKE_MS = 20_000
+
+        /** How often it is looked whether the page still waits for a server that hasn't answered. */
+        const val CLIENT_CHECK_MS = 1_000
         const val MAX_HANDSHAKES = 64
         const val QUEUED_HANDSHAKES = 128
 

@@ -14,6 +14,9 @@ data class Duplicate(val kind: DuplicateKind, val download: Download)
 
 /** Finds a download the new one would repeat. */
 object DuplicateCheck {
+    /** What a link to the answer of a form carries as its fragment, before the form's own id. */
+    const val FORM_MARK = "tailrace-form="
+
     /**
      * The download that [url] / [fileName] repeat, or null. A link match wins over a name match.
      * Of several, one that isn't finished wins (it is still in the way), then the newest.
@@ -50,15 +53,29 @@ object DuplicateCheck {
 
     private fun placeOf(url: String): String? = url.toHttpUrlOrNull()?.let { "${it.host}${it.encodedPath}" }
 
+    /** The links and torrents among [downloads], made ready once to look many up in. */
+    class Added(downloads: List<Download>) {
+        private val links = downloads.mapNotNullTo(HashSet()) { linkKey(it.url) }
+        private val torrents = downloads.filter { it.isTorrent }.mapNotNullTo(HashSet()) { (it.torrent?.infoHash ?: MagnetLinks.infoHash(it.url))?.lowercase() }
+
+        fun hasLink(url: String): Boolean = linkKey(url)?.let { it in links } == true
+
+        fun hasTorrent(infoHash: String): Boolean = infoHash.lowercase() in torrents
+    }
+
     /** Whether one of [downloads] is the torrent [infoHash] names: added twice, the two would fight over its files. */
     fun hasTorrent(downloads: List<Download>, infoHash: String): Boolean = downloads.any { d ->
         d.isTorrent && (d.torrent?.infoHash ?: MagnetLinks.infoHash(d.url)).equals(infoHash, ignoreCase = true)
     }
 
-    /** The link without its #fragment (or normalized magnet info-hash). Null if it isn't a link. */
+    /**
+     * The link without its #fragment (or normalized magnet info-hash). Null if it isn't a link. A form's
+     * mark stays: the same address asked with other fields filled in is another file.
+     */
     private fun linkKey(url: String): String? {
         val trimmed = url.trim()
         MagnetLinks.infoHash(trimmed)?.let { return "magnet:$it" }
-        return trimmed.toHttpUrlOrNull()?.newBuilder()?.fragment(null)?.build()?.toString()
+        val link = trimmed.toHttpUrlOrNull() ?: return null
+        return link.newBuilder().fragment(link.fragment?.takeIf { it.startsWith(FORM_MARK) }).build().toString()
     }
 }

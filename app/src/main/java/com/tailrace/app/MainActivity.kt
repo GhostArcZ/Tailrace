@@ -117,12 +117,15 @@ class MainActivity : ComponentActivity() {
      * from its icon brings the task back and hands that old intent over again, and a magnet link
      * or a shared link added days ago would open its sheet once more. So the last one handled is
      * kept, with its task: the same link opened again later comes in a new task, or as a new intent.
+     * An app that opens this screen in its own task has it on top of its own ones, in the same task
+     * each time: there it is always a new request.
      */
     private fun firstTimeInThisTask(intent: Intent): Boolean {
-        if (intent.action == Intent.ACTION_MAIN && intent.data == null && intent.extras == null) return true
+        if (intent.action == Intent.ACTION_MAIN && intent.data == null && intent.text() == null && intent.downloadId() == null) return true
+        if (!isTaskRoot) return true
         // What it carries, not its flags: the system adds some when it brings the task back.
-        @Suppress("DEPRECATION")
-        val extras = intent.extras?.let { b -> b.keySet().sorted().joinToString(",") { "$it=${b.get(it)}" } }.orEmpty()
+        // Only the extras used here are read: another app's may be of a class this one doesn't have.
+        val extras = listOf(intent.text(), intent.downloadId())
         val key = listOf(taskId, intent.action, intent.dataString, intent.type, extras).joinToString("|").hashCode().toString()
         val prefs = getSharedPreferences(LAUNCH_PREFS, MODE_PRIVATE)
         if (prefs.getString(LAST_HANDLED, null) == key) return false
@@ -148,7 +151,10 @@ class MainActivity : ComponentActivity() {
         if (intent.action == ACTION_CONFIRM_CANCEL) confirmCancelId = id else openDownloadId = id
     }
 
-    private fun Intent.downloadId(): Long? = getLongExtra(EXTRA_DOWNLOAD_ID, -1).takeIf { it >= 0 }
+    // Before Android 13 reading one extra reads them all, and one of a class this app doesn't have throws.
+    private fun Intent.downloadId(): Long? = runCatching { getLongExtra(EXTRA_DOWNLOAD_ID, -1) }.getOrNull()?.takeIf { it >= 0 }
+
+    private fun Intent.text(): String? = runCatching { getStringExtra(Intent.EXTRA_TEXT) }.getOrNull()
 
     /** The link inside shared text; the whole text if it has no link (the sheet then explains) or several. */
     private fun Intent.sharedText(): String? {
@@ -161,7 +167,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (action != Intent.ACTION_SEND || type?.startsWith("text/plain", ignoreCase = true) != true) return null
-        val text = getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val text = text()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         // Several links stay together, for the sheet that downloads them all.
         return Links.allLinksIn(text).singleOrNull() ?: text
     }

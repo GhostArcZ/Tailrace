@@ -1,5 +1,6 @@
 package com.tailrace.app.ui.browser
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
 
 /** The rules of the Browser's tabs, apart from WebViews so they can be tested as plain code. */
@@ -57,6 +58,31 @@ internal object TabPolicy {
 
     /** The tabs as saved for after process death: their addresses and titles, and which was shown (-1: the start screen). */
     data class Saved(val urls: List<String>, val titles: List<String?>, val current: Int)
+
+    /**
+     * [urls] as they are saved. The system takes about a megabyte from the whole app when it leaves
+     * the screen and ends it for more, and a page can give itself an address of any length: a long
+     * one loses its fragment, else all but its site, as do the rest once [MAX_SAVED] is used up.
+     */
+    fun urlsToSave(urls: List<String>): List<String> {
+        var left = MAX_SAVED
+        return urls.map { url ->
+            val whole = url.takeIf { it.length <= MAX_URL } ?: url.substringBefore('#').takeIf { it.length <= MAX_URL }
+            val kept = whole?.takeIf { it.length <= left } ?: siteOf(url)
+            left = (left - kept.length).coerceAtLeast(0)
+            kept
+        }
+    }
+
+    fun titleToSave(title: String?): String = title.orEmpty().take(MAX_TITLE)
+
+    private fun siteOf(url: String): String =
+        url.take(MAX_URL).toHttpUrlOrNull()?.newBuilder("/")?.build()?.toString()?.takeIf { it.length <= MAX_SITE }.orEmpty()
+
+    private const val MAX_URL = 8_000
+    private const val MAX_SITE = 300
+    private const val MAX_TITLE = 100
+    private const val MAX_SAVED = 100_000
 
     /** Reads back what [Saved] was stored as; anything that doesn't fit together is no tabs. */
     fun restore(urls: List<String>?, titles: List<String>?, current: Int?): Saved {

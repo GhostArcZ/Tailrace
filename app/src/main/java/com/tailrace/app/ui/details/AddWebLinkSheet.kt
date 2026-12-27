@@ -4,11 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -23,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,12 +56,16 @@ import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.ShapeTokens
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.extendedColors
+import com.tailrace.app.ui.theme.groupPosition
 
 /** What the check of a typed web link found. */
 sealed interface WebLinkCheck {
     data object None : WebLinkCheck
 
     data object Checking : WebLinkCheck
+
+    /** Not asked: torrents may only connect over a VPN, and there is none. */
+    data object NeedsVpn : WebLinkCheck
 
     /**
      * The same size as the file, and the server sends parts of it. For all files: [mirror] is the
@@ -153,6 +162,11 @@ internal fun AddWebLinkContent(
                 AppLoadingIndicator(Modifier.size(Dimens.IconLarge))
                 Text(stringResource(R.string.checking_link), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            WebLinkCheck.NeedsVpn -> InfoBanner(
+                icon = R.drawable.ic_vpn_lock,
+                text = stringResource(R.string.web_seed_needs_vpn),
+                colors = MaterialTheme.extendedColors.warn,
+            )
             is WebLinkCheck.Ok -> InfoBanner(
                 icon = R.drawable.ic_check,
                 text = if (check.checked != null) {
@@ -230,6 +244,11 @@ private fun FilePicker(files: List<TorrentFile>, selected: Int, onFile: (Int) ->
                     Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            // A menu makes every one of its rows at once: a torrent of thousands of files gets a list instead.
+            if (files.size > MENU_FILES) {
+                if (open) FileChooser(files, selected, canAll, onFile = { open = false; onFile(it) }, onDismiss = { open = false })
+                return@Box
+            }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = MaterialTheme.shapes.large) {
                 if (canAll) {
                     DropdownMenuItem(
@@ -274,4 +293,86 @@ private fun FilePicker(files: List<TorrentFile>, selected: Int, onFile: (Int) ->
             }
         }
     }
+}
+
+/** More files than this are picked from a list that can be searched. */
+private const val MENU_FILES = 20
+
+@Composable
+private fun FileChooser(files: List<TorrentFile>, selected: Int, canAll: Boolean, onFile: (Int) -> Unit, onDismiss: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = remember(files, query) { filesNamed(files, query) }
+    // Opens at the file picked now.
+    val list = rememberLazyListState(files.indexOfFirst { it.index == selected }.coerceAtLeast(0))
+    AdaptiveSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(start = Spacing.xl, end = Spacing.xl), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+            Text(
+                stringResource(R.string.web_seed_file),
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+                modifier = Modifier.padding(horizontal = Spacing.xs).semantics { heading() },
+            )
+            LabeledField(
+                value = query,
+                onValueChange = { query = it },
+                label = stringResource(R.string.torrent_files_search),
+                leadingIcon = R.drawable.ic_search,
+                keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.Search,
+            )
+            if (shown.isEmpty()) {
+                Text(
+                    stringResource(R.string.torrent_files_search_none, query.trim()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.l),
+                )
+            }
+            LazyColumn(
+                state = list,
+                modifier = Modifier.weight(1f, fill = false),
+                contentPadding = PaddingValues(bottom = Spacing.xxl),
+                verticalArrangement = Arrangement.spacedBy(Dimens.GroupGap),
+            ) {
+                val all = if (canAll && query.isBlank()) 1 else 0
+                if (all == 1) {
+                    item(key = WebSeed.ALL_FILES) {
+                        ChooserRow(
+                            GroupPosition.First, stringResource(R.string.web_seed_all_files), stringResource(R.string.web_seed_all_files_hint),
+                            selected == WebSeed.ALL_FILES, onClick = { onFile(WebSeed.ALL_FILES) },
+                        )
+                    }
+                }
+                itemsIndexed(shown, key = { _, f -> f.index }) { i, f ->
+                    ChooserRow(
+                        groupPosition(i + all, shown.size + all), f.name,
+                        listOfNotNull(f.folder.takeIf { it.isNotEmpty() }, bytesText(f.sizeBytes)).joinToString(" · "),
+                        f.index == selected, onClick = { onFile(f.index) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChooserRow(position: GroupPosition, title: String, detail: String, picked: Boolean, onClick: () -> Unit) {
+    GroupedItem(position = position, onClick = onClick, selected = picked) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.l, vertical = Spacing.m),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+            if (picked) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+/** The files with every word of [query] somewhere in their path. */
+internal fun filesNamed(files: List<TorrentFile>, query: String): List<TorrentFile> {
+    val words = query.trim().split(' ').filter { it.isNotEmpty() }
+    return if (words.isEmpty()) files else files.filter { f -> words.all { f.path.contains(it, ignoreCase = true) } }
 }

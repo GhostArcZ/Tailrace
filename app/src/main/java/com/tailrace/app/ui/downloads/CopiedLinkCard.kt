@@ -35,6 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.edit
 import com.tailrace.app.R
+import com.tailrace.app.ui.components.MessageAndButtons
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
@@ -95,6 +96,9 @@ internal fun rememberCopiedLink(onLink: (String) -> Unit): CopiedLink? {
 private const val PREFS = "copied_link"
 private const val DONE_WITH = "done_with"
 private const val LOOKS = 3
+
+/** The buttons may take this much of the card before they go under its words. */
+private const val BUTTONS_SHARE = 0.65f
 private const val LOOK_AGAIN_MS = 600L
 
 /** "Copied link", with the button that downloads it. */
@@ -117,20 +121,21 @@ internal fun CopiedLinkCard(link: CopiedLink?, modifier: Modifier = Modifier) {
             contentColor = scheme.onSecondaryContainer,
             modifier = Modifier.padding(horizontal = Dimens.ScreenGutter).padding(top = Spacing.m),
         ) {
-            Row(
+            MessageAndButtons(
                 modifier = Modifier.fillMaxWidth().padding(start = Spacing.l, end = Spacing.s, top = Spacing.s, bottom = Spacing.s),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                share = BUTTONS_SHARE,
+                message = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                        Icon(painterResource(R.drawable.ic_link), contentDescription = null)
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.copied_link), style = MaterialTheme.typography.titleSmallEmphasized)
+                            Text(stringResource(R.string.copied_link_body), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
             ) {
-                Icon(painterResource(R.drawable.ic_link), contentDescription = null)
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.copied_link), style = MaterialTheme.typography.titleSmallEmphasized)
-                    Text(stringResource(R.string.copied_link_body), style = MaterialTheme.typography.bodySmall)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = shown.onDismiss) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.copied_link_dismiss)) }
-                    Button(onClick = shown.onDownload) { Text(stringResource(R.string.copied_link_download), maxLines = 1, softWrap = false) }
-                }
+                IconButton(onClick = shown.onDismiss) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.copied_link_dismiss)) }
+                Button(onClick = shown.onDownload) { Text(stringResource(R.string.copied_link_download), maxLines = 1, softWrap = false) }
             }
         }
     }

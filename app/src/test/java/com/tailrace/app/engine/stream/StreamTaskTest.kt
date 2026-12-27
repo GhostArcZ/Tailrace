@@ -88,7 +88,10 @@ class StreamTaskTest {
 
     private fun segs(dir: String, vararg names: String) = names.map { HlsFixtures.bytes("$dir/$it") }
 
-    private fun concat(parts: List<ByteArray>) = parts.fold(ByteArray(0)) { a, b -> a + b }
+    /** Joined so far; [concat] is the finished file. */
+    private fun partly(parts: List<ByteArray>) = parts.fold(ByteArray(0)) { a, b -> a + b }
+
+    private fun concat(parts: List<ByteArray>) = HlsFixtures.ended(partly(parts))
 
     @Test
     fun subtitlesWhoseAddressDoesntSayPlaylistAreStillJoinedFromTheirPieces() = runBlocking {
@@ -503,7 +506,7 @@ class StreamTaskTest {
     fun aResumeDoesntFetchThePartsAlreadyJoined() = runBlocking {
         hls.mount("/ts", "ts", listOf("media.m3u8", "seg0.ts", "seg1.ts", "seg2.ts"))
         val id = newStream("/ts/media.m3u8")
-        val joined = concat(segs("ts", "seg0.ts", "seg1.ts"))
+        val joined = partly(segs("ts", "seg0.ts", "seg1.ts"))
         // Two parts joined (and deleted), the third not fetched yet.
         leftBehind(id, "TRANSPORT_STREAM 0 3", "t0.joined" to "2 ${joined.size}".toByteArray(), "t0-g0.join.tmp" to joined)
         val remux = RecordingRemuxer()
@@ -517,7 +520,7 @@ class StreamTaskTest {
     @Test
     fun bytesAppendedAfterTheLastRecordAreCutOff() = runBlocking {
         val id = newStream("/ts/media.m3u8")
-        val joined = concat(segs("ts", "seg0.ts", "seg1.ts"))
+        val joined = partly(segs("ts", "seg0.ts", "seg1.ts"))
         // The app stopped after appending more, before it could say so.
         leftBehind(
             id, "TRANSPORT_STREAM 0 3",
@@ -673,7 +676,7 @@ class StreamTaskTest {
         assertEquals(listOf(2), remux.fileCounts.single())
         val (a, b) = remux.files.single().single()
         assertArrayEquals(concat(segs("ts", "seg0.ts", "seg1.ts")), a)
-        assertArrayEquals(HlsFixtures.bytes("ts/seg2.ts"), b)
+        assertArrayEquals(concat(segs("ts", "seg2.ts")), b)
     }
 
     @Test
@@ -822,5 +825,43 @@ class StreamTaskTest {
 
         assertEquals(listOf("/s/track.vtt?lang=en&t=B"), hls.urls.filter { it.startsWith("/s/track.vtt") })
         assertTrue(File(files.streamDir(id), StreamTask.SUBTITLES_FILE).readText().contains("Hello"))
+    }
+
+    @Test
+    fun bareSoundIsJoinedWithoutTheTagsBetweenItsParts() = runBlocking {
+        val frames = List(3) { i -> ByteArray(500) { (i * 50 + it % 50).toByte() } }
+        val tag = PackedAudioTest.tagged(900_000)
+        frames.forEachIndexed { i, f -> hls.put("/aac/s$i.aac", tag + f) }
+        hls.put("/aac/media.m3u8", "#EXTM3U\n#EXT-X-TARGETDURATION:4\n" + (0..2).joinToString("") { "#EXTINF:4,\ns$it.aac\n" } + "#EXT-X-ENDLIST\n")
+        val remuxer = RecordingRemuxer()
+        val id = newStream("/aac/media.m3u8")
+
+        task(id, remuxer).run()
+
+        // The first one stays: it says when the sound starts.
+        assertArrayEquals(tag + concat(frames), files.partFile(id).readBytes())
+    }
+
+    @Test
+    fun aLastSliverThatIsNotThereIsLeftOut() = runBlocking {
+        fun mpd(seconds: String) = """<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="$seconds"><Period>
+            <AdaptationSet mimeType="video/mp4"><SegmentTemplate media="s-${'$'}Number${'$'}.m4s" timescale="1" duration="4"/>
+            <Representation id="v" bandwidth="1000" width="640" height="360" codecs="avc1.4d401e"/></AdaptationSet></Period></MPD>"""
+        val parts = (1..2).map { n -> ByteArray(300) { n.toByte() }.also { hls.put("/dash/s-$n.m4s", it) } }
+        hls.put("/dash/a.mpd", mpd("PT8.1S"))
+        val video = (StreamLoader(client).probe(url("/dash/a.mpd"), null) as StreamProbe.Success).info.qualities.first().videoUrl
+        val id = newStream("/dash/a.mpd")
+        store.update(id) { it.copy(streamVideoUrl = video) }
+
+        task(id, RecordingRemuxer()).run()
+        assertArrayEquals(concat(parts), files.partFile(id).readBytes())
+
+        // Most of a segment missing is a part missing.
+        hls.put("/dash/b.mpd", mpd("PT11S"))
+        val other = (StreamLoader(client).probe(url("/dash/b.mpd"), null) as StreamProbe.Success).info.qualities.first().videoUrl
+        val failing = newStream("/dash/b.mpd")
+        store.update(failing) { it.copy(streamVideoUrl = other) }
+        val failure = runCatching { task(failing, RecordingRemuxer()).run() }.exceptionOrNull()
+        assertEquals(DownloadError.NOT_FOUND, (failure as TransferException).error)
     }
 }

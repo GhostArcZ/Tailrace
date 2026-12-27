@@ -32,12 +32,24 @@ data class ProxySettings(
 
     fun appliesToTorrentPeers(): Boolean = appliesToTorrents() && forTorrentPeers
 
+    /** Whether this stands in for a saved setting that couldn't be read (see [Unreadable]). */
+    val unreadable: Boolean get() = this == Unreadable
+
+    /** Without what signs in to the proxy: this may end up in a log. */
+    override fun toString(): String = "ProxySettings($type, on=$active)"
+
     /** "socks5 · 10.0.0.2:1080" for the settings row. */
     val address: String get() = if (host.contains(':') && !host.startsWith('[')) "[$host]:$port" else "$host:$port"
 
     companion object {
         const val DEFAULT_HTTP_PORT = 8080
         const val DEFAULT_SOCKS_PORT = 1080
+
+        /**
+         * Used while the saved setting can't be read: a proxy nothing listens at, for everything. What
+         * is not known to be allowed out directly stays in, until it is read or set again.
+         */
+        val Unreadable = ProxySettings(type = ProxyType.HTTP, host = "127.0.0.1", port = 1)
 
         /** A host name or an IPv4/IPv6 address, without a scheme, a path or spaces. */
         fun isValidHost(host: String): Boolean {

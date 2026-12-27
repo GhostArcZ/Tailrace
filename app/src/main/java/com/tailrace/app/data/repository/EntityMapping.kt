@@ -53,6 +53,7 @@ fun DownloadEntity.toDomain(
     createdAt = Instant.ofEpochMilli(createdAt),
     startedAt = startedAt?.let(Instant::ofEpochMilli),
     completedAt = completedAt?.let(Instant::ofEpochMilli),
+    activeMs = activeMs,
     scheduledAt = scheduledAt?.let(Instant::ofEpochMilli),
     savedTo = savedPath(folder, finalPath, partLocation),
     wifiOnly = wifiOnly,

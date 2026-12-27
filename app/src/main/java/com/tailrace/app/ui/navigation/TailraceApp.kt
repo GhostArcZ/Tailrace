@@ -2,6 +2,7 @@ package com.tailrace.app.ui.navigation
 
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.navigation.NavController
 import kotlinx.coroutines.flow.first
 import com.tailrace.app.domain.model.Links
 import com.tailrace.app.ui.newdownload.BatchDownloadSheet
@@ -184,7 +185,11 @@ fun TailraceApp(
     var newDownloadOpen by rememberSaveable { mutableStateOf(false) }
     var prefill by rememberSaveable { mutableStateOf<String?>(null) }
     var prefillSession by rememberSaveable { mutableStateOf<BrowserSession?>(null) }
-    var prefillStarts by rememberSaveable { mutableStateOf(false) }
+    // Not saved: with the process gone, a link that was to start by itself may have, so it is asked about.
+    // (A rotation keeps it in the sheet's ViewModel.)
+    var prefillStarts by remember { mutableStateOf(false) }
+    // Counts the times New download was asked for: the same link shared again is checked again.
+    var asked by rememberSaveable { mutableStateOf(0) }
     // Several links at once (shared or pasted together): the sheet that downloads them all.
     // One link a line (a link has no line break): plain text survives the activity being rebuilt.
     var batchLinks by rememberSaveable { mutableStateOf<String?>(null) }
@@ -212,6 +217,7 @@ fun TailraceApp(
         prefillStarts = start
         prefill = link
         prefillSession = session
+        asked++
         newDownloadOpen = true
     }
 
@@ -432,6 +438,7 @@ fun TailraceApp(
             initialLink = prefill,
             browserSession = prefillSession,
             startWhenReady = prefillStarts,
+            asked = asked,
             onDismiss = {
                 newDownloadOpen = false
                 prefill = null
@@ -655,7 +662,7 @@ private fun AppNavHost(
             BackGestureSurface(entry, backGesture, currentEntry) {
                 DetailsScreenRoute(
                     id = entry.toRoute<DetailsRoute>().id,
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.back(entry) },
                     onFileLeftOnDevice = { files.reportLeftOnDevice(resources.getString(R.string.file_left_single, it)) },
                 )
             }
@@ -663,7 +670,7 @@ private fun AppNavHost(
         composable<SettingsRoute> { entry ->
             BackGestureSurface(entry, backGesture, currentEntry) {
                 SettingsScreenRoute(
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.back(entry) },
                     onOpenPage = { page, sought -> navController.navigate(SettingsPageRoute(page.name, sought ?: -1)) { launchSingleTop = true } },
                 )
             }
@@ -672,7 +679,7 @@ private fun AppNavHost(
             val route = entry.toRoute<SettingsPageRoute>()
             BackGestureSurface(entry, backGesture, currentEntry) {
                 SettingsScreenRoute(
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.back(entry) },
                     onOpenStats = { navController.navigate(StatsRoute) },
                     page = SettingsPage.valueOf(route.page),
                     sought = SearchableSettings.getOrNull(route.sought)?.let { stringResource(it.title) },
@@ -681,10 +688,18 @@ private fun AppNavHost(
         }
         composable<StatsRoute> { entry ->
             BackGestureSurface(entry, backGesture, currentEntry) {
-                com.tailrace.app.ui.stats.StatsRoute(onBack = { navController.popBackStack() })
+                com.tailrace.app.ui.stats.StatsRoute(onBack = { navController.back(entry) })
             }
         }
     }
+}
+
+/**
+ * Leaves [from], once: a second quick tap on its arrow, while it is already on its way out, would
+ * take the screen under it away too and leave nothing.
+ */
+internal fun NavController.back(from: NavBackStackEntry) {
+    if (currentBackStackEntry?.id == from.id) popBackStack()
 }
 
 /** The main screen this is, null for one opened from a main screen (Settings, Details). */

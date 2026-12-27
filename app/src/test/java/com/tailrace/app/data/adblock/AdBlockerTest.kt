@@ -136,4 +136,23 @@ class AdBlockerTest {
         assertFalse(AdBlockServers.isValid("https://dns example.com/"))
         assertFalse(AdBlockServers.isValid("dns.adguard-dns.com"))
     }
+
+    @Test
+    fun severalHostsWithoutAnAnswerAndNoOtherWaitsForTheServer() {
+        blocker.configure(true, AdBlockServers.DEFAULT)
+        down = true
+        repeat(3) { blocker.blocks("https://site$it.example.org/") }
+        assertEquals(3, asked.get())
+        repeat(20) { assertFalse(blocker.blocks("https://other$it.example.org/")) }
+        assertEquals("taken to be down", 3, asked.get())
+        // After a while one asks, the others go on at once.
+        now += 30_000
+        blocker.blocks("https://a.example.org/")
+        blocker.blocks("https://b.example.org/")
+        assertEquals(4, asked.get())
+        down = false
+        now += 30_000
+        blocker.blocks("https://c.example.org/")
+        assertTrue("it answers again", blocker.blocks("https://ads.example.com/a.js"))
+    }
 }

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 /** What a torrent holds, read from a `.torrent` file or sent by peers for a magnet link. */
 data class TorrentMeta(
     val name: String,
+    /** What names it: its v1 hash, as magnet links and trackers do; of a v2-only torrent, its whole v2 one. */
     val infoHash: String,
     val files: List<TorrentFile>,
     val pieceSize: Long,
@@ -23,7 +24,12 @@ data class TorrentMeta(
      */
     val root: String = name,
     val rootIsFolder: Boolean = files.size > 1,
+    /** What libtorrent calls it by: [infoHash], or for a torrent with a v2 hash the first 20 bytes of that. */
+    val sessionHash: String = infoHash,
 ) {
+    /** libtorrent's file of pieces shared with skipped files, beside the torrent's own. */
+    val partsFile: String get() = ".$sessionHash.parts"
+
     val totalBytes: Long get() = files.sumOf { it.sizeBytes }
 
     /** Where file [f] is, relative to the folder the torrent is saved in. */
@@ -36,7 +42,7 @@ data class TorrentMeta(
     fun locationIn(content: String, f: TorrentFile): String = if (rootIsFolder) java.io.File(content, f.path).absolutePath else content
 
     /** Every file of the torrent relative to the folder it is saved in, and libtorrent's part file (pieces of skipped files). */
-    fun allOnDisk(): List<String> = files.map(::onDisk) + ".$infoHash.parts"
+    fun allOnDisk(): List<String> = files.map(::onDisk) + partsFile
 
     override fun equals(other: Any?): Boolean = other is TorrentMeta && other.infoHash == infoHash && other.files == files
 

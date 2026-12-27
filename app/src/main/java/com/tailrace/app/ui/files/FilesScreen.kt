@@ -1,5 +1,8 @@
 package com.tailrace.app.ui.files
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import com.tailrace.app.ui.components.ListCacheWindow
 import com.tailrace.app.ui.components.AppLoadingIndicator
 import com.tailrace.app.ui.components.rememberBatchDeleteHandler
@@ -45,6 +48,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -443,36 +447,38 @@ private fun FilesSearch(
     )
     ExpandedFullScreenSearchBar(state = searchBarState, inputField = inputField) {
         val query = textFieldState.text.toString().trim()
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(Dimens.ScreenGutter),
+        if (query.isNotEmpty() && results.isEmpty()) {
+            Text(
+                stringResource(R.string.files_no_results, query),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(Dimens.ScreenGutter + Spacing.l),
+            )
+        }
+        // Only the rows on screen are made: one letter can match a thousand files.
+        val shown = if (query.isEmpty()) emptyList() else results
+        val rowActions = actions.copy(
+            onDetails = { id ->
+                scope.launch { searchBarState.animateToCollapsed() }
+                actions.onDetails(id)
+            },
+            onSelect = { id ->
+                scope.launch { searchBarState.animateToCollapsed() }
+                actions.onSelect(id)
+            },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = Dimens.ScreenGutter,
+                top = Dimens.ScreenGutter,
+                end = Dimens.ScreenGutter,
+                bottom = Dimens.ScreenGutter + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(Dimens.GroupGap),
         ) {
-            when {
-                query.isEmpty() -> Unit
-                results.isEmpty() -> Text(
-                    stringResource(R.string.files_no_results, query),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(Spacing.l),
-                )
-                else -> results.forEachIndexed { index, file ->
-                    RecentFileRow(
-                        file = file,
-                        position = groupPosition(index, results.size),
-                        actions = actions.copy(
-                            onDetails = { id ->
-                                scope.launch { searchBarState.animateToCollapsed() }
-                                actions.onDetails(id)
-                            },
-                            onSelect = { id ->
-                                scope.launch { searchBarState.animateToCollapsed() }
-                                actions.onSelect(id)
-                            },
-                        ),
-                        modifier = Modifier.padding(bottom = Dimens.GroupGap),
-                    )
-                }
+            itemsIndexed(shown) { index, file ->
+                RecentFileRow(file = file, position = groupPosition(index, shown.size), actions = rowActions)
             }
         }
     }
@@ -557,18 +563,27 @@ private fun CategoryGrid(
     onToggle: (FileCategory) -> Unit,
     enabled: Boolean = true,
 ) {
-    Column(
+    val names = categories.map { stringResource(it.category.pluralLabelRes()) }
+    val nameStyle = MaterialTheme.typography.titleSmallEmphasized
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(
         modifier = Modifier
             .padding(horizontal = Dimens.ScreenGutter)
             .graphicsLayer { alpha = if (enabled) 1f else DISABLED_ALPHA },
-        verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
-        categories.chunked(GRID_COLUMNS).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                row.forEach { usage ->
-                    CategoryCard(usage, usage.category == selected, { onToggle(usage.category) }, enabled = enabled, modifier = Modifier.weight(1f))
+        // Two beside each other where a name is too long for a third of the width (large text).
+        val room = with(LocalDensity.current) { ((maxWidth - Spacing.s * (GRID_COLUMNS - 1)) / GRID_COLUMNS - Spacing.m * 2).toPx() }
+        val columns = remember(names, nameStyle, room, measurer) {
+            if (names.all { measurer.measure(it, nameStyle, softWrap = false).size.width <= room }) GRID_COLUMNS else GRID_COLUMNS - 1
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            categories.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                    row.forEach { usage ->
+                        CategoryCard(usage, usage.category == selected, { onToggle(usage.category) }, enabled = enabled, modifier = Modifier.weight(1f))
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                repeat(GRID_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

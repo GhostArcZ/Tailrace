@@ -53,7 +53,7 @@ class LiveMuxTest {
     @After
     fun tearDown() = server.close()
 
-    private fun concat(dir: String, vararg names: String) = names.map { HlsFixtures.bytes("$dir/$it") }.fold(ByteArray(0)) { a, b -> a + b }
+    private fun concat(dir: String, vararg names: String) = names.map { HlsFixtures.bytes("$dir/$it") }.fold(ByteArray(0)) { a, b -> a + b }.let(HlsFixtures::ended)
 
     private fun task(id: Long, remuxer: Remuxer, freeSpace: (File) -> Long = { Long.MAX_VALUE }) = StreamTask(
         id = id, store = store, client = client, loader = StreamLoader(client), files = files, remuxer = remuxer,
@@ -77,7 +77,7 @@ class LiveMuxTest {
         val remux = GrowingRemuxer()
         val job = launch(Dispatchers.IO) { task(id, remux).run() }
 
-        until { remux.read.get() >= concat("ts", "seg0.ts", "seg1.ts").size }
+        until { remux.read.get() >= HlsFixtures.bytes("ts/seg0.ts").size + HlsFixtures.bytes("ts/seg1.ts").size }
         assertFalse("not all is here yet", StreamTask.hasAllParts(files.streamDir(id)))
         job.join()
 
@@ -103,7 +103,7 @@ class LiveMuxTest {
         val order = hls.requests.filter { it.endsWith(".ts") }.map { it.removePrefix("/s/") }
         assertEquals(listOf("video_seg0.ts", "audio_seg0.ts"), order.take(2))
         assertTrue("$order", order.indexOf("audio_seg1.ts") < order.indexOf("video_seg2.ts"))
-        assertArrayEquals(concat("split", *(v + a).toTypedArray()), files.partFile(id).readBytes())
+        assertArrayEquals(concat("split", *v.toTypedArray()) + concat("split", *a.toTypedArray()), files.partFile(id).readBytes())
         assertTrue(remux.whole.calls.isEmpty())
     }
 

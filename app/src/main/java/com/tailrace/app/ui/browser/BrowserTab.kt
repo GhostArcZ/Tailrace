@@ -597,6 +597,48 @@ class BrowserTab internal constructor(
         forgetWatched()
     }
 
+    /**
+     * Another page begins to load at [url]: nothing found on the last one counts any more. The same
+     * whether the tab is on screen or its page goes on out of sight.
+     */
+    fun newPage(url: String?) {
+        detector.reset()
+        videoTitleFound(null)
+        pageStarted()
+        addressIs(url, loaded = true)
+        visitsNoted = 0
+        visitNoted = null
+    }
+
+    /** The last visit noted of this page, address and title, and how many were. */
+    private var visitNoted: Pair<String, String?>? = null
+    private var visitsNoted = 0
+
+    /**
+     * Whether a visit to [url], called [title], is still to be written down. Some pages change their
+     * title all the time (a count, a moving text), and each would be a write: the same address is
+     * noted a few times at most, enough for a page that names itself only once it has loaded.
+     */
+    fun notesVisit(url: String, title: String?): Boolean {
+        val last = visitNoted
+        if (last?.first == url) {
+            if (last.second == title || visitsNoted >= MAX_VISITS_NOTED) return false
+        } else {
+            visitsNoted = 0
+        }
+        visitNoted = url to title
+        visitsNoted++
+        return true
+    }
+
+    /** The address given to this tab was a file, not a page: it is where [pageUrl] is still, or nowhere yet. */
+    fun stayedOn(pageUrl: String?, title: String?) {
+        if (pageUrl != null) return pageNavigated(pageUrl, title)
+        url = null
+        this.title = null
+        onChanged()
+    }
+
     /** Nothing the page said of its videos and its player counts any more. */
     private fun forgetWatched() {
         ownVideoPlayed = null
@@ -781,6 +823,7 @@ class BrowserTab internal constructor(
 
         const val GONE = 410
         const val MAX_SAID = 300
+        const val MAX_VISITS_NOTED = 4
         const val MAX_LOOKS = 3
         const val LOOK_AGAIN_MS = 1_500L
     }

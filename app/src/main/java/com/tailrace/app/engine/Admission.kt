@@ -1,6 +1,7 @@
 package com.tailrace.app.engine
 
 import com.tailrace.app.data.db.DownloadEntity
+import com.tailrace.app.domain.model.DownloadKind
 import com.tailrace.app.domain.model.DownloadStatus
 
 data class NetworkState(val connected: Boolean, val unmetered: Boolean) {
@@ -16,8 +17,12 @@ val DownloadEntity.networkKind: NetworkKind get() = if (wifiOnly) NetworkKind.UN
 
 fun NetworkState.allows(download: DownloadEntity): Boolean = connected && (!download.wifiOnly || unmetered)
 
-/** A running stream whose parts are all downloaded and are being combined: it goes on with any network, or none. */
-val DownloadEntity.needsNoNetwork: Boolean get() = status == DownloadStatus.PROCESSING
+/**
+ * A running stream whose parts are all downloaded and are being combined, or a torrent being copied
+ * to its folder: it goes on with any network, or none.
+ */
+val DownloadEntity.needsNoNetwork: Boolean
+    get() = status == DownloadStatus.PROCESSING || (kind == DownloadKind.TORRENT && status == DownloadStatus.PUBLISHING)
 
 /** What the queue should do next, given the current downloads. */
 data class AdmissionPlan(

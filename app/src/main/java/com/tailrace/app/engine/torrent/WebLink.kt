@@ -4,6 +4,7 @@ import com.tailrace.app.data.db.WebSeedEntity
 import com.tailrace.app.domain.model.WebSeed
 import com.tailrace.app.domain.model.WebSeedProblem
 import com.tailrace.app.domain.model.WebSeedState
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -11,6 +12,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -35,6 +37,37 @@ internal class ProbePlan(
     val matches: ((ByteArray) -> Boolean)?,
 )
 
+/** Chunks of files fetched from web links lately, least recently used out first, [maxBytes] in all. */
+internal class ChunkCache(private val maxBytes: Long = MAX_BYTES) {
+    private val chunks = LinkedHashMap<Pair<WebLink, Long>, ByteArray>(16, 0.75f, true)
+    private var bytes = 0L
+
+    /** What they take now. */
+    val size: Long @Synchronized get() = bytes
+
+    @Synchronized
+    fun get(link: WebLink, index: Long): ByteArray? = chunks[link to index]
+
+    @Synchronized
+    fun put(link: WebLink, index: Long, chunk: ByteArray) {
+        bytes += chunk.size - (chunks.put(link to index, chunk)?.size ?: 0)
+        val oldest = chunks.entries.iterator()
+        while (bytes > maxBytes && oldest.hasNext()) {
+            bytes -= oldest.next().value.size
+            oldest.remove()
+        }
+    }
+
+    @Synchronized
+    fun forget(link: WebLink) {
+        chunks.entries.removeIf { (key, chunk) -> (key.first === link).also { if (it) bytes -= chunk.size } }
+    }
+
+    private companion object {
+        const val MAX_BYTES = 12L * 1024 * 1024
+    }
+}
+
 /**
  * One web link to one file of a torrent, as the local server's upstream: it fetches parts of that
  * file from the web server for libtorrent, which does all the scheduling (which piece, when, with
@@ -56,11 +89,33 @@ internal class WebLink(
     /** How long one request keeps trying while the server is busy or in error; and the wait after the [n]th failure in a row. */
     private val openBudgetMs: Long = OPEN_BUDGET_MS,
     private val backoff: (streak: Int) -> Long = { WebSchedule.backoffMs(it, MAX_WAIT_MS) },
+    /** Whether web sources may connect at all right now ("VPN only" without a VPN: no), asked before every request. */
+    private val allowed: () -> Boolean = { true },
+    /** Where fetched chunks are kept: one for all links, so many of them don't fill the memory. */
+    private val chunks: ChunkCache = ChunkCache(),
 ) {
     private val http: OkHttpClient = client.newBuilder()
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .readTimeout(READ_TIMEOUT_S, TimeUnit.SECONDS)
+        // Trying again is this class's own work, which asks first whether it still may.
+        .retryOnConnectionFailure(false)
         .build()
+
+    /** The requests under way, to end them at once when they may no longer be made. */
+    private val calls = ConcurrentHashMap.newKeySet<Call>()
+
+    @Volatile
+    private var closed = false
+
+    /** Ends every request under way: web sources may not connect any more. Later ones ask [allowed] again. */
+    fun cancelRequests() = calls.forEach { it.cancel() }
+
+    /** The link is done with (its torrent stops, or it was removed): nothing is asked of the server any more. */
+    fun close() {
+        closed = true
+        cancelRequests()
+        chunks.forget(this)
+    }
 
     @Volatile
     var state: WebSeedState = WebSeedState.Checking
@@ -136,6 +191,9 @@ internal class WebLink(
             // Failed already.
         } catch (e: IOException) {
             if (state == WebSeedState.Checking) state = WebSeedState.Idle
+        } catch (e: IllegalArgumentException) {
+            // Not an address OkHttp can ask.
+            fail(WebSeedProblem.UNREACHABLE, e.message)
         } finally {
             ready.countDown()
         }
@@ -185,18 +243,15 @@ internal class WebLink(
         return Body(java.io.SequenceInputStream(java.util.Collections.enumeration(parts))) {}
     }
 
-    /** Chunks fetched lately (least recently used out first), and the ones being fetched now. */
-    private val chunks = object : LinkedHashMap<Long, ByteArray>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean = size > MAX_CHUNKS
-    }
+    /** The chunks being fetched now. */
     private val fetching = HashMap<Long, java.util.concurrent.CompletableFuture<ByteArray>>()
 
     /** Chunk [index] of the file: from the cache, from another request already fetching it, or fetched now. */
     private fun chunk(index: Long): ByteArray {
         var mine: java.util.concurrent.CompletableFuture<ByteArray>? = null
         val waiting: java.util.concurrent.CompletableFuture<ByteArray>?
-        synchronized(chunks) {
-            chunks[index]?.let { return it }
+        synchronized(fetching) {
+            chunks.get(this, index)?.let { return it }
             waiting = fetching[index]
             if (waiting == null) {
                 mine = java.util.concurrent.CompletableFuture<ByteArray>().also { fetching[index] = it }
@@ -216,14 +271,14 @@ internal class WebLink(
         try {
             val bytes = ByteArray(size.toInt())
             fetch(start, size, budgetMs = openBudgetMs, waitForProbe = false).use { readFully(it.stream, bytes) }
-            synchronized(chunks) {
-                chunks[index] = bytes
+            synchronized(fetching) {
+                if (!closed) chunks.put(this, index, bytes)
                 fetching.remove(index)
             }
             mine!!.complete(bytes)
             return bytes
         } catch (e: Throwable) {
-            synchronized(chunks) { fetching.remove(index) }
+            synchronized(fetching) { fetching.remove(index) }
             mine!!.completeExceptionally(e)
             throw e
         }
@@ -239,9 +294,13 @@ internal class WebLink(
         while (true) {
             acquire(deadline)
             var released = false
+            val call = http.newCall(request(offset, length))
             try {
+                // Among those to be cancelled first, then asked: a "no" that comes in between ends it.
+                calls += call
+                if (closed || !allowed()) throw LinkBusy(NOT_ALLOWED_RETRY_S, "web sources may not connect now")
                 val response = try {
-                    http.newCall(request(offset, length)).execute()
+                    call.execute()
                 } catch (e: IOException) {
                     throw TryAgain(busy = false, cause = e)
                 }
@@ -259,6 +318,7 @@ internal class WebLink(
                     try {
                         checked.close()
                     } finally {
+                        calls -= call
                         release()
                     }
                 }
@@ -272,7 +332,10 @@ internal class WebLink(
                 troubleAt = clock()
                 last = LinkBusy(RETRY_AFTER_S, e.message ?: "error")
             } finally {
-                if (!released) release()
+                if (!released) {
+                    calls -= call
+                    release()
+                }
             }
             val wait = backoff(if (troubleBusy) busyInARow else errors)
             if (clock() + wait >= deadline) throw last
@@ -413,8 +476,7 @@ internal class WebLink(
         const val DIRECT_MIN_BYTES = 128L * 1024
         const val CHUNK_BYTES = 256L * 1024
 
-        /** Chunks kept: 8 MiB a link. */
-        private const val MAX_CHUNKS = 32
+        private const val NOT_ALLOWED_RETRY_S = 30
         private const val SPEED_WINDOW_MS = 3_000L
         private const val ACTIVE_FOR_MS = 5_000L
         private const val TROUBLE_SHOWN_MS = 30_000L

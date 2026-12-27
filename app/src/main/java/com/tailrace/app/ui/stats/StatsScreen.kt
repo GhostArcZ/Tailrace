@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -62,8 +63,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -91,6 +94,7 @@ import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.groupPosition
 import com.tailrace.app.util.launchAction
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -401,7 +405,7 @@ private fun StatCard(
     ) {
         Column(Modifier.padding(Spacing.l), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             ShapedIcon(icon, shape, colors.first, colors.second, Modifier.size(Dimens.CategoryTile).padding(bottom = Spacing.xs))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, style = MaterialTheme.typography.labelLarge.copy(hyphens = Hyphens.Auto), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Always a line, so tiles side by side stay one height.
             Text(
@@ -470,10 +474,11 @@ private fun WeeklyChart(weeks: List<WeekBytes>, modifier: Modifier = Modifier) {
                     ) {
                         val fraction = if (week.bytes > 0) (week.bytes.toFloat() / max).coerceAtLeast(MIN_BAR) else 0f
                         // A week with nothing shows a dot on the baseline, so the eight weeks are always there.
-                        Box(Modifier.fillMaxWidth().height(EmptyBar).background(scheme.surfaceContainerHighest, CircleShape))
+                        Box(Modifier.widthIn(max = MaxBar).fillMaxWidth().height(EmptyBar).background(scheme.surfaceContainerHighest, CircleShape))
                         if (fraction > 0f) {
                             Box(
                                 Modifier
+                                    .widthIn(max = MaxBar)
                                     .fillMaxWidth()
                                     .fillMaxHeight(fraction * grow.value)
                                     .background(if (index == picked) scheme.primary else scheme.primary.copy(alpha = UNPICKED_ALPHA), BarShape),
@@ -482,27 +487,44 @@ private fun WeeklyChart(weeks: List<WeekBytes>, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = Spacing.s)
-                    .clearAndSetSemantics { },
-                horizontalArrangement = Arrangement.spacedBy(BarGap),
-            ) {
-                weeks.forEachIndexed { index, week ->
-                    // Every other week named, so the dates never run into each other.
-                    Text(
-                        if (index % 2 == weeks.lastIndex % 2) week.start.format(dates) else "",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (index == picked) scheme.primary else scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
+            WeekDates(weeks.map { it.start.format(dates) }, picked, Modifier.fillMaxWidth().padding(top = Spacing.s).clearAndSetSemantics { })
+        }
+    }
+}
+
+/** The dates under the bars, each in the middle of its own. As many as fit whole: every one, every second, every fourth… */
+@Composable
+private fun WeekDates(dates: List<String>, picked: Int, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Layout(
+        content = {
+            dates.forEachIndexed { index, date ->
+                Text(date, style = MaterialTheme.typography.labelSmall, color = if (index == picked) scheme.primary else scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val texts = measurables.map { it.measure(Constraints()) }
+        val gap = BarGap.toPx()
+        val column = (constraints.maxWidth - gap * (texts.size - 1)) / texts.size
+        val step = dateStep(texts.maxOf { it.width }.toFloat(), column, gap, texts.size)
+        layout(constraints.maxWidth, texts.maxOf { it.height }) {
+            texts.forEachIndexed { index, text ->
+                if (index % step == texts.lastIndex % step) {
+                    val x = (index * (column + gap) + (column - text.width) / 2).roundToInt()
+                    text.placeRelative(x.coerceIn(0, (constraints.maxWidth - text.width).coerceAtLeast(0)), 0)
                 }
             }
         }
     }
+}
+
+/** Every how many of [count] bars gets its date, so dates up to [widest] wide don't touch; the ones at the ends are moved in to stay on the card. */
+internal fun dateStep(widest: Float, column: Float, gap: Float, count: Int): Int {
+    val movedIn = ((widest - column) / 2).coerceAtLeast(0f)
+    var step = 1
+    while (step < count && step * (column + gap) - movedIn < widest + gap) step *= 2
+    return step
 }
 
 /** The sites most came from: a lettered badge, the amount, and a bar of its share of the largest. */
@@ -549,6 +571,9 @@ internal const val STATS_TAG = "stats"
 private val ChartHeight = 168.dp
 private val HeroBadge = 72.dp
 private val BarGap = 6.dp
+
+/** On a tablet a bar as wide as its column would be a ball. */
+private val MaxBar = 44.dp
 private val EmptyBar = 4.dp
 private val BarShape = RoundedCornerShape(percent = 50)
 private const val MIN_BAR = 0.04f

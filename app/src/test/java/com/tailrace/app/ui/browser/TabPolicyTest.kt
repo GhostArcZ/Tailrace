@@ -3,6 +3,7 @@ package com.tailrace.app.ui.browser
 import com.tailrace.app.ui.browser.TabPolicy.Entry
 import com.tailrace.app.ui.browser.TabPolicy.Live
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TabPolicyTest {
@@ -85,5 +86,21 @@ class TabPolicyTest {
         val saved = TabPolicy.restore(listOf("https://a.example/"), listOf("A", "B"), 4)
         assertEquals(listOf<String?>(null), saved.titles)
         assertEquals(-1, saved.current)
+    }
+
+    /** More than about a megabyte handed to the system as the app leaves the screen ends it. */
+    @Test
+    fun whatIsSavedOfTheTabsStaysSmall() {
+        val plain = listOf("https://example.com/a?b=c#d", "")
+        assertEquals(plain, TabPolicy.urlsToSave(plain))
+        val long = "x".repeat(1_000_000)
+        assertEquals(
+            listOf("https://example.com/editor", "https://example.com/", ""),
+            TabPolicy.urlsToSave(listOf("https://example.com/editor#$long", "https://example.com/?q=$long", "data:text/html,$long")),
+        )
+        val many = TabPolicy.urlsToSave(List(500) { "https://example.com/" + "y".repeat(5_000) })
+        assertEquals(500, many.size)
+        assertTrue(many.sumOf { it.length } < 150_000)
+        assertEquals(100, TabPolicy.titleToSave(long).length)
     }
 }

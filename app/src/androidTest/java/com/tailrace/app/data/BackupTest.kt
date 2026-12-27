@@ -60,6 +60,18 @@ class BackupTest {
     }
 
     @Test
+    fun aTorrentWhoseNameIsNoFileNameIsNotAddedAgain() = runBlocking {
+        val app = app("same")
+        val store = apps.getValue(app).third
+        store.insert(DownloadEntity(url = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", fileName = "Show: Part 1?", category = FileCategory.VIDEO, status = DownloadStatus.COMPLETED, connections = 1, createdAt = 1, folder = "Download"))
+        val bytes = ByteArrayOutputStream().also { app.export(it, null) }.toByteArray()
+
+        val result = app.import(ByteArrayInputStream(bytes))
+        assertEquals(0, result.downloads)
+        assertEquals(1, store.observeAll().first().size)
+    }
+
+    @Test
     fun whatWasExportedComesBack() = runBlocking {
         val from = app("from")
         val (db, settings, store) = apps.getValue(from)

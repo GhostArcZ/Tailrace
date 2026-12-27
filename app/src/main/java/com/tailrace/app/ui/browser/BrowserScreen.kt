@@ -32,12 +32,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.setTextAndSelectAll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -186,6 +187,8 @@ data class BrowserUiState(
     val nextTab: TabInfo? = null,
     /** The shown tab is a private one. */
     val private: Boolean = false,
+    /** The page is shown although its certificate is wrong: the user chose to go on. */
+    val badCertificate: Boolean = false,
     /** A tab closed before can be brought back. */
     val canReopen: Boolean = false,
     /** Where a search from the address box goes. */
@@ -839,6 +842,12 @@ internal fun HistoryRow(
     }
 }
 
+/** Puts [address] in the box with the cursor before it, which keeps its beginning in view. */
+private fun TextFieldState.showFromStart(address: String) = edit {
+    replace(0, length, address)
+    placeCursorBeforeCharAt(0)
+}
+
 /**
  * The bottom bar: the address box, in the middle where a thumb reaches it. With a page open it
  * also has the close button on its left and a menu on its right.
@@ -878,22 +887,37 @@ private fun BrowserBar(
             onDismiss = { siteSettings = false },
         )
     }
-    val shownAddress = state.url?.let(BrowserAddress::display).orEmpty()
+    val insecure = state.badCertificate || state.url?.startsWith("http://", ignoreCase = true) == true
+    val shownAddress = state.url?.let(BrowserAddress::inBar).orEmpty()
+
+    val addressScroll = rememberScrollState()
 
     // The box names the page until it is edited; then it holds the whole link, selected.
     LaunchedEffect(focused) {
-        if (focused) text.setTextAndSelectAll(state.url.orEmpty()) else text.setTextAndPlaceCursorAtEnd(shownAddress)
+        if (focused) text.setTextAndSelectAll(state.url.orEmpty()) else text.showFromStart(shownAddress)
     }
     // A page that moves on by itself (a redirect, a link), or was closed, renames the box.
     LaunchedEffect(state.url) {
-        if (!focused) text.setTextAndPlaceCursorAtEnd(shownAddress)
+        if (!focused) text.showFromStart(shownAddress)
+    }
+    // Whose page it is stands at the beginning, so that is what shows: the box otherwise stays where
+    // typing had scrolled it to, whatever address it is given next. An address runs left to right in
+    // every language, while in a right-to-left one the box counts from its right edge.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    LaunchedEffect(focused, rtl) {
+        if (focused) return@LaunchedEffect
+        snapshotFlow { addressScroll.value to if (rtl) addressScroll.maxValue else 0 }.collect { (at, beginning) ->
+            // Not measured yet: it has no end to go to.
+            if (at != beginning && beginning != Int.MAX_VALUE) addressScroll.scrollTo(beginning)
+        }
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.s, vertical = Spacing.s),
+                // The start screen's bar starts where the cards under it do; over a page the close button has its own room.
+                .padding(start = if (state.pageOpen) Spacing.s else Dimens.ScreenGutter, end = Spacing.s, top = Spacing.s, bottom = Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
@@ -923,25 +947,26 @@ private fun BrowserBar(
                             .semantics { contentDescription = addressLabel },
                         textStyle = MaterialTheme.typography.bodyLarge,
                         lineLimits = TextFieldLineLimits.SingleLine,
+                        scrollState = addressScroll,
                         placeholder = {
                             Text(stringResource(R.string.browser_search_hint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
                         leadingIcon = {
                             when {
                                 // In place of the lock; a page that isn't secure still warns.
-                                !focused && state.private && state.url?.startsWith("http://", ignoreCase = true) != true ->
+                                !focused && state.private && !insecure ->
                                     Icon(
                                         painterResource(R.drawable.ic_private),
                                         contentDescription = stringResource(R.string.browser_private_title),
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
-                                !focused && state.pageOpen && state.url?.startsWith("https://", ignoreCase = true) == true ->
+                                !focused && state.pageOpen && !insecure && state.url?.startsWith("https://", ignoreCase = true) == true ->
                                     Icon(
                                         painterResource(R.drawable.ic_shield_lock),
                                         contentDescription = stringResource(R.string.browser_connection_secure),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                !focused && state.pageOpen && state.url?.startsWith("http://", ignoreCase = true) == true ->
+                                !focused && state.pageOpen && insecure ->
                                     Icon(
                                         painterResource(R.drawable.ic_warning),
                                         contentDescription = stringResource(R.string.browser_connection_insecure),
@@ -977,11 +1002,13 @@ private fun BrowserBar(
                             unfocusedIndicatorColor = Color.Transparent,
                         ),
                     ) }
-                    // Soft fade over the text viewport's trailing edge so long unfocused URLs don't slice mid-glyph.
-                    if (!focused && state.pageOpen) {
+                    // Soft fade over the text viewport's right edge, where an address runs on in every
+                    // language, so long unfocused URLs don't slice mid-glyph.
+                    if (!focused && state.pageOpen && addressScroll.maxValue in 1 until Int.MAX_VALUE) {
                         Box(
                             modifier = Modifier
-                                .padding(end = Dimens.MinTouchTarget)
+                                .align(if (rtl) Alignment.CenterStart else Alignment.CenterEnd)
+                                .padding(horizontal = Dimens.MinTouchTarget)
                                 .width(Spacing.xl)
                                 .heightIn(min = Dimens.ActionButton)
                                 .background(Brush.horizontalGradient(listOf(Color.Transparent, fieldColor))),
@@ -1000,7 +1027,12 @@ private fun BrowserBar(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        // Material's menus stop at 280 dp, whatever the size of the text.
+                        modifier = if (LocalDensity.current.fontScale > 1.2f) Modifier.width(LargeTextMenuWidth) else Modifier,
+                    ) {
                         BrowserMenuContent(state, actions, onDismiss = { menuOpen = false }, onFind = { onFindingChange(true) }, onSiteSettings = { siteSettings = true })
                     }
                 }
@@ -1027,6 +1059,8 @@ private fun BrowserBar(
         }
     }
 }
+
+private val LargeTextMenuWidth = 340.dp
 
 /** While [on] (a private tab) the keyboard is asked not to learn what is typed in [field]. */
 @OptIn(ExperimentalComposeUiApi::class)

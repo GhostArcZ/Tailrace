@@ -109,7 +109,7 @@ internal fun VerifyFile(
                     quarantined = download.status == DownloadStatus.QUARANTINED,
                     onEvent = onEvent,
                 )
-                VerifyView.COMPUTED -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                VerifyView.COMPUTED -> Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     Text(
                         stringResource(R.string.computed_hash_label, hash.algorithm.label),
                         style = MaterialTheme.typography.labelMedium,
@@ -149,7 +149,8 @@ internal fun VerifyFile(
 private fun HashingRow(progress: Float, verifying: Boolean) {
     val percent = Formatters.percent(progress)
     Column(
-        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        // Not read out as it changes: a voice counting every percent. The result is (see below).
+        modifier = Modifier.semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         Text(
@@ -166,7 +167,7 @@ private fun VerifiedBadge(hash: HashCheck, onCopy: () -> Unit) {
     val colors = MaterialTheme.extendedColors.pass
     Surface(
         onClick = onCopy,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         shape = ShapeTokens.Banner,
         color = colors.container,
         contentColor = colors.onContainer,

@@ -1,6 +1,7 @@
 package com.tailrace.app.engine.http
 
 import android.content.Context
+import com.tailrace.app.domain.model.DuplicateCheck
 import dagger.hilt.android.qualifiers.ApplicationContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -135,7 +136,7 @@ class KeptPageData(private val dir: File?) {
     companion object {
         /** Never a real server's name (RFC 2606). */
         const val PLAYLIST_HOST = "in-page.invalid"
-        private const val FORM_MARK = "tailrace-form="
+        private const val FORM_MARK = DuplicateCheck.FORM_MARK
         private const val KEEP_DAYS = 60L
         private const val MAX_CHARS = 8_000_000L
         private const val LOAD_FACTOR = 0.75f

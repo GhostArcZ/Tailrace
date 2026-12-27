@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -55,7 +58,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import java.util.Locale
 
 @EntryPoint
@@ -87,8 +92,12 @@ class TailraceWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val content = load(context)
+        val first = load(context)
         provideContent {
+            // Glance keeps this running for a while after each update, and doesn't start over for the
+            // next one: what is shown has to be read again in here, or it would stay at [first].
+            val asked by refreshes.collectAsState()
+            val content by produceState(first, asked) { value = load(context) }
             GlanceTheme { WidgetBody(context, content) }
         }
     }
@@ -137,11 +146,15 @@ class TailraceWidget : GlanceAppWidget() {
     companion object {
         const val MAX_ROWS = 3
 
+        /** Counts the times the widgets were to show what changed. */
+        private val refreshes = MutableStateFlow(0)
+
         /** What "Resume all" would start (see [DownloadEngine.resumeAll]). */
         fun pausedIn(list: List<DownloadEntity>): Int = list.count { it.status == DownloadStatus.PAUSED && !it.hasOnlySharingLeft }
 
         /** Redraws every placed widget. A failure (no widget host, a launcher that went away) is not the caller's problem. */
         suspend fun refresh(context: Context) {
+            refreshes.update { it + 1 }
             try {
                 TailraceWidget().updateAll(context)
             } catch (e: CancellationException) {

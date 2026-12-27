@@ -7,6 +7,7 @@ import com.tailrace.app.engine.DownloadStore
 import com.tailrace.app.engine.PartFiles
 import com.tailrace.app.engine.writeAtomically
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.libtorrent4j.TorrentHandle
 import java.io.File
@@ -42,6 +43,8 @@ internal class TorrentStorage(
      */
     suspend fun restoreCopy(d: DownloadEntity, onPreparing: () -> Unit): DownloadEntity {
         val copy = d.finalPath?.takeIf { it.startsWith("content://") } ?: return d
+        // Finished, whatever is noted of it: the app may have been stopped before that was taken back.
+        files.torrentCopyStored(id)
         val meta = session.storedMeta(id) ?: return d
         // Its files must each be there and writable by path: ones made through the folder picker
         // belong to Android's storage app (Tailrace may read them, not change them), and Android
@@ -66,6 +69,22 @@ internal class TorrentStorage(
         // fetched again), copied out again in place of the old copy once whole.
         replaces = copy
         return store.update(id) { it.copy(finalPath = File(dir, meta.root).absolutePath, partLocation = dir.absolutePath) } ?: d
+    }
+
+    /**
+     * Where a torrent that starts for the first time in [dir] is written, once its file list is known.
+     * Files already there under its name are somebody else's: they stay as they are and it gets a
+     * folder of its own, unless the user chose to go on from them ([TorrentSession.useExisting]);
+     * then what is there is noted, so that Cancel leaves it.
+     */
+    suspend fun startingDir(dir: File): File = withContext(Dispatchers.IO) {
+        val meta = session.storedMeta(id) ?: return@withContext dir
+        if (files.isTorrentScratch(dir)) return@withContext dir
+        if (session.usesExisting(id)) {
+            session.noteExisting(id, meta.files.map(meta::onDisk).filter { File(dir, it).isFile })
+            return@withContext dir
+        }
+        files.torrentDirOfItsOwn(dir, meta.root, meta.files.map(meta::onDisk))
     }
 
     /**
@@ -130,7 +149,8 @@ internal class TorrentStorage(
             replaces = null
         }
         // It stays "Saving…" until it goes on sharing or ends: it is finished, not downloading.
-        return store.update(id) { it.copy(finalPath = published.location) } ?: d
+        // Both or neither: a pause between them would leave the finished copy noted as an unfinished one.
+        return withContext(NonCancellable) { store.update(id) { it.copy(finalPath = published.location) }?.also { files.torrentCopyStored(id) } } ?: d
     }
 
     /**
@@ -140,6 +160,7 @@ internal class TorrentStorage(
     suspend fun copyAgain(h: TorrentHandle, d: DownloadEntity): DownloadEntity {
         val copy = d.finalPath?.takeIf { it.startsWith("content://") } ?: return d
         val content = finalPath(h, d)?.takeIf { File(it).startsWith(files.torrentScratch(id)) } ?: return d
+        files.torrentCopyStored(id)
         replaces = copy
         return store.update(id) { it.copy(finalPath = content) } ?: d
     }

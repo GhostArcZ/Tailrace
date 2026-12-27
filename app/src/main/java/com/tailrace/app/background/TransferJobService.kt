@@ -25,6 +25,8 @@ class TransferJobService : JobService() {
 
     @Inject lateinit var notifications: DownloadNotifications
 
+    @Inject lateinit var controller: NotificationController
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val jobs = ConcurrentHashMap<Int, Job>()
 
@@ -44,6 +46,8 @@ class TransferJobService : JobService() {
             engine.onWake()
             engine.runHost(kind)
             jobs.remove(params.jobId, job)
+            // The job's own notification stays behind (it is detached): with nothing else under way, it goes.
+            if (jobs.isEmpty()) controller.onHostEnded()
             jobFinished(params, false)
         }
         jobs.put(params.jobId, job)?.cancel()

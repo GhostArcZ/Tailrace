@@ -85,7 +85,7 @@ class UiPolishTest {
         assertTrue(uiState.verifyExpanded)
 
         // Tapping non-interactive content inside the expanded HashEditor must NOT collapse it.
-        compose.onNodeWithText("Recommended").performClick()
+        compose.onNodeWithText("SHA-256 is the recommended type").performClick()
         compose.waitForIdle()
         assertTrue("Verify checksum collapsed after tapping inside HashEditor", uiState.verifyExpanded)
 

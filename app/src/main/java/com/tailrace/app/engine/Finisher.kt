@@ -12,6 +12,7 @@ import com.tailrace.app.engine.stream.StreamTask
 import com.tailrace.app.engine.stream.Subtitles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +31,8 @@ internal class Finisher(
     private val store: DownloadStore,
     private val files: PartFiles,
     private val time: TimeSource,
+    /** The name of libtorrent's file of pieces shared with skipped files, for a torrent. */
+    private val partsFile: (Long) -> String? = { null },
 ) {
     private val _hashProgress = MutableStateFlow<Map<Long, Float>>(emptyMap())
 
@@ -92,10 +95,19 @@ internal class Finisher(
         try {
             // The finished name is stored before the rename: if the app stops right after it, the
             // next try finds the file under that name instead of a missing part.
-            withContext(Dispatchers.IO) { files.finalLocation(d) }?.let { planned ->
-                if (planned != d.finalPath) d = store.update(id) { it.copy(finalPath = planned) } ?: return false
+            var published: Published? = null
+            var tries = 0
+            while (published == null) {
+                withContext(Dispatchers.IO) { files.finalLocation(d) }?.let { planned ->
+                    if (planned != d.finalPath) d = store.update(id) { it.copy(finalPath = planned) } ?: return false
+                }
+                published = try {
+                    withContext(Dispatchers.IO) { files.publish(d) }
+                } catch (e: NameTakenException) {
+                    if (++tries == MAX_NAMES) throw e
+                    null
+                }
             }
-            val published = withContext(Dispatchers.IO) { files.publish(d) }
             val subtitles = withContext(Dispatchers.IO) { saveSubtitles(d, published.displayName) }
             store.update(id) {
                 it.copy(
@@ -129,10 +141,14 @@ internal class Finisher(
 
     /** A finished torrent: its files are listed where they are, or copied into a picked folder. */
     private suspend fun publishTorrent(d: DownloadEntity): Boolean = try {
-        val published = withContext(Dispatchers.IO) { files.publishTorrent(d) }
-        store.update(d.id) {
-            // When it first finished: pausing after sharing doesn't move it to the top of the day.
-            it.copy(status = DownloadStatus.COMPLETED, completedAt = it.completedAt ?: time.nowMs(), finalPath = published.location, partLocation = null)
+        val published = withContext(Dispatchers.IO) { files.publishTorrent(d, partsFile(d.id)) }
+        // Both or neither: stopped between them, the finished copy would stay noted as an unfinished one.
+        withContext(NonCancellable) {
+            store.update(d.id) {
+                // When it first finished: pausing after sharing doesn't move it to the top of the day.
+                it.copy(status = DownloadStatus.COMPLETED, completedAt = it.completedAt ?: time.nowMs(), finalPath = published.location, partLocation = null)
+            }
+            files.torrentCopyStored(d.id)
         }
         true
     } catch (e: CancellationException) {
@@ -173,6 +189,9 @@ internal class Finisher(
     }
 
     companion object {
+        /** Finished names tried when each is taken before the rename. */
+        private const val MAX_NAMES = 5
+
         /** What a computed hash says against the expected one. */
         fun verdict(expected: String?, computed: String?): VerifyState = when {
             computed == null || expected.isNullOrBlank() -> VerifyState.NONE

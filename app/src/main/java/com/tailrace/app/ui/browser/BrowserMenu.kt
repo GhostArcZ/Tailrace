@@ -11,6 +11,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.Hyphens
 import com.tailrace.app.R
 import com.tailrace.app.ui.theme.Spacing
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -83,8 +85,9 @@ private fun MenuItem(@DrawableRes icon: Int, text: String, body: String? = null,
     DropdownMenuItem(
         text = {
             Column {
-                Text(text)
-                if (body != null) Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // A long word that still has to be divided gets its hyphen (German).
+                Text(text, style = LocalTextStyle.current.copy(hyphens = Hyphens.Auto))
+                if (body != null) Text(body, style = MaterialTheme.typography.bodySmall.copy(hyphens = Hyphens.Auto), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         enabled = enabled,

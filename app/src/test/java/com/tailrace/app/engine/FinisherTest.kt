@@ -109,4 +109,24 @@ class FinisherTest {
         assertEquals(VerifyState.VERIFIED, done.verifyState)
         assertEquals(Hasher.hexOf(HashAlgorithm.MD5, body), done.computedHash)
     }
+
+    @Test
+    fun aNameTakenJustBeforeTheRenameIsPlannedAgain() = runBlocking {
+        val dir = temp.newFolder()
+        var planned = 0
+        val files = object : TempPartFiles(dir) {
+            override fun finalLocation(download: DownloadEntity) = File(dir, "clip (${++planned}).mp4").absolutePath
+
+            override fun publish(download: DownloadEntity): Published {
+                // The name must be stored before the rename: the app may be stopped right after it.
+                assertEquals(download.finalPath, runBlocking { store.get(download.id) }!!.finalPath)
+                if (planned < 3) throw NameTakenException("clip ($planned).mp4")
+                return Published(download.finalPath!!, "clip ($planned).mp4")
+            }
+        }
+        val id = waitingToBeSaved(files)
+
+        assertTrue(Finisher(store, files, TimeSource { 1 }).publish(id))
+        assertEquals("clip (3).mp4", store.get(id)!!.fileName)
+    }
 }

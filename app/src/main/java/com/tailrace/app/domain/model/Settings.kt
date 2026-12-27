@@ -56,6 +56,8 @@ enum class Organize {
 
 data class AppSettings(
     val defaultFolder: String = DEFAULT_FOLDER,
+    /** The folder chosen before can't be written to any more, so [defaultFolder] is Download again. */
+    val defaultFolderLost: Boolean = false,
     val maxSimultaneous: Int = 3,
     val defaultConnections: Int = 8,
     val wifiOnlyByDefault: Boolean = false,
@@ -150,6 +152,9 @@ enum class SpeedUnit(val format: SpeedFormat, private val bytesPerUnit: Double) 
     fun bytesPerSecond(value: Double): Long = if (value > 0) toBytesPerSecond(value).toLong().coerceAtLeast(1L) else 0L
 
     fun toBytesPerSecond(value: Double): Double = value * bytesPerUnit
+
+    /** The limit it starts from when it is switched on with none typed: 1 MB/s, as this unit has it. */
+    val firstLimit: Double get() = MBYTES.bytesPerUnit / bytesPerUnit
 
     companion object {
         /** The most that can be typed, in any unit: 100,000 Mbps is 100 Gbps, no link has more. */

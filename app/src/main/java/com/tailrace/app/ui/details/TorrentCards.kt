@@ -119,7 +119,7 @@ internal fun TorrentStatusCard(download: Download, onEvent: (DetailsEvent) -> Un
                     sharing -> stringResource(R.string.torrent_uploaded, bytesText(torrent.uploadedBytes))
                     finished -> download.completedAt?.let { dateTimeText(it) }.orEmpty()
                     !torrent.hasMetadata -> stringResource(R.string.status_getting_metadata)
-                    else -> download.totalBytes?.let { stringResource(R.string.bytes_slash_total, bytesText(download.downloadedBytes), bytesText(it)) }.orEmpty()
+                    else -> download.totalBytes?.let { stringResource(R.string.bytes_of_total, bytesText(download.downloadedBytes), bytesText(it)) }.orEmpty()
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -244,10 +244,12 @@ private fun TorrentStatusButtons(download: Download, finished: Boolean, sharing:
             enabled = secondary.event != null,
             modifier = Modifier.heightIn(min = Dimens.BigButton),
             shape = ShapeTokens.CancelButton,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ),
+            // Red is for deleting; Cancel looks as it does for a file.
+            colors = if (secondary.event == DetailsEvent.Delete) {
+                ButtonDefaults.buttonColors(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+            } else {
+                ButtonDefaults.buttonColors(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
+            },
             // A third of the row is narrow: tighter padding keeps "Cancel" and "Delete" whole.
             contentPadding = PaddingValues(horizontal = Spacing.m),
         ) {

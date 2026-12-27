@@ -8,12 +8,16 @@ import android.media.MediaMuxer
 import android.os.Build
 import android.system.Os
 import com.tailrace.app.engine.stream.GrowingFile
+import com.tailrace.app.engine.stream.PackedAudio
+import com.tailrace.app.engine.stream.ParameterSets
 import com.tailrace.app.engine.stream.Remuxer
+import com.tailrace.app.engine.stream.RunClock
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.LinkedBlockingQueue
 import javax.inject.Inject
 
 /** [Remuxer] on the platform's `MediaExtractor` and `MediaMuxer`: no re-encoding, only repackaging. */
@@ -26,7 +30,19 @@ class AndroidRemuxer internal constructor(
     @Inject constructor() : this(null)
 
     /** A file of an input, as an extractor opens it; it can be opened several times. [openToCopy]: by the one whose samples are written. */
-    private class Piece(val name: String, val openToCopy: (MediaExtractor) -> Unit, val openIn: (MediaExtractor) -> Unit = openToCopy)
+    private class Piece(
+        val name: String,
+        /** How long it is; -1 when that isn't known. */
+        val length: () -> Long,
+        /** Reads from its start into the array, as much as there is; returns how much. */
+        val head: (ByteArray) -> Int,
+        val openToCopy: (MediaExtractor) -> Unit,
+        val openIn: (MediaExtractor) -> Unit = openToCopy,
+        /** Still being written: nothing can be looked up in it without waiting for it. */
+        val grows: Boolean = false,
+    ) {
+        fun head(bytes: Int): ByteArray = ByteArray(bytes).let { it.copyOf(head(it).coerceAtLeast(0)) }
+    }
 
     /** [file] for an extractor, which waits here for what isn't written yet. */
     private class GrowingSource(private val file: GrowingFile, private val copies: Boolean) : MediaDataSource() {
@@ -66,8 +82,24 @@ class AndroidRemuxer internal constructor(
         /** How many samples were written from this input: none means it was skipped, which must not pass silently. */
         var written = 0
 
+        /** What they weighed, and whether all the tracks its first file has are copied: then that is most of what the files weigh. */
+        var bytes = 0L
+        var copiesAll = false
+
         /** Added to every sample time of the file being read, so it follows the one before. */
         var shift = 0L
+
+        /** Shared with the inputs of the same stream when their files are the same runs of it: see [RunClock]. */
+        var clock: RunClock? = null
+
+        /** It has the picture, which the others go by. */
+        var leads = false
+
+        /** Called before this input waits for the picture's to get to the same run. */
+        var onWait: (Int) -> Unit = {}
+
+        /** Muxer track to the decoder settings its file begins with, for H.264 and HEVC pictures (see [ParameterSets]). */
+        val pictureHeaders = HashMap<Int, PictureHeaders>()
 
         /** The latest sample time written, with [shift] applied. */
         var high = Long.MIN_VALUE
@@ -201,8 +233,7 @@ class AndroidRemuxer internal constructor(
             (0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith(kind) }
 
         /** Copies track [i] of the first file into [muxer]; false when the MP4 can't hold it. */
-        fun add(muxer: MediaMuxer, i: Int): Boolean {
-            val format = extractor.getTrackFormat(i)
+        fun add(muxer: MediaMuxer, i: Int, format: MediaFormat = extractor.getTrackFormat(i)): Boolean {
             val track = try {
                 muxer.addTrack(format)
             } catch (e: IllegalArgumentException) {
@@ -219,14 +250,56 @@ class AndroidRemuxer internal constructor(
             return true
         }
 
+        /**
+         * The settings for the sound, track [i] of the first file. An MP4 holds one set of them for
+         * all of it, but an advert can have another sample rate or other channels than the show, and
+         * then plays at the wrong pitch. Those of most of the stream are taken: the first file is
+         * often an advert, and the whole show would sound wrong for it.
+         */
+        fun mainSound(i: Int): MediaFormat {
+            val first = extractor.getTrackFormat(i)
+            if (files.size < 2 || files.any { it.grows } || first.getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_AAC) return first
+            val formats = files.mapIndexed { n, file ->
+                if (n == 0) return@mapIndexed first
+                val one = MediaExtractor()
+                try {
+                    file.openIn(one)
+                    (0 until one.trackCount).map(one::getTrackFormat).firstOrNull { it.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC }
+                } catch (e: IOException) {
+                    // Said when it is that file's turn to be copied.
+                    null
+                } finally {
+                    one.release()
+                }
+            }
+            val weights = files.indices.filter { formats[it] != null }.groupBy { SoundSettings.of(formats[it]!!) }
+                .mapValues { (_, of) -> of.sumOf { files[it].length() } to formats[of.first()]!! }
+            return weights.values.maxBy { it.first }.second
+        }
+
         /** The copied tracks in file order: how every later file is matched to them. */
         fun settle() {
+            copiesAll = muxerTracks.size == extractor.trackCount
             for ((i, track) in muxerTracks.toSortedMap()) {
                 val format = extractor.getTrackFormat(i)
                 mimes += format.getString(MediaFormat.KEY_MIME).orEmpty()
                 muxerTrackList += track
                 formats += format
+                noteHeaders(track, format)
             }
+        }
+
+        /** Only a stream of several runs can change its settings on the way. */
+        private fun noteHeaders(track: Int, format: MediaFormat) {
+            val hevc = when (format.getString(MediaFormat.KEY_MIME)) {
+                MediaFormat.MIMETYPE_VIDEO_AVC -> false
+                MediaFormat.MIMETYPE_VIDEO_HEVC -> true
+                else -> return
+            }
+            pictureHeaders.remove(track)
+            if (files.size < 2) return
+            val sets = listOf("csd-0", "csd-1").mapNotNull { key -> format.getByteBuffer(key)?.duplicate()?.let { b -> ByteArray(b.remaining()).also(b::get) } }
+            if (sets.isNotEmpty()) pictureHeaders[track] = PictureHeaders(sets.reduce(ByteArray::plus), hevc)
         }
 
         /** Opens the next file. The first one is read by the caller, which decides the tracks; a later one is set up here. */
@@ -273,8 +346,13 @@ class AndroidRemuxer internal constructor(
                     }
                 }
                 if (found < 0) throw IOException("${files[chunk].name} has no $mime track, which the stream began with")
+                // Which settings most of it has can't be told yet: it is combined again once all of it is here (see [mainSound]).
+                if (files[chunk].grows && mime == MediaFormat.MIMETYPE_AUDIO_AAC && SoundSettings.of(extractor.getTrackFormat(found)) != SoundSettings.of(formats[n])) {
+                    throw IOException("The sound of ${files[chunk].name} has other settings than before")
+                }
                 extractor.selectTrack(found)
                 next[found] = muxerTrackList[n]
+                noteHeaders(muxerTrackList[n], extractor.getTrackFormat(found))
                 from = found + 1
             }
             muxerTracks = next
@@ -282,8 +360,21 @@ class AndroidRemuxer internal constructor(
 
         /** Moves the file just opened to follow what was written, however its own clock reads. */
         private fun rebase() {
-            if (extractor.sampleTrackIndex < 0 || high == Long.MIN_VALUE) return
-            shift = high + FRAME_GAP_US - firstSampleTime()
+            val clock = clock
+            if (extractor.sampleTrackIndex < 0 || high == Long.MIN_VALUE) {
+                if (leads) clock?.set(chunk, null)
+                return
+            }
+            val own = high + FRAME_GAP_US - firstSampleTime()
+            shift = when {
+                clock == null -> own
+                leads -> own.also { clock.set(chunk, it) }
+                else -> {
+                    if (!clock.knows(chunk)) onWait(chunk)
+                    // Far from where this input itself would go on: the two don't share a clock (bare sound starts at zero).
+                    clock.shiftOf(chunk)?.takeIf { Math.abs(it - own) < RESET_US } ?: own
+                }
+            }
         }
 
         /**
@@ -308,14 +399,39 @@ class AndroidRemuxer internal constructor(
         }
     }
 
+    /** What a decoder has to know of AAC sound before it plays. */
+    private data class SoundSettings(val rate: Int, val channels: Int, val config: List<Byte>) {
+        companion object {
+            fun of(format: MediaFormat) = SoundSettings(
+                if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0,
+                if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 0,
+                format.getByteBuffer("csd-0")?.duplicate()?.let { b -> ByteArray(b.remaining()).also(b::get).toList() }.orEmpty(),
+            )
+        }
+    }
+
+    private class PictureHeaders(val bytes: ByteArray, val hevc: Boolean)
+
     override fun mux(inputs: List<List<File>>, output: FileDescriptor) =
-        combine(inputs.map { files -> files.map { file -> Piece(file.name, { it.setDataSource(file.path) }) } }, output)
+        combine(inputs.map { files -> files.map { file -> Piece(file.name, file::length, { head -> readHead(file, head) }, { it.setDataSource(file.path) }) } }, output)
+
+    private fun readHead(file: File, into: ByteArray): Int = file.inputStream().use { source ->
+        var n = 0
+        while (n < into.size) n += source.read(into, n, into.size - n).also { if (it < 0) return n }
+        n
+    }
+
+    private fun readHead(file: GrowingFile, into: ByteArray): Int {
+        var n = 0
+        while (n < into.size) n += file.readAt(n.toLong(), into, n, into.size - n).also { if (it < 0) return n }
+        return n
+    }
 
     override fun muxGrowing(inputs: List<List<GrowingFile>>, output: FileDescriptor): Boolean {
         val all = inputs.flatten()
         val pieces = inputs.map { files ->
             files.map { file ->
-                Piece(file.name, { it.setDataSource(GrowingSource(file, copies = true)) }, { it.setDataSource(GrowingSource(file, copies = false)) })
+                Piece(file.name, { file.size }, { head -> readHead(file, head) }, { it.setDataSource(GrowingSource(file, copies = true)) }, { it.setDataSource(GrowingSource(file, copies = false)) }, grows = true)
             }
         }
         combine(pieces, output) {
@@ -354,7 +470,7 @@ class AndroidRemuxer internal constructor(
             var haveAudio = false
             for (source in opened.asReversed()) {
                 val i = source.firstTrack("audio/") ?: continue
-                if (source.add(muxer, i)) {
+                if (source.add(muxer, i, source.mainSound(i))) {
                     haveAudio = true
                     break
                 }
@@ -364,6 +480,13 @@ class AndroidRemuxer internal constructor(
             if (!haveAudio && refused != null) throw IOException("MP4 can't hold $refused")
             val sources = opened.filter { it.muxerTracks.isNotEmpty() }.onEach { it.settle() }
             if (sources.isEmpty()) throw IOException("No video or audio found")
+            alignPackedAudio(sources)
+            val picture = sources.firstOrNull { s -> s.mimes.any { it.startsWith("video/") } }
+            if (picture != null && sources.size > 1 && sources.all { it.files.size == picture.files.size }) {
+                val clock = RunClock()
+                sources.forEach { it.clock = clock }
+                picture.leads = true
+            }
             muxer.start()
             started = true
             // Reading the next samples goes on while the ones before are written, on two cores.
@@ -420,7 +543,7 @@ class AndroidRemuxer internal constructor(
     /** Writes every sample, always the one that comes first in time, so audio and video interleave. */
     private fun copySamples(writer: SampleWriter, sources: List<Source>, check: () -> Unit) {
         // Streams often start at a large timestamp (10 s into a transport stream): start at zero.
-        val base = sources.filter { it.hasSample }.minOfOrNull { it.extractor.sampleTime } ?: 0L
+        val base = sources.filter { it.hasSample }.minOfOrNull { it.extractor.sampleTime + it.shift } ?: 0L
         val capacity = sources.flatMap { it.formats }.maxOf { f ->
             if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
         }.coerceAtLeast(MIN_SAMPLE_BYTES)
@@ -436,6 +559,28 @@ class AndroidRemuxer internal constructor(
         }
         // An input that gave nothing would leave its track out of the video: better to fail than save half a video.
         if (sources.any { it.written == 0 }) throw IOException("An input had no samples to copy")
+        // Nor may one that ended early without a word (an extractor stops at what it can't read).
+        for (source in sources) {
+            val all = source.files.sumOf { it.length() }
+            if (source.copiesAll && all > SMALL_INPUT_BYTES && source.bytes < all / LEAST_SHARE) {
+                throw IOException("Only ${source.bytes} of the $all bytes of ${source.files.first().name} could be read")
+            }
+        }
+    }
+
+    /**
+     * Bare sound beside a picture in a transport stream: read on its own it starts at zero, whatever
+     * the picture's clock says. The tag it begins with says when it starts on that clock.
+     */
+    private fun alignPackedAudio(sources: List<Source>) {
+        val picture = sources.firstOrNull { s -> s.mimes.any { it.startsWith("video/") } } ?: return
+        for (sound in sources) {
+            if (sound === picture || picture.mimes.size > 1) continue
+            val start = PackedAudio.startOf(sound.files.first().head(TAG_BYTES)) ?: continue
+            val first = PackedAudio.firstPicture(picture.files.first().head(PICTURE_SEARCH_BYTES)) ?: continue
+            val apart = PackedAudio.apart(start, first) ?: continue
+            sound.shift = picture.extractor.sampleTime + apart - sound.extractor.sampleTime
+        }
     }
 
     private fun interleave(writer: SampleWriter, sources: List<Source>, inputs: List<Samples>, base: Long, check: () -> Unit) {
@@ -452,13 +597,17 @@ class AndroidRemuxer internal constructor(
             var next: Samples? = null
             var sample: Sample? = null
             for (input in inputs) {
+                // None yet, also when it waits for the picture: that then goes on until it isn't.
                 val s = input.head() ?: continue
                 if (sample == null || s.info.presentationTimeUs < sample.info.presentationTimeUs) {
                     next = input
                     sample = s
                 }
             }
-            if (next == null || sample == null) break
+            if (next == null || sample == null) {
+                if (inputs.any { it.isWaiting }) continue
+                break
+            }
             val track = sample.track
             val size = sample.info.size
             info.set(0, size, (sample.info.presentationTimeUs - base).coerceAtLeast(0), sample.info.flags)
@@ -480,14 +629,17 @@ class AndroidRemuxer internal constructor(
 
     /** The samples of one input, in order. */
     private interface Samples {
-        /** The next sample, until [advance]; its time is the one in the output, before the start is taken off. Null at the end. */
+        /** The next sample, until [advance]; its time is the one in the output, before the start is taken off. Null at the end, and while it [isWaiting]. */
         fun head(): Sample?
+
+        /** There is more to come, once another input has got further. */
+        val isWaiting: Boolean get() = false
 
         fun advance()
     }
 
     /** Reads [source] on the calling thread, one sample at a time into one buffer. */
-    private class SourceReader(private val source: Source, bufferBytes: Int, private val knowsSampleSize: Boolean) : Samples {
+    private class SourceReader(val source: Source, bufferBytes: Int, private val knowsSampleSize: Boolean) : Samples {
         private val sample = Sample(ByteBuffer.allocate(bufferBytes))
         private var read = false
 
@@ -507,7 +659,7 @@ class AndroidRemuxer internal constructor(
         /** The sample the extractor is on; false when it is none of the copied ones. */
         private fun read(): Boolean {
             val extractor = source.extractor
-            val size = readData(extractor)
+            var size = readData(extractor)
             if (size < 0) return false
             val raw = extractor.sampleTime
             val time = source.time()
@@ -517,11 +669,34 @@ class AndroidRemuxer internal constructor(
             sample.info.set(0, size, time, keyFrameFlag(extractor.sampleFlags))
             source.taken(track, raw)
             source.written++
+            source.bytes += size
+            if (sample.info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) {
+                source.pictureHeaders[track]?.let { headers ->
+                    size = putHeaders(headers, size)
+                    sample.info.set(0, size, time, sample.info.flags)
+                }
+            }
             // How far past its start this sample reaches: several AAC frames of one packet cover their length.
             val rate = source.aacRates[track]
             val span = if (rate != null && isAdts(sample.data, size)) forEachAdtsFrame(sample.data, size, rate) { _, _, _, _ -> } else 0L
             source.high = maxOf(source.high, time + span)
             return true
+        }
+
+        /** Puts [headers] in front of the picture in [sample] unless it has its own; returns how big it is then. */
+        private fun putHeaders(headers: PictureHeaders, size: Int): Int {
+            val at = ParameterSets.placeIn(sample.data.array(), size, headers.hevc)
+            if (at < 0) return size
+            val total = size + headers.bytes.size
+            val from = sample.data.array()
+            if (total > sample.data.capacity()) {
+                sample.data = ByteBuffer.allocate(total + SAMPLE_HEADROOM)
+                from.copyInto(sample.data.array(), 0, 0, at)
+            }
+            from.copyInto(sample.data.array(), at + headers.bytes.size, at, size)
+            headers.bytes.copyInto(sample.data.array(), at)
+            sample.data.position(0).limit(total)
+            return total
         }
 
         /**
@@ -554,14 +729,22 @@ class AndroidRemuxer internal constructor(
      * Reads [from] on a thread of its own, some samples ahead of the one that is wanted (see
      * [SampleQueue] for how many). A failure there is thrown by [head] once the samples before it are used.
      */
-    private class ReadAhead(from: Samples) : Samples, AutoCloseable {
+    private class ReadAhead(from: SourceReader) : Samples, AutoCloseable {
         private val queue = SampleQueue(SLOTS, BUDGET_BYTES)
 
         @Volatile private var failure: Throwable? = null
         private var head: Sample? = null
         private var ended = false
 
+        /** The run this input waits for the picture to get to; -1 for none. */
+        private var waitsFor = -1
+        private val clock = from.source.clock
+        private val leads = from.source.leads
+
+        override val isWaiting: Boolean get() = waitsFor >= 0
+
         private val thread = Thread({
+            from.source.onWait = { run -> queue.waitFor(run) }
             try {
                 while (true) {
                     val sample = from.head() ?: break
@@ -573,15 +756,26 @@ class AndroidRemuxer internal constructor(
             } catch (t: Throwable) {
                 failure = t
             }
+            if (leads) clock?.end()
             queue.finish()
         }, "Tailrace-demux").apply { start() }
 
         override fun head(): Sample? {
-            if (head == null && !ended) {
-                head = queue.take()
-                if (head == null) {
+            while (head == null && !ended) {
+                // Taking its next sample would wait for the picture's reader, which may itself be
+                // waiting for its samples to be written: it is passed over until it can go on.
+                if (waitsFor >= 0) {
+                    if (clock?.knows(waitsFor) == false) return null
+                    waitsFor = -1
+                }
+                val next = queue.take()
+                if (next == null) {
                     ended = true
                     failure?.let { throw it }
+                } else if (next is Wait) {
+                    waitsFor = next.run
+                } else {
+                    head = next
                 }
             }
             return head
@@ -646,6 +840,14 @@ class AndroidRemuxer internal constructor(
     }
 
     private companion object {
+        /** Enough of a file for the tag bare sound starts with, and to find a transport stream's first picture. */
+        const val TAG_BYTES = 4 * 1024
+        const val PICTURE_SEARCH_BYTES = 256 * 1024
+
+        /** An input's samples are at least a quarter of it, however much its container adds; one under a megabyte isn't judged. */
+        const val LEAST_SHARE = 4
+        const val SMALL_INPUT_BYTES = 1L shl 20
+
         const val MIN_SAMPLE_BYTES = 1 shl 20
 
         /** The rotations an MP4 can say. */
@@ -709,9 +911,12 @@ class AndroidRemuxer internal constructor(
 }
 
 /** One sample: [info] says which bytes of [data] it is, when it plays and whether it is a key frame. */
-internal class Sample(var data: ByteBuffer, val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo()) {
+internal open class Sample(var data: ByteBuffer, val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo()) {
     var track = 0
 }
+
+/** In place of a sample: the next one comes once the picture has got to run [run]. */
+internal class Wait(val run: Int) : Sample(ByteBuffer.allocate(0))
 
 /**
  * Samples on their way from one thread to another, in order. Each is copied into one of [slots]
@@ -722,7 +927,8 @@ internal class Sample(var data: ByteBuffer, val info: MediaCodec.BufferInfo = Me
  * for a big sample is let go once it is used. At most slots × [KEEP_BYTES] are kept between samples.
  */
 internal class SampleQueue(private val slots: Int, private val budgetBytes: Long) {
-    private val queue = ArrayBlockingQueue<Sample>(slots + 1)
+    /** Holds no more samples than there are [slots]: each needs a buffer. */
+    private val queue = LinkedBlockingQueue<Sample>()
     private val free = ArrayBlockingQueue<Sample>(slots)
     private var made = 0
 
@@ -756,6 +962,11 @@ internal class SampleQueue(private val slots: Int, private val budgetBytes: Long
     /** No more will be put in. Never waits: there is always room for this one. */
     fun finish() {
         queue.add(END)
+    }
+
+    /** The next sample will come only once the picture has got to run [run]. */
+    fun waitFor(run: Int) {
+        queue.add(Wait(run))
     }
 
     /** The next sample, waiting for it; null after the last. It is given back with [recycle]. */

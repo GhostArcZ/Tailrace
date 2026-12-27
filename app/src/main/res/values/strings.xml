@@ -26,7 +26,6 @@
     <string name="action_undo">Undo</string>
     <string name="yes">Yes</string>
     <string name="bytes_of_total">%1$s of %2$s</string>
-    <string name="bytes_slash_total" translatable="false">%1$s / %2$s</string>
     <string name="percent">%1$d%%</string>
     <plurals name="duration_seconds">
         <item quantity="one">%d sec</item>
@@ -112,7 +111,7 @@
     <string name="error_unknown">Download failed</string>
     <string name="action_pause_item">Pause %1$s</string>
     <string name="action_resume_item">Resume %1$s</string>
-    <string name="action_share_torrent_item">Start sharing %1$s with others</string>
+    <string name="torrent_share_again">Share with others</string>
     <string name="action_stop_sharing_item">Stop sharing %1$s</string>
     <string name="action_retry_item">Retry %1$s</string>
     <string name="action_open_item">Open %1$s</string>
@@ -219,6 +218,7 @@
     <!-- File actions -->
     <string name="file_missing">This file was moved or deleted.</string>
     <string name="file_no_app">No app on this device can open this file.</string>
+    <string name="share_too_many">At most %1$d files can be shared at once.</string>
     <string name="delete_file_body">“%1$s” will be deleted from your device.</string>
     <string name="file_deleted">Deleted %1$s</string>
     <string name="file_left_single">Removed “%1$s”. Android didn’t let Tailrace delete the file, so it’s still on your device.</string>
@@ -347,7 +347,7 @@
     <string name="expected_hash">Expected %1$s</string>
     <string name="paste_hash">Paste hash</string>
     <string name="hash_placeholder">Paste the hash from the download page</string>
-    <string name="recommended">Recommended</string>
+    <string name="recommended">%1$s is the recommended type</string>
     <string name="integrity_only">Integrity only, not secure</string>
     <string name="verify_banner_auto">Checks automatically when the download finishes. A mismatch keeps the file in quarantine.</string>
     <string name="verify_banner_manual">Checks only when you tap Verify. A mismatch keeps the file in quarantine.</string>
@@ -405,7 +405,7 @@
     <string name="files_title">Files</string>
     <string name="files_search_hint">Search your downloads</string>
     <string name="storage_of_total_used">of %1$s used</string>
-    <string name="storage_everything_else">Everything else</string>
+    <string name="storage_everything_else">Rest of the device</string>
     <string name="categories">Categories</string>
     <string name="recent">Recent</string>
     <plurals name="file_count">
@@ -464,6 +464,7 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_default_folder">Default folder</string>
+    <string name="settings_folder_lost">%1$s · the folder chosen before can’t be used any more</string>
     <string name="settings_organize">Sort into folders</string>
     <string name="backup_export">Export downloads and settings</string>
     <string name="backup_export_body">To a file you choose: the list, bookmarks and settings, not your browsing history</string>
@@ -575,17 +576,17 @@
     <string name="settings_organize_off">Off</string>
     <string name="settings_organize_type">By type</string>
     <string name="settings_organize_site">By site</string>
-    <string name="apk_warning_title">Install this app?</string>
-    <string name="apk_warning_body_host">%1$s came from %2$s. Apps from the web can harm your phone: install it only if you trust that site.</string>
-    <string name="apk_warning_body">%1$s is an app. Apps from the web can harm your phone: install it only if you trust where it came from.</string>
-    <string name="apk_warning_install">Install</string>
+    <string name="apk_warning_title">This is an app</string>
+    <string name="apk_warning_body_host">%1$s came from %2$s. Tailrace doesn’t install apps: you can do it from your phone’s Files app. Apps from the web can harm your phone, so install it only if you trust that site.</string>
+    <string name="apk_warning_body">%1$s is an app. Tailrace doesn’t install apps: you can do it from your phone’s Files app. Apps from the web can harm your phone, so install it only if you trust where it came from.</string>
+    <string name="apk_show_in_files">Show in Files</string>
     <string name="settings_charging_only">Only while charging</string>
     <string name="settings_charging_only_body">Downloads wait until the phone is plugged in</string>
     <string name="settings_min_battery">Pause when the battery is below</string>
     <string name="settings_min_battery_body">Not while charging. They go on by themselves once it charges.</string>
     <string name="settings_min_battery_off">Off</string>
     <string name="settings_open_when_done">Open finished files</string>
-    <string name="settings_open_when_done_body">When Tailrace is on screen. Apps to install always ask first.</string>
+    <string name="settings_open_when_done_body">When Tailrace is on screen. An app isn’t opened: it can be shown in Files.</string>
     <string name="settings_extract_zips">Extract ZIP archives</string>
     <string name="settings_extract_zips_body">Into a folder beside the archive, which stays</string>
     <string name="settings_reset_folder">Reset</string>
@@ -866,6 +867,11 @@
     <string name="settings_section_torrents">Torrents</string>
     <string name="torrent_folder_copied">This folder gets the torrent through app storage: it’s copied there when finished, and Check files copies it back.</string>
     <string name="torrent_folder_copied_allow">Tap to let Tailrace write into any folder (All files access).</string>
+    <string name="torrent_use_existing">Use the existing files</string>
+    <string name="torrent_use_existing_off">Files with this name are already in the folder. They stay as they are, and the torrent gets a new folder of its own.</string>
+    <string name="torrent_use_existing_on">The files already in the folder are checked, and what is missing or different is downloaded into them.</string>
+    <string name="web_seeds_show_all">Show all %1$s</string>
+    <string name="web_seed_needs_vpn">Not checked: torrents may only use a VPN, and none is connected.</string>
     <string name="settings_all_files">Write into any folder</string>
     <string name="settings_all_files_on">Torrents go straight into the folder you pick, on the phone or an SD card. Check files and sharing work there too, with no copies.</string>
     <string name="settings_all_files_off">Off: a folder outside Download and Documents gets its torrents through app storage and a copy. Turn on Android’s “All files access” for Tailrace to write there directly.</string>
@@ -888,6 +894,9 @@
 
     <string name="settings_proxy">Proxy</string>
     <string name="proxy_off_body">Off · connects directly</string>
+    <string name="proxy_unreadable_body">The saved proxy couldn’t be read. Nothing connects until you set it again.</string>
+    <string name="browser_proxy_unsupported_title">The proxy can’t be used here</string>
+    <string name="browser_proxy_unsupported_body">Pages are set to load through your proxy, but this phone’s Android System WebView is too old for that, so nothing was loaded. Update Android System WebView, or turn the proxy off for the browser in Settings → Network.</string>
     <string name="proxy_summary_unused">%1$s · not used</string>
     <string name="proxy_title">Proxy</string>
     <string name="proxy_type_off">Off</string>
@@ -1017,6 +1026,8 @@
     <string name="web_seed_add_title">Add web link</string>
     <string name="web_seed_add_body">A link to one of this torrent’s files on a web server, or to a folder with all of them. Its pieces are fetched alongside the peers, so the torrent downloads faster.</string>
     <string name="web_seed_file">File</string>
+    <string name="torrent_files_search">Search files</string>
+    <string name="torrent_files_search_none">No file matches “%1$s”.</string>
     <string name="web_seed_check_ok">Same file size (%1$s), and the server sends parts of it</string>
     <string name="web_seed_check_ok_all">The torrent’s files are there: %1$s is the same size (%2$s), and the server sends parts of it</string>
     <string name="web_seed_all_files">All files</string>

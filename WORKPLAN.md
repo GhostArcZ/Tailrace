@@ -25,7 +25,8 @@ A native speaker reads the whole app in:
 
 ## Known problems
 
-- [ ] Combining a transport stream loses its very last video frame.
+- [ ] An advert whose sound has another sample rate or channel count than the show can sound wrong in the
+      combined MP4: the file has room for one description, and the show's is used.
 - [ ] Android's share sheet can show a number instead of a file's name. The receiving app gets the right
       name.
 

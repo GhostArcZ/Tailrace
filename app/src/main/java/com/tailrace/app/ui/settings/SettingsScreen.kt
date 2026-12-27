@@ -1,5 +1,6 @@
 package com.tailrace.app.ui.settings
 
+import androidx.compose.ui.unit.dp
 import com.tailrace.app.ui.components.AppSnackbar
 import com.tailrace.app.ui.components.numberText
 import com.tailrace.app.ui.components.copyText
@@ -50,6 +51,7 @@ import androidx.compose.runtime.key
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -183,9 +185,12 @@ fun SettingsScreen(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {
+                    // The bar keeps no distance of its own to the first card under a title of two lines.
+                    var lines by remember { mutableIntStateOf(1) }
                     Text(
                         stringResource(page?.title ?: R.string.settings_title),
-                        modifier = Modifier.semantics { heading() },
+                        onTextLayout = { lines = it.lineCount },
+                        modifier = Modifier.padding(bottom = if (lines > 1) Spacing.l else 0.dp).semantics { heading() },
                     )
                 },
                 navigationIcon = {
@@ -266,7 +271,11 @@ internal fun SpeedLimitSetting(settings: AppSettings, lastHours: TimeWindow, onE
             title = stringResource(R.string.settings_speed_limit),
             body = body,
             checked = on,
-            onCheckedChange = { onEvent(SettingsEvent.SpeedLimitOn(it)) },
+            onCheckedChange = {
+                // On with nothing typed would limit nothing.
+                if (it && settings.speedLimitValue <= 0) onEvent(SettingsEvent.SpeedLimitValue(unit.firstLimit))
+                onEvent(SettingsEvent.SpeedLimitOn(it))
+            },
         )
         AnimatedVisibility(visible = on) {
             Column {

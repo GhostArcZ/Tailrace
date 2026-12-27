@@ -51,7 +51,7 @@ class BaselineProfileGenerator {
             tap(By.desc("Files"))
             tap(By.desc("Browser"))
             tap(By.desc("Downloads"))
-            waitFor(By.desc("More options"))
+            waitFor(By.desc("Settings"))
             openSettings()
             flingList()
             tap(By.text("Speed and connections"))
@@ -59,7 +59,7 @@ class BaselineProfileGenerator {
             device.pressBack()
             device.waitForIdle()
             device.pressBack()
-            waitFor(By.desc("More options"))
+            waitFor(By.desc("Settings"))
         }
     }
 

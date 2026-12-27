@@ -103,7 +103,7 @@
     <string name="error_unknown">Download fehlgeschlagen</string>
     <string name="action_pause_item">%1$s pausieren</string>
     <string name="action_resume_item">%1$s fortsetzen</string>
-    <string name="action_share_torrent_item">%1$s mit anderen teilen</string>
+    <string name="torrent_share_again">Mit anderen teilen</string>
     <string name="action_stop_sharing_item">%1$s nicht mehr teilen</string>
     <string name="action_retry_item">%1$s wiederholen</string>
     <string name="action_open_item">%1$s öffnen</string>
@@ -203,6 +203,7 @@
     <string name="category_others">Andere</string>
     <string name="file_missing">Diese Datei wurde verschoben oder gelöscht.</string>
     <string name="file_no_app">Keine App auf diesem Gerät kann diese Datei öffnen.</string>
+    <string name="share_too_many">Es können höchstens %1$d Dateien auf einmal geteilt werden.</string>
     <string name="delete_file_body">„%1$s“ wird von deinem Gerät gelöscht.</string>
     <string name="file_deleted">%1$s gelöscht</string>
     <string name="file_left_single">„%1$s“ entfernt. Android hat Tailrace die Datei nicht löschen lassen, sie ist also noch auf deinem Gerät.</string>
@@ -329,7 +330,7 @@
     <string name="expected_hash">Erwarteter %1$s</string>
     <string name="paste_hash">Hash einfügen</string>
     <string name="hash_placeholder">Hash von der Downloadseite einfügen</string>
-    <string name="recommended">Empfohlen</string>
+    <string name="recommended">%1$s ist der empfohlene Typ</string>
     <string name="integrity_only">Nur Integrität, nicht sicher</string>
     <string name="verify_banner_auto">Wird nach dem Download automatisch geprüft. Bei einer Abweichung bleibt die Datei in Quarantäne.</string>
     <string name="verify_banner_manual">Wird nur geprüft, wenn du auf „Prüfen“ tippst. Bei einer Abweichung bleibt die Datei in Quarantäne.</string>
@@ -383,7 +384,7 @@
     <string name="files_title">Dateien</string>
     <string name="files_search_hint">Deine Downloads durchsuchen</string>
     <string name="storage_of_total_used">von %1$s belegt</string>
-    <string name="storage_everything_else">Alles andere</string>
+    <string name="storage_everything_else">Rest des Geräts</string>
     <string name="categories">Kategorien</string>
     <string name="recent">Zuletzt</string>
     <plurals name="file_count">
@@ -436,6 +437,7 @@
     <string name="link_error_not_found">Der Server hat unter diesem Link keine Datei (HTTP 404).</string>
     <string name="settings_title">Einstellungen</string>
     <string name="settings_default_folder">Standardordner</string>
+    <string name="settings_folder_lost">%1$s · der zuvor gewählte Ordner ist nicht mehr nutzbar</string>
     <string name="settings_organize">In Ordner sortieren</string>
     <string name="backup_export">Downloads und Einstellungen exportieren</string>
     <string name="backup_export_body">In eine Datei deiner Wahl: Liste, Lesezeichen und Einstellungen, nicht dein Browserverlauf</string>
@@ -503,7 +505,7 @@
     <string name="stats_empty_title">Noch nichts heruntergeladen</string>
     <string name="stats_empty_body">Fertige Downloads werden hier zusammengezählt: wie viel, wann und woher.</string>
     <string name="stats_total">Heruntergeladen</string>
-    <string name="stats_speed">Durchschnittstempo</string>
+    <string name="stats_speed">Mittleres Tempo</string>
     <string name="stats_weeks">Letzte 8 Wochen</string>
     <string name="stats_week_of">Woche ab %1$s</string>
     <string name="stats_week_value">Woche ab %1$s: %2$s</string>
@@ -542,17 +544,17 @@
     <string name="settings_organize_off">Aus</string>
     <string name="settings_organize_type">Nach Typ</string>
     <string name="settings_organize_site">Nach Website</string>
-    <string name="apk_warning_title">Diese App installieren?</string>
-    <string name="apk_warning_body_host">%1$s stammt von %2$s. Apps aus dem Web können deinem Handy schaden: Installiere sie nur, wenn du dieser Website vertraust.</string>
-    <string name="apk_warning_body">%1$s ist eine App. Apps aus dem Web können deinem Handy schaden: Installiere sie nur, wenn du ihrer Herkunft vertraust.</string>
-    <string name="apk_warning_install">Installieren</string>
+    <string name="apk_warning_title">Das ist eine App</string>
+    <string name="apk_warning_body_host">%1$s stammt von %2$s. Tailrace installiert keine Apps: Das geht in der Dateien-App deines Handys. Apps aus dem Web können deinem Handy schaden, installiere sie also nur, wenn du dieser Website vertraust.</string>
+    <string name="apk_warning_body">%1$s ist eine App. Tailrace installiert keine Apps: Das geht in der Dateien-App deines Handys. Apps aus dem Web können deinem Handy schaden, installiere sie also nur, wenn du ihrer Herkunft vertraust.</string>
+    <string name="apk_show_in_files">In Dateien anzeigen</string>
     <string name="settings_charging_only">Nur beim Laden</string>
     <string name="settings_charging_only_body">Downloads warten, bis das Handy am Strom hängt</string>
     <string name="settings_min_battery">Pausieren, wenn der Akku unter</string>
     <string name="settings_min_battery_body">Nicht beim Laden. Sobald geladen wird, geht es von selbst weiter.</string>
     <string name="settings_min_battery_off">Aus</string>
     <string name="settings_open_when_done">Fertige Dateien öffnen</string>
-    <string name="settings_open_when_done_body">Wenn Tailrace auf dem Bildschirm ist. Bei Apps wird vor dem Installieren immer gefragt.</string>
+    <string name="settings_open_when_done_body">Wenn Tailrace auf dem Bildschirm ist. Eine App wird nicht geöffnet: Sie kann in Dateien angezeigt werden.</string>
     <string name="settings_extract_zips">ZIP-Archive entpacken</string>
     <string name="settings_extract_zips_body">In einen Ordner neben dem Archiv, das erhalten bleibt</string>
     <string name="settings_reset_folder">Zurücksetzen</string>
@@ -819,6 +821,11 @@
     <string name="settings_section_torrents">Torrents</string>
     <string name="torrent_folder_copied">Dieser Ordner bekommt den Torrent über den App-Speicher: Er wird nach dem Download dorthin kopiert, und „Dateien prüfen“ kopiert ihn zurück.</string>
     <string name="torrent_folder_copied_allow">Tippe, damit Tailrace in jeden Ordner schreiben darf (Zugriff auf alle Dateien).</string>
+    <string name="torrent_use_existing">Vorhandene Dateien verwenden</string>
+    <string name="torrent_use_existing_off">Im Ordner sind schon Dateien mit diesem Namen. Sie bleiben, wie sie sind, und der Torrent bekommt einen eigenen neuen Ordner.</string>
+    <string name="torrent_use_existing_on">Die Dateien im Ordner werden geprüft, und was fehlt oder abweicht, wird in sie heruntergeladen.</string>
+    <string name="web_seeds_show_all">Alle %1$s anzeigen</string>
+    <string name="web_seed_needs_vpn">Nicht geprüft: Torrents dürfen nur ein VPN nutzen, und keines ist verbunden.</string>
     <string name="settings_all_files">In jeden Ordner schreiben</string>
     <string name="settings_all_files_on">Torrents landen direkt im gewählten Ordner, auf dem Handy oder einer SD-Karte. Prüfen und Teilen klappt dort auch, ohne Kopien.</string>
     <string name="settings_all_files_off">Aus: Ein Ordner außerhalb von Download und Documents bekommt seine Torrents über den App-Speicher und eine Kopie. Schalte Androids Zugriff auf alle Dateien ein, damit Tailrace direkt dorthin schreibt.</string>
@@ -839,6 +846,9 @@
     <string name="settings_encryption_body">Weniger Peers, aber dein Netz erkennt nicht, was geteilt wird</string>
     <string name="settings_proxy">Proxy</string>
     <string name="proxy_off_body">Aus · verbindet direkt</string>
+    <string name="proxy_unreadable_body">Der gespeicherte Proxy konnte nicht gelesen werden. Nichts verbindet sich, bis du ihn neu einstellst.</string>
+    <string name="browser_proxy_unsupported_title">Der Proxy ist hier nicht nutzbar</string>
+    <string name="browser_proxy_unsupported_body">Seiten sollen über deinen Proxy geladen werden, aber Android System WebView auf diesem Gerät ist dafür zu alt. Deshalb wurde nichts geladen. Aktualisiere Android System WebView oder schalte den Proxy für den Browser unter Einstellungen → Netzwerk aus.</string>
     <string name="proxy_summary_unused">%1$s · nicht genutzt</string>
     <string name="proxy_title">Proxy</string>
     <string name="proxy_type_off">Aus</string>
@@ -962,6 +972,8 @@
     <string name="web_seed_add_title">Weblink hinzufügen</string>
     <string name="web_seed_add_body">Ein Link zu einer Datei dieses Torrents auf einem Webserver oder zu einem Ordner mit allen. Seine Teile werden neben denen der Peers geholt, so geht der Download schneller.</string>
     <string name="web_seed_file">Datei</string>
+    <string name="torrent_files_search">Dateien suchen</string>
+    <string name="torrent_files_search_none">Keine Datei passt zu „%1$s“.</string>
     <string name="web_seed_check_ok">Gleiche Dateigröße (%1$s), und der Server sendet Teile davon</string>
     <string name="web_seed_check_ok_all">Die Dateien des Torrents sind da: %1$s ist gleich groß (%2$s), und der Server sendet Teile davon</string>
     <string name="web_seed_all_files">Alle Dateien</string>

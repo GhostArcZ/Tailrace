@@ -13,7 +13,11 @@ object Links {
         return trimmed
     }
 
-    private val urlInText = Regex("""https?://[^\s<>"'`]+""", RegexOption.IGNORE_CASE)
+    /**
+     * An apostrophe is part of a link ("…/it's.zip"), unless one opened the link as a quotation
+     * mark ('https://…'). One at the end is the sentence's ([TRAILING_PUNCTUATION]).
+     */
+    private val urlInText = Regex("""(?<=')https?://[^\s<>"'`]+|(?<!')https?://[^\s<>"`]+""", RegexOption.IGNORE_CASE)
 
     /**
      * The first web link in shared text ("Look at this: https://…"), without trailing
@@ -44,7 +48,7 @@ object Links {
         return url.substring(0, end)
     }
 
-    private const val TRAILING_PUNCTUATION = ".,;:!?»”"
+    private const val TRAILING_PUNCTUATION = ".,;:!?»”'’"
 
     /** Every web link in [text], in order, each once (a list pasted or shared at once). */
     fun allUrlsIn(text: String): List<String> =
@@ -55,9 +59,12 @@ object Links {
 
     /**
      * A web address after "tr=" or "ws=" belongs to a magnet link whose name wasn't encoded (a space
-     * or an apostrophe in it ends what is taken for the link).
+     * in it ends what is taken for the link). Apostrophes are as in [urlInText].
      */
-    private val linkInText = Regex("""magnet:\?[^\s<>"'`]+|(?<!\b(?:tr|ws|xs|as)(?:\.\d{1,3})?=)https?://[^\s<>"'`]+""", RegexOption.IGNORE_CASE)
+    private val linkInText = Regex(
+        """(?<=')(?:magnet:\?|https?://)[^\s<>"'`]+|(?<!')magnet:\?[^\s<>"`]+|(?<!'|\b(?:tr|ws|xs|as)(?:\.\d{1,3})?=)https?://[^\s<>"`]+""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /**
      * Every link in [text] that can be downloaded, in order, each once: web links and magnet links
@@ -72,6 +79,10 @@ object Links {
             }
             .distinctBy { MagnetLinks.infoHash(it.takeIf(MagnetLinks::isMagnet).orEmpty()) ?: it }
             .toList()
+
+    /** A piece of a link's path as it reads: "%20" is a space, and a "+" is a plus (only a query's is a space). */
+    fun decodeSegment(segment: String): String? =
+        runCatching { java.net.URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8") }.getOrNull()
 
     /** Last path segment, decoded; falls back to the host when the path is empty. */
     fun fileNameFrom(url: String): String {

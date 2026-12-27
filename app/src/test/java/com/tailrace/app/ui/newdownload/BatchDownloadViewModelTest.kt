@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -133,7 +134,7 @@ class BatchDownloadViewModelTest {
         // Added elsewhere while the sheet was open: not again from here.
         repository.existing.value += sample("magnet:?xt=urn:btih:$hash").copy(kind = DownloadKind.TORRENT)
         vm.submit()
-        withTimeout(5_000) { while (vm.state.value.submitting) kotlinx.coroutines.delay(10) }
+        inRealTime { while (vm.state.value.submitting) kotlinx.coroutines.delay(10) }
         assertEquals(emptyList<Any>(), repository.requests)
         assertTrue(vm.state.value.items.first().torrentAlreadyAdded)
     }
@@ -148,7 +149,7 @@ class BatchDownloadViewModelTest {
         torrentLinks += link
         served[link] = meta(hash)
         vm.recheckFailed()
-        withTimeout(5_000) { while (vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
+        inRealTime { while (vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
         assertTrue(vm.state.value.items.first().usable)
     }
 
@@ -186,7 +187,7 @@ class BatchDownloadViewModelTest {
         repository.existing.value = listOf(sample("https://a.example/old.zip"))
         val vm = BatchDownloadViewModel(prober, repository, settings, torrents)
         vm.open(listOf("https://a.example/1.zip", "https://a.example/2.bin", "https://a.example/gone", "https://a.example/old.zip"))
-        withTimeout(5_000) { while (vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
+        inRealTime { while (vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
         val items = vm.state.value.items.associateBy { it.url }
         assertTrue(items.getValue("https://a.example/1.zip").checked)
         // Can't be downloaded: never started, whatever its tick says.
@@ -200,21 +201,24 @@ class BatchDownloadViewModelTest {
         vm.toggle("https://a.example/1.zip")
         vm.toggle("https://a.example/1.zip")
         vm.submit()
-        withTimeout(5_000) { while (repository.requests.size < 2) kotlinx.coroutines.delay(10) }
+        inRealTime { while (repository.requests.size < 2) kotlinx.coroutines.delay(10) }
         assertEquals(listOf("https://a.example/1.zip", "https://a.example/2.bin"), repository.requests.map { it.url })
         assertTrue(repository.requests.all { it.wifiOnly })
         // A server that can't resume gets one connection; the others the chosen number.
         assertEquals(listOf(4, 1), repository.requests.map { it.connections })
     }
 
+    /** The links are looked up off the main thread, which the test's own clock doesn't wait for. */
+    private suspend fun inRealTime(wait: suspend () -> Unit) = withContext(Dispatchers.Default.limitedParallelism(1)) { withTimeout(5_000) { wait() } }
+
     private suspend fun openChecked(vararg links: String) = BatchDownloadViewModel(prober, repository, settings, torrents).also { vm ->
         vm.open(links.toList())
-        withTimeout(5_000) { while (vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
+        inRealTime { while (vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
     }
 
     private suspend fun BatchDownloadViewModel.submitAndWait() {
         submit()
-        withTimeout(5_000) { while (state.value.submitting) kotlinx.coroutines.delay(10) }
+        inRealTime { while (state.value.submitting) kotlinx.coroutines.delay(10) }
     }
 
     @Test
@@ -237,7 +241,7 @@ class BatchDownloadViewModelTest {
         back += "https://a.example/gone"
 
         vm.recheckFailed()
-        withTimeout(5_000) { while (vm.state.value.toStart.isEmpty()) kotlinx.coroutines.delay(10) }
+        inRealTime { while (vm.state.value.toStart.isEmpty()) kotlinx.coroutines.delay(10) }
         vm.submitAndWait()
 
         assertEquals(BatchEffect.Started(2), withTimeout(5_000) { vm.effects.first() })
@@ -266,11 +270,11 @@ class BatchDownloadViewModelTest {
         vm.submit()
         vm.close()
         vm.open(listOf("https://a.example/2.zip", "https://a.example/3.zip"))
-        withTimeout(5_000) { while (vm.state.value.items.size != 2 || vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
+        inRealTime { while (vm.state.value.items.size != 2 || vm.state.value.checking > 0) kotlinx.coroutines.delay(10) }
         vm.toggle("https://a.example/3.zip")
 
         gate.complete(Unit)
-        withTimeout(5_000) { while (repository.requests.isEmpty()) kotlinx.coroutines.delay(10) }
+        inRealTime { while (repository.requests.isEmpty()) kotlinx.coroutines.delay(10) }
 
         assertEquals("the first batch's link is still added", listOf("https://a.example/1.zip"), repository.requests.map { it.url })
         assertEquals(0, vm.state.value.started)

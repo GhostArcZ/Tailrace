@@ -1,5 +1,8 @@
 package com.tailrace.app.ui.browser
 
+import com.tailrace.app.R
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -164,6 +167,28 @@ class BrowserViewModel @Inject constructor(
      */
     fun proxyLogin(host: String, realm: String?): Pair<String, String>? = relay.loginFor(host, realm)
 
+    /**
+     * What [request] gets when the Browser is to use a proxy and this phone's WebView can't: a page
+     * that says so, and nothing is sent. Null otherwise. Any thread.
+     */
+    fun refused(request: WebResourceRequest): WebResourceResponse? {
+        if (!routing.browserProxyApplied.value.unsupported) return null
+        if (!request.isForMainFrame) return AdBlockPage.blockedPart()
+        return AdBlockPage.blockedPage(
+            appContext.getString(R.string.browser_proxy_unsupported_title),
+            appContext.getString(R.string.browser_proxy_unsupported_body),
+        )
+    }
+
+    /** Sites shown although their certificate is wrong, those of the private tabs apart. */
+    private val badCertificates = MutableStateFlow(emptySet<Pair<String, Boolean>>())
+    val certificateExceptions: StateFlow<Set<Pair<String, Boolean>>> = badCertificates.asStateFlow()
+
+    /** The user went on to [host] past the warning; the WebView asks no more for it until it is forgotten. */
+    fun acceptCertificate(host: String, private: Boolean) {
+        badCertificates.update { it + (host.lowercase() to private) }
+    }
+
     /** Whether the ad blocker is on (Settings, or the page menu). */
     val adBlock: StateFlow<Boolean> = settings.settings.map { it.adBlock }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -254,6 +279,7 @@ class BrowserViewModel @Inject constructor(
      */
     private inner class ServiceWorkers(private val private: Boolean) : ServiceWorkerClient() {
         override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+            refused(request)?.let { return it }
             val tab = shown.value?.takeIf { it.private == private }
             val pageUrl = request.requestHeaders["Referer"] ?: tab?.url
             if (shouldBlockAd(request.url.toString(), pageUrl)) {
@@ -290,7 +316,7 @@ class BrowserViewModel @Inject constructor(
                 val subsequentChange = seenReady
                 seenReady = true
                 open.mapNotNull { it.view as? PageWebView }.forEach { view ->
-                    val toggled = view.blockWebRtc(state.proxied)
+                    val toggled = view.blockWebRtc(state.proxied) or view.refuseNetwork(state.unsupported)
                     val shouldReload = if (subsequentChange) state.proxied || toggled else state.proxied && view.url != null
                     if (shouldReload) {
                         clearProxyAuthAttempt(view)
@@ -310,8 +336,8 @@ class BrowserViewModel @Inject constructor(
         // A new tab is kept too (as an empty address), so the tabs come back as they were.
         // A private one is never written down: it goes with the process.
         val kept = open.filter { !it.private && (it.url != null || it.isBlank) }
-        saved[URLS_KEY] = ArrayList(kept.map { it.url.orEmpty() })
-        saved[TITLES_KEY] = ArrayList(kept.map { it.title.orEmpty() })
+        saved[URLS_KEY] = ArrayList(TabPolicy.urlsToSave(kept.map { it.url.orEmpty() }))
+        saved[TITLES_KEY] = ArrayList(kept.map { TabPolicy.titleToSave(it.title) })
         saved[CURRENT_KEY] = kept.indexOf(shown.value)
     }
 
@@ -333,7 +359,10 @@ class BrowserViewModel @Inject constructor(
 
     /** Clears what the private tabs kept once the last one is closed and no WebView of theirs is left. */
     private fun endPrivateIfOver() {
-        if (privateViews.isEmpty() && open.none { it.private }) privateBrowsing.end()
+        if (privateViews.isEmpty() && open.none { it.private }) {
+            privateBrowsing.end()
+            badCertificates.update { all -> all.filterNotTo(HashSet()) { it.second } }
+        }
     }
 
     /** A WebView for [tab], with the hook that reports the playlists its page's player reads (see [StreamHook]). */
@@ -350,6 +379,7 @@ class BrowserViewModel @Inject constructor(
     ).also { view ->
         // Decided before anything loads in it, also for a tab restored as the app starts.
         (view as? PageWebView)?.blockWebRtc(routing.browserProxied())
+        (view as? PageWebView)?.refuseNetwork(routing.browserProxyApplied.value.unsupported)
         tab.files.install(view)
         StreamHook.install(view) { report -> tab.reported(report.copy(page = report.page ?: tab.url)) }
     }
@@ -421,6 +451,7 @@ class BrowserViewModel @Inject constructor(
         tab.owner = null
         tab.bundle = null
         tab.close()
+        if (!closingAll) forgetOldClosed(MAX_CLOSED)
         if (shown.value === tab) {
             shown.value = TabPolicy.afterClosing(tab.openerId, open.map { it.id })?.let(::tab)
         }
@@ -435,6 +466,13 @@ class BrowserViewModel @Inject constructor(
     private val closedTabs = ArrayDeque<ClosedTab>()
     private val closedCount = MutableStateFlow(0)
 
+    private var closingAll = false
+
+    private fun forgetOldClosed(keep: Int) {
+        while (closedTabs.size > keep) closedTabs.removeFirst()
+        closedCount.value = closedTabs.size
+    }
+
     /** Whether [reopen] has a tab to bring back. */
     val canReopen: StateFlow<Boolean> = closedCount.map { it > 0 }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -446,7 +484,6 @@ class BrowserViewModel @Inject constructor(
         closedTabs += closed
         // A page's saved state can be large: only the last few keep theirs, the others load their address.
         if (closedTabs.size > MAX_CLOSED_PAGES) closedTabs[closedTabs.size - 1 - MAX_CLOSED_PAGES].page = null
-        if (closedTabs.size > MAX_CLOSED) closedTabs.removeFirst()
         closedCount.value = closedTabs.size
         return closed
     }
@@ -477,7 +514,11 @@ class BrowserViewModel @Inject constructor(
 
     /** Closes every tab, or every private one. */
     fun closeAllTabs(onlyPrivate: Boolean = false): List<ClosedTab> {
+        // All of them can come back, however many they were.
+        closingAll = true
         val closed = open.filter { it.private || !onlyPrivate }.mapNotNull(::closeTab)
+        closingAll = false
+        forgetOldClosed(maxOf(MAX_CLOSED, closed.size))
         if (!onlyPrivate) shown.value = null
         publish()
         return closed
@@ -520,13 +561,34 @@ class BrowserViewModel @Inject constructor(
         if (running) view.onResume() else view.onPause()
     }
 
+    /** The Browser is on screen, so its pages' timers run. */
+    private var timersWanted = true
+
+    /**
+     * Pausing a WebView holds its drawing and media, not its scripts: those of every page went on with
+     * the app in the background, using the battery. Their timers stop for all WebViews together, so
+     * only when the Browser as a whole is out of sight, and not while a page still hands over a file.
+     */
+    fun runTimers(view: WebView, run: Boolean) {
+        timersWanted = run
+        if (run || saving.value == null) applyTimers(view)
+    }
+
+    private fun applyTimers(view: WebView) {
+        if (timersWanted) view.resumeTimers() else view.pauseTimers()
+    }
+
     /** What a held view runs with: keeps proxy auth, ad blocking, address/title, and renderer-gone safety. */
     private inner class HoldingClient(private val tab: BrowserTab) : WebViewClient() {
+        /** Between a page's start and its end, its address only settles (see [BrowserTab.addressIs]). */
+        private var loading = false
+
         override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String, realm: String?) {
             if (!handleProxyAuth(view, handler, host, realm)) super.onReceivedHttpAuthRequest(view, handler, host, realm)
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            refused(request)?.let { return it }
             if (request.isForMainFrame) tab.detector.mainFrameRequested()
             val pageUrl = if (request.isForMainFrame) request.url.toString() else tab.url
             if (shouldBlockAd(request.url.toString(), pageUrl)) {
@@ -545,14 +607,19 @@ class BrowserViewModel @Inject constructor(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             clearProxyAuthAttempt(view)
+            loading = true
+            if (view === tab.view) tab.newPage(url)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            loading = false
             if (view === tab.view) tab.pageNavigated(view.url, view.title)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            if (view === tab.view) tab.pageNavigated(view.url, view.title)
+            if (view !== tab.view) return
+            tab.addressIs(url, loaded = loading)
+            tab.pageNavigated(view.url, view.title)
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -763,6 +830,7 @@ class BrowserViewModel @Inject constructor(
                 save(file, name, page)
             } finally {
                 saving.compareAndSet(name, null)
+                if (!timersWanted) open.firstNotNullOfOrNull { it.view }?.let(::applyTimers)
                 file.release()
             }
             saves.send(name to saved)
@@ -798,7 +866,11 @@ class BrowserViewModel @Inject constructor(
     suspend fun clearAllSiteData() {
         BrowserWebView.clearSiteData(appContext)
         privateBrowsing.clear()
-        privateViews.firstOrNull()?.clearCache(true)
+        privateViews.firstOrNull()?.run {
+            clearCache(true)
+            clearSslPreferences()
+        }
+        badCertificates.value = emptySet()
     }
 
     /** [tab]'s page is [url]: noted in the history, unless the tab is private. */
@@ -806,6 +878,7 @@ class BrowserViewModel @Inject constructor(
         if (tab.private) return
         // The ad blocker's page for a blocked site is no visit.
         if (adBlocker.knownBlocked(url)) return
+        if (!tab.notesVisit(url, title)) return
         viewModelScope.launch { history.record(url, title) }
     }
 

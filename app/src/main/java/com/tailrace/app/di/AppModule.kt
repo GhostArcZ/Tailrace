@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
+import com.tailrace.app.data.settings.SettingsRepository
 import com.tailrace.app.background.WorkAutoBackupSchedule
 import com.tailrace.app.data.backup.AutoBackupSchedule
 import com.tailrace.app.data.backup.BackupFolder
@@ -63,6 +64,7 @@ import com.tailrace.app.data.db.MIGRATION_8_9
 import com.tailrace.app.data.db.MIGRATION_9_10
 import com.tailrace.app.data.db.MIGRATION_10_11
 import com.tailrace.app.data.db.MIGRATION_11_12
+import com.tailrace.app.data.db.MIGRATION_12_13
 import com.tailrace.app.data.db.RetryingRowsCallback
 import com.tailrace.app.data.network.ProxyRouting
 import com.tailrace.app.engine.VpnMonitor
@@ -92,7 +94,7 @@ object AppModule {
         Room.databaseBuilder(context, AppDatabase::class.java, "tailrace.db")
             .addMigrations(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
+                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
             )
             .addCallback(RetryingRowsCallback)
             .build()
@@ -120,10 +122,11 @@ object AppModule {
     @Singleton
     fun provideOkHttp(cookies: SessionCookies, proxy: ProxyRouting, kept: com.tailrace.app.engine.http.KeptPageData): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(kept.interceptor)
+        // Before the proxy's: that one decides which names may be looked up at all.
+        .dns(TimeoutDns())
         // Settings → Network → Proxy: asked for each new connection, so a change applies at once.
         .let { proxy.route(it) }
         .addNetworkInterceptor(SessionCookieInterceptor(cookies))
-        .dns(TimeoutDns())
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
@@ -226,7 +229,8 @@ object SettingsModule {
     @ProxyDataStore
     fun provideProxyDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
         PreferenceDataStoreFactory.create(
-            corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+            // Not the defaults: they mean no proxy, and everything would connect directly.
+            corruptionHandler = ReplaceFileCorruptionHandler { SettingsRepository.unreadableProxy() },
         ) { context.preferencesDataStoreFile("proxy") }
 
     @Provides

@@ -88,4 +88,23 @@ class SharedTextTest {
         val raw = "magnet:?xt=urn:btih:$hash&dn=Don't Look Up&tr=http://tracker.example/announce&ws.1=https://seed.example/a"
         assertEquals(1, Links.allLinksIn(raw).size)
     }
+
+    @Test
+    fun anApostropheInALinkIsPartOfIt() {
+        val link = "https://example.com/files/it's%20here.zip"
+        assertEquals(listOf(link), Links.allLinksIn(link))
+        assertEquals(listOf(link, "https://b.example/2.zip"), Links.allLinksIn("$link\nhttps://b.example/2.zip"))
+        // Around a link it is a quotation mark.
+        assertEquals(listOf("https://a.example/1.zip", "https://b.example/2.zip"), Links.allLinksIn("['https://a.example/1.zip', 'https://b.example/2.zip']"))
+        assertEquals("https://a.example/1.zip", Links.firstUrlIn("Bob's 'https://a.example/1.zip'"))
+        val magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Don't&tr=http://tracker.example/announce"
+        assertEquals(listOf(magnet), Links.allLinksIn(magnet))
+        assertEquals(magnet, com.tailrace.app.domain.model.MagnetLinks.find("Get $magnet now"))
+    }
+
+    @Test
+    fun aPlusInAPathIsAPlus() {
+        assertEquals("c++ guide.pdf", Links.decodeSegment("c++%20guide.pdf"))
+        assertNull(Links.decodeSegment("100%"))
+    }
 }

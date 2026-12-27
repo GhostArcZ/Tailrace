@@ -113,6 +113,32 @@ interface PartFiles {
      */
     suspend fun torrentDir(download: DownloadEntity): File = torrentScratch(download.id).apply { mkdirs() }
 
+    /**
+     * Whether a new torrent [download] whose top folder or file is [root] would meet files already in
+     * its folder (the user's own, or another download's) that it could go on from. [paths] are its own
+     * files, relative to that folder. Not when one of them is another app's, which it may not open.
+     */
+    suspend fun torrentWouldMeet(download: DownloadEntity, root: String, paths: List<String>): Boolean = false
+
+    /**
+     * Where a torrent starting in [dir] is written so that it meets no files already there under its
+     * name ([root], its files [paths]), which libtorrent would take for its own and write over: [dir],
+     * or a new folder in it ("Name (1)").
+     */
+    fun torrentDirOfItsOwn(dir: File, root: String, paths: List<String>): File {
+        if (!meetsFiles(dir, root, paths)) return dir
+        val name = ownDirName(root)
+        val own = generateSequence(1) { it + 1 }.map { File(dir, "$name ($it)") }.first { !it.exists() }
+        if (!own.mkdirs()) throw java.io.IOException("Couldn't make the folder ${own.path}")
+        return own
+    }
+
+    /** Takes [dir] away again when it is one [torrentDirOfItsOwn] made for [root], and empty. */
+    fun removeOwnTorrentDir(dir: File, root: String) {
+        val made = Regex(Regex.escape(ownDirName(root)) + """ \(\d+\)""").matches(dir.name)
+        if (made && dir.list()?.isEmpty() == true) dir.delete()
+    }
+
     /** Copies a finished torrent's [content] from [torrentScratch] into a picked folder. Returns where it is. */
     suspend fun exportTorrent(download: DownloadEntity, content: File): Published = Published(content.path, content.name)
 
@@ -165,17 +191,18 @@ interface PartFiles {
 
     /**
      * A finished torrent made available: copied out of app storage if it was kept there (a picked
-     * folder) and that didn't happen yet, and anything it kept in app storage removed.
+     * folder) and that didn't happen yet, and anything it kept in app storage removed. [partsFile]
+     * is libtorrent's file of pieces shared with skipped files.
      */
-    suspend fun publishTorrent(download: DownloadEntity): Published {
+    suspend fun publishTorrent(download: DownloadEntity, partsFile: String? = null): Published {
         val path = download.finalPath ?: throw java.io.FileNotFoundException("no files for ${download.fileName}")
         val scratch = torrentScratch(download.id)
         val published = if (File(path).startsWith(scratch)) exportTorrent(download, File(path)) else Published(path, File(path).name)
         scratch.deleteRecursively()
-        // libtorrent's file of pieces shared with skipped files: of no use once it is finished
-        // (a later Check files fetches them again), and not to be left in the user's folder.
-        val hash = download.torrentInfoHash
-        if (hash != null && !path.startsWith("content://")) File(path).parentFile?.let { File(it, ".$hash.parts").delete() }
+        // Of no use once it is finished (a later Check files fetches them again), and not to be
+        // left in the user's folder.
+        val parts = partsFile ?: download.torrentInfoHash?.let { ".$it.parts" }
+        if (parts != null && !path.startsWith("content://")) File(path).parentFile?.let { File(it, parts).delete() }
         return published
     }
 
@@ -185,21 +212,48 @@ interface PartFiles {
      */
     fun deleteTorrentFiles(dir: String, relativePaths: List<String>) {
         val base = File(dir).canonicalFile
+        val inside = base.path + File.separator
+        val folders = HashSet<File>()
         relativePaths.forEach { relative ->
             val file = File(base, relative).canonicalFile
             // Only inside the folder: a path that climbs out of it ("../") is never followed.
-            if (!file.path.startsWith(base.path + File.separator)) return@forEach
+            if (!file.path.startsWith(inside)) return@forEach
             file.delete()
             var parent = file.parentFile
-            while (parent != null && parent != base && parent.path.startsWith(base.path + File.separator) && parent.list()?.isEmpty() == true) {
-                parent.delete()
-                parent = parent.parentFile
-            }
+            while (parent != null && parent.path.startsWith(inside) && folders.add(parent)) parent = parent.parentFile
         }
+        // Each folder once, after all the files, the inner ones first. One that isn't empty stays by itself.
+        folders.sortedByDescending { it.path.length }.forEach { it.delete() }
     }
+
+    /** Where [exportTorrent]'s copy is has been stored: from here it is the download's, not one to take away. */
+    fun torrentCopyStored(id: Long) = Unit
 
     /** Deletes the folder (or file) a finished torrent was copied to in a picked folder. */
     fun deleteTorrentDocument(uri: String) = Unit
+}
+
+/** Whether [entry] is a file, or a folder with a file somewhere in it. An empty file says nothing: libtorrent makes those itself. */
+internal fun holdsFiles(entry: File): Boolean = entry.walkTopDown().any { it.isFile && it.length() > 0 }
+
+/**
+ * Whether a torrent written in [dir] would meet files there: any in its [root], or one of its own
+ * [paths]. Those are asked for one by one, because Android leaves other apps' files out of a folder's
+ * list but still tells of one asked for by its name. An empty one counts when it can't be written.
+ */
+internal fun meetsFiles(dir: File, root: String, paths: List<String>): Boolean =
+    holdsFiles(File(dir, root)) || paths.any { path -> File(dir, path).let { it.isFile && (it.length() > 0 || !it.canWrite()) } }
+
+/** Whether every one of [paths] that is in [dir] can be read and written, so a torrent can go on from them. */
+internal fun canGoOnFrom(dir: File, paths: List<String>): Boolean =
+    paths.all { path -> File(dir, path).let { !it.exists() || (it.canRead() && it.canWrite()) } }
+
+private const val MAX_OWN_DIR_NAME = 100
+
+private fun ownDirName(root: String): String {
+    val ext = root.substringAfterLast('.', "")
+    val name = if (ext.length in 1..4 && ext.all { it.isLetterOrDigit() }) root.dropLast(ext.length + 1) else root
+    return name.take(MAX_OWN_DIR_NAME).trimEnd(' ', '.').ifEmpty { "torrent" }
 }
 
 /** The sub-folder a new download's part is made in (Settings → Sort into folders); none by default. */

@@ -1,5 +1,6 @@
 package com.tailrace.app.ui
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
@@ -7,12 +8,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.height
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -24,6 +31,7 @@ import com.tailrace.app.ui.browser.BrowserUiState
 import com.tailrace.app.ui.components.LocalMainNavHidden
 import com.tailrace.app.ui.components.PreviewTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -109,5 +117,37 @@ class BrowserLayoutTest {
         compose.runOnUiThread { navHidden = false }
         compose.waitForIdle()
         assertEquals(boxShown.top.value, compose.onNodeWithContentDescription("Search or enter address").getBoundsInRoot().top.value, 0.5f)
+    }
+
+    @Test
+    fun theAddressShowsFromItsBeginningAfterTyping() = showsFromItsBeginning(LayoutDirection.Ltr)
+
+    @Test
+    fun theAddressShowsFromItsBeginningInARightToLeftLanguage() = showsFromItsBeginning(LayoutDirection.Rtl)
+
+    private fun showsFromItsBeginning(direction: LayoutDirection) {
+        val page = "https://first.example.org/a/long/way/down/to/the/page.html"
+        var state by mutableStateOf(BrowserUiState(url = page))
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                PreviewTheme { BrowserScreen(state, BrowserActions()) { Box(it.testTag("page")) } }
+            }
+        }
+        val box = compose.onNodeWithContentDescription("Search or enter address")
+        fun picture() = compose.waitForIdle().let { box.captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false) }
+        val neverTypedIn = picture()
+
+        box.performTextReplacement("https://second.example.org/another/long/way/down/to/the/page.html")
+        compose.waitForIdle()
+        box.performImeAction()
+        assertTrue("the same address, after typing", picture().sameAs(neverTypedIn))
+
+        compose.runOnUiThread { state = state.copy(url = "https://third.example.org/one/more/long/way/down/to/a/page.html") }
+        assertFalse("another page has another address", picture().sameAs(neverTypedIn))
+        compose.runOnUiThread { state = state.copy(url = page) }
+        assertTrue("a page opened after it", picture().sameAs(neverTypedIn))
+        // The same beginning with another end looks the same only when it is the beginning that shows.
+        compose.runOnUiThread { state = state.copy(url = page.replace("page.html", "another/one.html")) }
+        assertTrue("its beginning shows, not its end", picture().sameAs(neverTypedIn))
     }
 }

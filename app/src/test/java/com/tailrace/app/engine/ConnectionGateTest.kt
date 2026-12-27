@@ -147,4 +147,51 @@ class ConnectionGateTest {
         assertTrue(gate.serverRefused())
         assertEquals(3, gate.currentLimit)
     }
+
+    @Test(timeout = 15_000)
+    fun roomTakenByAnotherDownloadLowersTheLimitOnlyWhileItIsTaken() = runBlocking {
+        val learned = mutableListOf<Int>()
+        val host = HostConnections.Host()
+        host.opened()                      // another download's connection
+        val gate = ConnectionGate(initialLimit = 4, onLimitLowered = { learned += it }, host = host)
+        gate.enter(); gate.accepted()
+        gate.enter()
+        gate.leave(wasAccepted = false)
+        assertTrue(gate.serverRefused())
+        assertEquals(1, gate.currentLimit)
+        assertTrue("not what the server allows", learned.isEmpty())
+
+        val waiting = async { gate.enter() }
+        delay(100)
+        assertFalse(waiting.isCompleted)
+        host.closed()
+        withTimeout(5_000) { waiting.await() }
+        assertEquals(4, gate.currentLimit)
+    }
+
+    @Test
+    fun aBrokenConnectionIsNotPassedOnAsWhatTheServerAllows() = runBlocking {
+        val learned = mutableListOf<Int>()
+        val gate = ConnectionGate(initialLimit = 4, onLimitLowered = { learned += it })
+        gate.enter(); gate.accepted()
+        gate.enter()
+        gate.leave(wasAccepted = false)
+        assertTrue(gate.serverRefused(answered = false))
+        assertEquals(1, gate.currentLimit)
+        assertTrue(learned.isEmpty())
+    }
+
+    @Test
+    fun whatAServerAllowsIsForgottenAfterAWhile() {
+        var now = 0L
+        val host = HostConnections { now }.of("example.com")
+        host.learn(3)
+        host.learn(2)
+        host.learn(5)
+        assertEquals("the lowest lately", 2, host.limit)
+        now += 11L * 60 * 1_000_000_000
+        assertNull(host.limit)
+        host.learn(5)
+        assertEquals(5, host.limit)
+    }
 }

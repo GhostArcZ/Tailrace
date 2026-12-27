@@ -8,7 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [DownloadEntity::class, SegmentEntity::class, LinkHistoryEntity::class, HistoryEntity::class, BookmarkEntity::class, SiteSettingsEntity::class, WebSeedEntity::class],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -117,6 +117,13 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE bookmarks ADD COLUMN folder TEXT")
         db.execSQL("ALTER TABLE downloads ADD COLUMN privateSession TEXT")
+    }
+}
+
+/** How long each download ran, for its average speed. */
+val MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE downloads ADD COLUMN activeMs INTEGER")
     }
 }
 

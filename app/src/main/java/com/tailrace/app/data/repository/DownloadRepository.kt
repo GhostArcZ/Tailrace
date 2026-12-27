@@ -61,6 +61,8 @@ data class TorrentChoice(
     val priorities: String?,
     val sequential: Boolean,
     val firstLastFirst: Boolean = false,
+    /** Go on from the files already in the folder under the torrent's name (else it gets a folder of its own). */
+    val useExisting: Boolean = false,
 )
 
 /** A streaming link and the quality picked for it. */
@@ -199,6 +201,9 @@ interface DownloadRepository {
 
     /** A web server's copy of file [fileIndex] of torrent [id], fetched alongside the peers. */
     suspend fun addWebSeed(id: Long, url: String, fileIndex: Int)
+
+    /** Whether a torrent's web sources may be asked now: not without a VPN when torrents may only use one. */
+    suspend fun webSourcesAllowed(): Boolean = true
 
     /** Adds multiple web sources to torrent [id] in one transaction. */
     suspend fun addWebSeeds(id: Long, seeds: List<Pair<String, Int>>) {

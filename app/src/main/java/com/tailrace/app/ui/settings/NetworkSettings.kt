@@ -164,6 +164,7 @@ internal fun seedGoalText(goal: SeedGoal): String = when (goal) {
 /** "Off · connects directly", or "SOCKS5 · 10.0.0.2:1080 · Downloads, Torrents". */
 @Composable
 internal fun proxySummary(proxy: ProxySettings): String {
+    if (proxy.unreadable) return stringResource(R.string.proxy_unreadable_body)
     if (!proxy.active) return stringResource(R.string.proxy_off_body)
     val uses = buildList {
         if (proxy.forDownloads) add(stringResource(R.string.proxy_for_downloads))
@@ -196,7 +197,7 @@ internal fun ProxySheet(
     test: suspend (ProxySettings) -> ProxyCheck,
 ) {
     AdaptiveSheet(onDismissRequest = onDismiss) {
-        ProxyContent(current, onSave, test)
+        ProxyContent(current.takeIf { !it.unreadable } ?: ProxySettings(), onSave, test)
     }
 }
 
@@ -218,8 +219,10 @@ internal fun ProxyContent(
     var forBrowser by rememberSaveable { mutableStateOf(current.forBrowser) }
     var forTorrents by rememberSaveable { mutableStateOf(current.forTorrents) }
     var forTorrentPeers by rememberSaveable { mutableStateOf(current.forTorrentPeers) }
-    var check by remember { mutableStateOf(initialCheck) }
-    var testing by remember { mutableStateOf(false) }
+    // The result, and the test running, each with the values it is about: it says nothing of others typed since.
+    var checked by remember { mutableStateOf<Pair<List<Any>, ProxyCheck>?>(null) }
+    var testing by remember { mutableStateOf<List<Any>?>(null) }
+    var testJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
 
     val typedPort = port.text.toString().toIntOrNull()
@@ -240,10 +243,10 @@ internal fun ProxyContent(
     val portError = on && port.text.isNotEmpty() && typedPort !in 1..65535
     val canSave = !on || (ProxySettings.isValidHost(draft.host) && !portError)
 
-    // Clear stale test results whenever any connection or credential field changes.
-    androidx.compose.runtime.LaunchedEffect(draft.type, draft.host, draft.port, draft.auth, draft.username, draft.password) {
-        if (check != initialCheck) check = null
-    }
+    val typed = listOf(draft.type, draft.host, draft.port, draft.auth, draft.username, draft.password)
+    val first = remember { typed }
+    val check = checked?.takeIf { it.first == typed }?.second ?: initialCheck.takeIf { checked == null && typed == first }
+    val testingThis = testing == typed
 
     Column(
         modifier = Modifier
@@ -264,10 +267,7 @@ internal fun ProxyContent(
         ConnectedChoiceGroup(
             options = ProxyType.entries,
             selected = type,
-            onSelect = {
-                type = it
-                check = null
-            },
+            onSelect = { type = it },
             label = { proxyTypeText(it) },
         )
         AnimatedVisibility(visible = on) {
@@ -349,7 +349,7 @@ internal fun ProxyContent(
                         }
                     }
                 }
-                ProxyCheckLine(testing, check)
+                ProxyCheckLine(testingThis, check)
             }
         }
         com.tailrace.app.ui.components.FittingButtonRow(
@@ -359,17 +359,18 @@ internal fun ProxyContent(
             if (on) {
                 FilledTonalButton(
                     onClick = {
-                        testing = true
-                        check = null
-                        scope.launch {
+                        testJob?.cancel()
+                        testing = typed
+                        checked = null
+                        testJob = scope.launch {
                             try {
-                                check = test(draft)
+                                checked = typed to test(draft)
                             } finally {
-                                testing = false
+                                if (testing == typed) testing = null
                             }
                         }
                     },
-                    enabled = canSave && !testing,
+                    enabled = canSave && !testingThis,
                     modifier = Modifier.heightIn(min = Dimens.MainButton),
                 ) {
                     Text(stringResource(R.string.proxy_test), style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1, softWrap = false)
@@ -377,7 +378,7 @@ internal fun ProxyContent(
             }
             Button(
                 onClick = { onSave(if (on) draft else current.copy(type = ProxyType.OFF)) },
-                enabled = canSave && !testing,
+                enabled = canSave && !testingThis,
                 modifier = Modifier.heightIn(min = Dimens.MainButton),
             ) {
                 Text(stringResource(R.string.proxy_save), style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1, softWrap = false)
@@ -405,7 +406,8 @@ private fun ProxyCheckLine(testing: Boolean, check: ProxyCheck?) {
         check is ProxyCheck.Failed -> InfoBanner(
             icon = R.drawable.ic_error,
             text = stringResource(if (check.wrongLogin) R.string.proxy_wrong_login else R.string.proxy_failed),
-            detail = check.reason,
+            // Java's own messages can end in an empty line.
+            detail = check.reason.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n"),
             colors = MaterialTheme.extendedColors.fail,
         )
     }

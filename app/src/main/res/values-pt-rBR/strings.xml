@@ -107,7 +107,7 @@
     <string name="error_unknown">O download falhou</string>
     <string name="action_pause_item">Pausar %1$s</string>
     <string name="action_resume_item">Retomar %1$s</string>
-    <string name="action_share_torrent_item">Começar a compartilhar %1$s com outros</string>
+    <string name="torrent_share_again">Compartilhar com outros</string>
     <string name="action_stop_sharing_item">Parar de compartilhar %1$s</string>
     <string name="action_retry_item">Tentar %1$s de novo</string>
     <string name="action_open_item">Abrir %1$s</string>
@@ -217,6 +217,7 @@
     <string name="category_others">Outros</string>
     <string name="file_missing">Este arquivo foi movido ou excluído.</string>
     <string name="file_no_app">Nenhum app deste dispositivo consegue abrir este arquivo.</string>
+    <string name="share_too_many">É possível compartilhar no máximo %1$d arquivos de uma vez.</string>
     <string name="delete_file_body">“%1$s” será excluído do seu dispositivo.</string>
     <string name="file_deleted">%1$s excluído</string>
     <string name="file_left_single">“%1$s” removido. O Android não deixou o Tailrace excluir o arquivo, então ele continua no seu dispositivo.</string>
@@ -358,7 +359,7 @@
     <string name="expected_hash">%1$s esperado</string>
     <string name="paste_hash">Colar hash</string>
     <string name="hash_placeholder">Cole o hash da página de download</string>
-    <string name="recommended">Recomendado</string>
+    <string name="recommended">%1$s é o tipo recomendado</string>
     <string name="integrity_only">Só integridade, não é seguro</string>
     <string name="verify_banner_auto">Verifica automaticamente quando o download termina. Se não conferir, o arquivo fica em quarentena.</string>
     <string name="verify_banner_manual">Só verifica quando você toca em Verificar. Se não conferir, o arquivo fica em quarentena.</string>
@@ -413,7 +414,7 @@
     <string name="files_title">Arquivos</string>
     <string name="files_search_hint">Pesquisar nos seus downloads</string>
     <string name="storage_of_total_used">de %1$s em uso</string>
-    <string name="storage_everything_else">Todo o resto</string>
+    <string name="storage_everything_else">Resto do dispositivo</string>
     <string name="categories">Categorias</string>
     <string name="recent">Recentes</string>
     <plurals name="file_count">
@@ -470,6 +471,7 @@
     <string name="link_error_not_found">O servidor não tem arquivo neste link (HTTP 404).</string>
     <string name="settings_title">Configurações</string>
     <string name="settings_default_folder">Pasta padrão</string>
+    <string name="settings_folder_lost">%1$s · a pasta escolhida antes não pode mais ser usada</string>
     <string name="settings_organize">Organizar em pastas</string>
     <string name="backup_export">Exportar downloads e configurações</string>
     <string name="backup_export_body">Para um arquivo que você escolher: a lista, os favoritos e as configurações, não o histórico de navegação</string>
@@ -582,17 +584,17 @@
     <string name="settings_organize_off">Não</string>
     <string name="settings_organize_type">Por tipo</string>
     <string name="settings_organize_site">Por site</string>
-    <string name="apk_warning_title">Instalar este app?</string>
-    <string name="apk_warning_body_host">%1$s veio de %2$s. Apps da web podem prejudicar seu telefone: instale só se confiar nesse site.</string>
-    <string name="apk_warning_body">%1$s é um app. Apps da web podem prejudicar seu telefone: instale só se confiar na origem.</string>
-    <string name="apk_warning_install">Instalar</string>
+    <string name="apk_warning_title">Isto é um app</string>
+    <string name="apk_warning_body_host">%1$s veio de %2$s. O Tailrace não instala apps: você pode fazer isso no app Arquivos do seu telefone. Apps da web podem prejudicar seu telefone, então instale só se confiar nesse site.</string>
+    <string name="apk_warning_body">%1$s é um app. O Tailrace não instala apps: você pode fazer isso no app Arquivos do seu telefone. Apps da web podem prejudicar seu telefone, então instale só se confiar na origem.</string>
+    <string name="apk_show_in_files">Mostrar em Arquivos</string>
     <string name="settings_charging_only">Somente ao carregar</string>
     <string name="settings_charging_only_body">Os downloads esperam até o telefone ser ligado na tomada</string>
     <string name="settings_min_battery">Pausar quando a bateria estiver abaixo de</string>
     <string name="settings_min_battery_body">Não enquanto carrega. Eles continuam sozinhos quando começar a carregar.</string>
     <string name="settings_min_battery_off">Não</string>
     <string name="settings_open_when_done">Abrir arquivos concluídos</string>
-    <string name="settings_open_when_done_body">Quando o Tailrace está na tela. Apps para instalar sempre perguntam antes.</string>
+    <string name="settings_open_when_done_body">Quando o Tailrace está na tela. Um app não é aberto: ele pode ser mostrado em Arquivos.</string>
     <string name="settings_extract_zips">Extrair arquivos ZIP</string>
     <string name="settings_extract_zips_body">Em uma pasta ao lado do arquivo compactado, que é mantido</string>
     <string name="settings_reset_folder">Redefinir</string>
@@ -867,6 +869,11 @@
     <string name="settings_section_torrents">Torrents</string>
     <string name="torrent_folder_copied">Esta pasta recebe o torrent pelo armazenamento do app: ele é copiado para lá ao terminar, e Verificar arquivos o copia de volta.</string>
     <string name="torrent_folder_copied_allow">Toque para deixar o Tailrace gravar em qualquer pasta (acesso a todos os arquivos).</string>
+    <string name="torrent_use_existing">Usar os arquivos existentes</string>
+    <string name="torrent_use_existing_off">Já há arquivos com este nome na pasta. Eles ficam como estão, e o torrent ganha uma nova pasta só dele.</string>
+    <string name="torrent_use_existing_on">Os arquivos da pasta são verificados, e o que faltar ou for diferente é baixado neles.</string>
+    <string name="web_seeds_show_all">Mostrar todos (%1$s)</string>
+    <string name="web_seed_needs_vpn">Não verificado: torrents só podem usar uma VPN, e nenhuma está conectada.</string>
     <string name="settings_all_files">Gravar em qualquer pasta</string>
     <string name="settings_all_files_on">Os torrents vão direto para a pasta escolhida, no telefone ou em um cartão SD. Verificar arquivos e compartilhar também funcionam lá, sem cópias.</string>
     <string name="settings_all_files_off">Desativado: uma pasta fora de Download e Documents recebe os torrents pelo armazenamento do app e uma cópia. Ative o acesso a todos os arquivos do Android para o Tailrace gravar lá diretamente.</string>
@@ -887,6 +894,9 @@
     <string name="settings_encryption_body">Menos pares, mas sua rede não consegue saber o que é compartilhado</string>
     <string name="settings_proxy">Proxy</string>
     <string name="proxy_off_body">Desativado · conexão direta</string>
+    <string name="proxy_unreadable_body">Não foi possível ler o proxy salvo. Nada se conecta até você configurá-lo de novo.</string>
+    <string name="browser_proxy_unsupported_title">O proxy não pode ser usado aqui</string>
+    <string name="browser_proxy_unsupported_body">As páginas devem carregar pelo seu proxy, mas o Android System WebView deste telefone é antigo demais para isso, então nada foi carregado. Atualize o Android System WebView ou desative o proxy para o navegador em Configurações → Rede.</string>
     <string name="proxy_summary_unused">%1$s · não usado</string>
     <string name="proxy_title">Proxy</string>
     <string name="proxy_type_off">Não</string>
@@ -1016,6 +1026,8 @@
     <string name="web_seed_add_title">Adicionar link web</string>
     <string name="web_seed_add_body">Um link para um dos arquivos deste torrent em um servidor web, ou para uma pasta com todos. As partes chegam junto com as dos pares, então o torrent baixa mais rápido.</string>
     <string name="web_seed_file">Arquivo</string>
+    <string name="torrent_files_search">Buscar arquivos</string>
+    <string name="torrent_files_search_none">Nenhum arquivo corresponde a “%1$s”.</string>
     <string name="web_seed_check_ok">Mesmo tamanho de arquivo (%1$s), e o servidor envia partes dele</string>
     <string name="web_seed_check_ok_all">Os arquivos do torrent estão lá: %1$s tem o mesmo tamanho (%2$s), e o servidor envia partes dele</string>
     <string name="web_seed_all_files">Todos os arquivos</string>

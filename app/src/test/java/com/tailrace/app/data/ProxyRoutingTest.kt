@@ -5,6 +5,7 @@ import com.tailrace.app.domain.model.ProxySettings
 import com.tailrace.app.domain.model.ProxyType
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
@@ -216,5 +217,55 @@ class ProxyRoutingTest {
         routing.update(first.copy(password = "p2"))
         assertThrows(IOException::class.java) { client.get() }
         assertEquals("proxied", client.get())
+    }
+
+    /** java.net.URI can't read a host with an underscore, and OkHttp then connects without asking for a proxy. */
+    @Test
+    fun aHostTheProxyIsNotAskedAboutIsNotReachedDirectly() {
+        val looked = mutableListOf<String>()
+        val plain = Dns { name -> looked += name; listOf(java.net.InetAddress.getByName("127.0.0.1")) }
+        val client = routing.route(OkHttpClient.Builder().dns(plain)).build()
+        val odd = "http://a_b.example.com:${origin.port}/file"
+        fun OkHttpClient.ask() = newCall(Request.Builder().url(odd).build()).execute().use { it.body.string() }
+        assertEquals("direct", client.ask())
+        looked.clear()
+        routing.update(through())
+        // The connection from before is not used again either.
+        assertThrows(IOException::class.java) { client.ask() }
+        assertThrows(IOException::class.java) { client.ask() }
+        assertTrue(looked.isEmpty())
+        assertEquals(1, origin.requestCount)
+        // Neither by a client made from it for the Browser, which follows its own choice.
+        val browser = routing.route(client.newBuilder(), asBrowser = true).build()
+        assertThrows(IOException::class.java) { browser.ask() }
+        routing.update(through(forBrowser = false))
+        assertEquals("direct", browser.ask())
+    }
+
+    @Test
+    fun theProxysOwnNameIsLookedUp() {
+        val looked = mutableListOf<String>()
+        val plain = Dns { name -> looked += name; listOf(java.net.InetAddress.getByName("127.0.0.1")) }
+        val client = routing.route(OkHttpClient.Builder().dns(plain)).build()
+        routing.update(through().copy(host = "proxy.example"))
+        assertEquals("proxied", client.newCall(Request.Builder().url("http://files.example/a").build()).execute().use { it.body.string() })
+        assertEquals(listOf("proxy.example"), looked)
+    }
+
+    /** The saved setting never came: going out directly would be a guess, and the wrong one for who has a proxy. */
+    @Test
+    fun aSettingThatDoesNotComeLetsNothingOut() {
+        routing.expectSettings()
+        val client = routing.route(OkHttpClient.Builder()).build()
+        assertThrows(IOException::class.java) { client.get() }
+        assertEquals(0, origin.requestCount)
+        routing.update(ProxySettings())
+        assertEquals("direct", client.get())
+    }
+
+    @Test
+    fun theProxysSignInIsNotWrittenOut() {
+        val text = through().copy(auth = true, username = "someone", password = "secret").toString()
+        assertFalse(text, "secret" in text || "someone" in text)
     }
 }

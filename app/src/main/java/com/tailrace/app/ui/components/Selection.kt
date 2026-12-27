@@ -96,11 +96,10 @@ fun SelectionBar(
             IconButton(onClick = onClose) {
                 Icon(painterResource(R.drawable.ic_close), stringResource(R.string.selection_close))
             }
-            Text(
+            WholeText(
                 text = pluralStringResource(R.plurals.selection_count, count, count),
+                short = numberText(count),
                 style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = Spacing.s)

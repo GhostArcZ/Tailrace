@@ -5,6 +5,8 @@ import android.content.Intent
 import com.tailrace.app.data.backup.AutoBackup
 import com.tailrace.app.di.ApplicationScope
 import com.tailrace.app.engine.DownloadStore
+import com.tailrace.app.engine.Publishing
+import com.tailrace.app.util.launchAction
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -26,6 +28,18 @@ class FolderGrants @Inject constructor(
     private val autoBackup: AutoBackup,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) {
+    /**
+     * A picked default folder comes back with Android's own restore on a new phone, the right to write
+     * there doesn't, and every download would fail: Download is the default again.
+     */
+    fun replaceLostDefault() {
+        scope.launchAction("Check the default folder") {
+            val folder = settings.readDefaultFolderOrNull()?.takeIf(Publishing::isTreeUri) ?: return@launchAction
+            val granted = context.contentResolver.persistedUriPermissions.any { it.uri.toString() == folder && it.isWritePermission }
+            if (!granted) settings.defaultFolderLost(folder)
+        }
+    }
+
     fun prune() {
         scope.launch {
             // Abort on transient DataStore I/O errors so we never revoke the user's picked default folder grant.

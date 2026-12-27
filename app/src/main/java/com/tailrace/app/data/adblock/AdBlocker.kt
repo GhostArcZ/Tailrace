@@ -64,7 +64,8 @@ class OkHttpDohLookup(private val client: OkHttpClient) : DohLookup {
  * Each host is asked about once, and the answer kept as long as the server says (within limits).
  * Local addresses are never asked about. When the server can't be reached nothing is blocked
  * (a page must never stop working because the blocker's server is down), and that is remembered
- * for a short while so each request doesn't wait for it again.
+ * for a short while so each request doesn't wait for it again: for the host asked about, and after
+ * [DOWN_AFTER] hosts in a row for all of them. Then one asks again, while the others go on.
  *
  * [blocks] waits for the server the first time a host is seen: call it off the main thread (the
  * WebView asks on its own network threads).
@@ -116,14 +117,37 @@ class AdBlocker internal constructor(
     }
     private val inFlight = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
 
-    /** Drops pooled DoH connections (e.g. after proxy settings change). */
+    private val downLock = Any()
+
+    /** Lookups in a row the server gave no answer to, and until when it isn't asked. */
+    private var unanswered = 0
+    private var downUntilMs = 0L
+
+    /** Whether the server may be asked now. When it was down and its rest is over, only the first one to ask may. */
+    private fun mayAsk(now: Long): Boolean = synchronized(downLock) {
+        if (unanswered < DOWN_AFTER) return true
+        if (now < downUntilMs) return false
+        downUntilMs = now + FAILED_KEEP_MS
+        true
+    }
+
+    private fun serverAnswers() = synchronized(downLock) { unanswered = 0 }
+
+    private fun noAnswer() = synchronized(downLock) {
+        unanswered++
+        downUntilMs = time.nowMs() + FAILED_KEEP_MS
+    }
+
+    /** Drops pooled DoH connections (e.g. after proxy settings change); the server may be reached that way now. */
     fun evictConnections() {
+        serverAnswers()
         (lookup as? OkHttpDohLookup)?.evictConnections()
     }
 
     /** Turns it on or off, or moves it to another server (what one server said says nothing of another). */
     fun configure(on: Boolean, server: String) {
         if (server != this.server) synchronized(cache) { cache.clear() }
+        if (server != this.server || on != enabled) serverAnswers()
         this.server = server
         enabled = on
     }
@@ -150,7 +174,7 @@ class AdBlocker internal constructor(
         val now = time.nowMs()
         synchronized(cache) { cache[host]?.takeIf { it.untilMs > now }?.let { return it.blocked } }
         val mine = CompletableFuture<Boolean>()
-        val running = inFlight.putIfAbsent(host, mine)
+        val running = inFlight[host] ?: if (!mayAsk(now)) return false else inFlight.putIfAbsent(host, mine)
         if (running != null) {
             return try {
                 running.get(LOOKUP_TIMEOUT_MS + WAIT_MARGIN_MS, TimeUnit.MILLISECONDS)
@@ -163,11 +187,14 @@ class AdBlocker internal constructor(
         try {
             blocked = try {
                 val answer = lookup.lookup(usedServer, host)
+                if (usedServer == server) serverAnswers()
                 val keepS = (answer.ttlSeconds ?: MIN_KEEP_S).coerceIn(MIN_KEEP_S, MAX_KEEP_S)
                 remember(usedServer, host, answer.blocked, now + keepS * MS)
                 answer.blocked
             } catch (e: IOException) {
-                android.util.Log.w(TAG, "No answer about $host from $usedServer: ${e.message}")
+                // Not which site was asked about: others can read the log on some phones.
+                android.util.Log.w(TAG, "No answer from the ad blocker's server: ${e.javaClass.simpleName}")
+                if (usedServer == server) noAnswer()
                 remember(usedServer, host, false, now + FAILED_KEEP_MS)
                 false
             } catch (e: IllegalArgumentException) {
@@ -213,6 +240,9 @@ class AdBlocker internal constructor(
         private const val MIN_KEEP_S = 60L
         private const val MAX_KEEP_S = 6 * 60 * 60L
         private const val FAILED_KEEP_MS = 30_000L
+
+        /** One host may be refused for itself; this many in a row are the server's doing. */
+        private const val DOWN_AFTER = 3
         private const val MS = 1_000L
         private const val CHECK_HOST = "example.com"
 

@@ -58,10 +58,11 @@ class LocalWebServerTest {
         upstream.close()
     }
 
-    private fun link(size: Long = file.size.toLong()): WebLink =
+    private fun link(size: Long = file.size.toLong(), chunks: ChunkCache = ChunkCache(), mayConnect: () -> Boolean = { true }): WebLink =
         WebLink(
             WebSeedEntity(id = 1, downloadId = 1, fileIndex = 1, url = upstream.url("/f.bin").toString(), addedAt = 0),
             size, OkHttpClient(), maxConnections = 4, openBudgetMs = 600, backoff = { 40L },
+            allowed = mayConnect, chunks = chunks,
         )
 
     /** Serves [link] as the torrent's file "t/b.bin", checked (probe) the way the app does. */
@@ -409,5 +410,56 @@ class LocalWebServerTest {
         assertTrue(LocalWebServer.isLocalSeed("http://127.0.0.1:41234/dtw/abc/0-1/"))
         assertFalse(LocalWebServer.isLocalSeed("http://127.0.0.1:41234/mirror/"))
         assertFalse(LocalWebServer.isLocalSeed("https://example.com/dtw/abc/"))
+    }
+
+    @Test
+    fun `a web server is not asked again once web sources may not connect`() {
+        var may = true
+        behave = { MockResponse.Builder().code(503).build().also { may = false } }
+        val link = link(mayConnect = { may })
+        val failed = runCatching { link.open(0, 300_000) }.exceptionOrNull()
+        assertTrue("$failed", failed is LinkBusy)
+        // The first check's request was answered 503, and by then the VPN was gone.
+        assertEquals(1, upstream.requestCount)
+    }
+
+    @Test
+    fun `requests under way end when web sources may not connect any more`() {
+        behave = { serveRange(it).newBuilder().throttleBody(1_000, 1, java.util.concurrent.TimeUnit.SECONDS).build() }
+        val link = WebLink(
+            WebSeedEntity(id = 1, downloadId = 1, fileIndex = 1, url = upstream.url("/f.bin").toString(), addedAt = 0),
+            file.size.toLong(), OkHttpClient(), maxConnections = 4, alreadyVerified = true,
+        )
+        val body = link.open(0, 300_000)
+        link.cancelRequests()
+        assertTrue(runCatching { body.stream.readBytes() }.exceptionOrNull() is java.io.IOException)
+        body.close()
+    }
+
+    @Test
+    fun `a closed link asks nothing and keeps nothing`() {
+        val chunks = ChunkCache()
+        val link = link(chunks = chunks)
+        link.probe(emptyList())
+        link.open(0, 1_000).close()
+        assertTrue(chunks.size > 0)
+        val asked = upstream.requestCount
+        link.close()
+        assertEquals(0, chunks.size)
+        assertTrue(runCatching { link.open(500_000, 1_000) }.isFailure)
+        assertEquals(asked, upstream.requestCount)
+    }
+
+    @Test
+    fun `all links together keep only so much in memory`() {
+        val chunks = ChunkCache(maxBytes = 1_000)
+        val a = link()
+        val b = link()
+        for (i in 0L until 10) chunks.put(if (i % 2 == 0L) a else b, i, ByteArray(300))
+        assertEquals(900, chunks.size)
+        assertNull("the oldest went", chunks.get(a, 0))
+        assertEquals(300, chunks.get(b, 9)?.size)
+        chunks.forget(b)
+        assertEquals("what is left is the other's", 300, chunks.size)
     }
 }

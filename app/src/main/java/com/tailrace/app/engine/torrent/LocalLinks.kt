@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import org.libtorrent4j.TorrentHandle
 import java.util.concurrent.ConcurrentHashMap
@@ -80,7 +81,7 @@ internal class LocalLinks(private val session: TorrentSession) {
         val server = session.webServer()
         val current = route ?: server.newRoute().also { route = it }
         val ids = rows.mapTo(HashSet()) { it.id }
-        links.keys.filter { it !in ids }.forEach { links.remove(it) }
+        links.keys.filter { it !in ids }.forEach { links.remove(it)?.close() }
         invalid.retainAll(ids)
         rows.forEach { row ->
             if (links.containsKey(row.id) || row.id in invalid) return@forEach
@@ -89,12 +90,18 @@ internal class LocalLinks(private val session: TorrentSession) {
                 return@forEach
             }
             val key = "${row.id}|${row.url}"
-            val link = WebLink(row, shape.fileSize(row.fileIndex), http, MAX_CONNECTIONS, alreadyVerified = session.isLinkVerified(key))
+            val link = WebLink(
+                row, shape.fileSize(row.fileIndex), http, MAX_CONNECTIONS, alreadyVerified = session.isLinkVerified(key),
+                allowed = { session.webSeedsAllowed() && !blockedByProxy },
+                chunks = session.linkChunks,
+            )
             links[row.id] = link
             // A link that passed on an earlier run of this torrent (a pause and resume) isn't asked again.
             if (!link.verified) {
+                // A few at a time: a torrent can have a link for each of hundreds of files, and each check
+                // holds a piece in memory.
                 work.launch(Dispatchers.IO) {
-                    link.probe(listOfNotNull(WebLink.planFor(shape, info, row.fileIndex) { own -> own.lastOrNull() }))
+                    session.linkChecks.withPermit { link.probe(listOfNotNull(WebLink.planFor(shape, info, row.fileIndex) { own -> own.lastOrNull() })) }
                     if (link.verified) session.markLinkVerified(key)
                 }
             }
@@ -120,6 +127,7 @@ internal class LocalLinks(private val session: TorrentSession) {
 
     /** Takes the seed off the torrent (nothing may use the links now), keeping the links as they are. */
     private suspend fun withdraw(h: TorrentHandle) {
+        links.values.forEach { it.cancelRequests() }
         if (signature.isEmpty() && route == null) return
         withContext(Dispatchers.IO) { runCatching { h.urlSeeds().filter(LocalWebServer::isLocalSeed).forEach { h.removeUrlSeed(it) } } }
         route?.files = emptyMap()
@@ -202,6 +210,7 @@ internal class LocalLinks(private val session: TorrentSession) {
         runCatching { h?.takeIf { it.isValid }?.urlSeeds()?.filter(LocalWebServer::isLocalSeed)?.forEach { h.removeUrlSeed(it) } }
         route?.let { session.webServer().remove(it) }
         route = null
+        links.values.forEach { it.close() }
         links.clear()
         signature = ""
         givenTo = null

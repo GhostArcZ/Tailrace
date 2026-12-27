@@ -124,7 +124,13 @@ to start over.
   what it had left. Ranges only move under a lock, so no byte is written twice or skipped.
 - **Servers with a connection limit** (`ConnectionGate`). Connections open a few at a time. A refusal
   while others are being served means "no room", not an error: the limit is lowered, remembered for the
-  host, and the segment waits for a free slot.
+  host for ten minutes, and the segment waits for a free slot. Downloads from one host count together
+  (`HostConnections`): one that finds no room because of another waits for it, and learns nothing
+  lasting about the host meanwhile. It waits without end only while the server says it is busy, or
+  doesn't answer; a 403 that stays is the link's own after about a minute, a 500 after two (the second is
+  the minute any error is tried again for).
+- **Servers that ignore ranges** after saying they don't are asked for the whole file in one connection,
+  as long as nothing was saved yet. After that, a whole file in place of a part means the file changed.
 
 ### Saving progress
 
@@ -146,7 +152,11 @@ meanwhile. A change of network ends the wait at once. Errors that waiting won't 
 their network, battery and time rules allow it. The next status of a finished task is written before
 the task leaves the running set, under the same lock, so nothing is started twice.
 
-Speed, progress and time left are all updated by one clock, once a second.
+Speed, progress and time left are all updated by one clock, once a second. The same clock counts how long
+each download was really running, for the average speed in Statistics: waiting and pauses aren't in it.
+
+**The speed limit** in Settings is one limit for everything. File downloads share one part of it and each
+running torrent has its own, handed out again every second by what each of them used (`SpeedShare`).
 
 ## Background work
 
@@ -161,12 +171,14 @@ from the background.
 | `TransferJobService`, a user-initiated data transfer job | Android 14 and later, when the service can't be used |
 | `TransferWorker`, a WorkManager foreground worker | Android 8 to 13, and whenever neither of the others can start |
 
+- When the system stops the app with downloads under way, it starts the service again with the same intent,
+  and they go on. After the user stops the app, they go on when it is opened.
 - Android 15 limits `dataSync` services to six hours a day. When that runs out, or after a restart, the
   service is refused and the job or worker takes over.
 - WorkManager's job ids are confined to 10,000–20,000, so they can't collide with the transfer jobs.
 - The wake lock is held only while the engine is busy, not through a long wait for a network.
 - **Scheduled starts** use an exact alarm if the user has allowed it, else an inexact one that still
-  fires while the phone sleeps.
+  fires while the phone sleeps. They are set again whenever the engine starts, as a force stop drops them.
 - **Notifications** are posted again only when their content changes; Android limits how often an app may
   update them. Cancel opens the app and asks first.
 
@@ -187,6 +199,9 @@ from the background.
   and deleting one reports nothing. The app tells these apart, asks for the system's consent where
   Android offers it, and says so when a file stays on the device.
 
+- **Apps** (`.apk`) are never installed from here, which would need a permission that app stores and
+  users look at twice. Opening one shows a warning and "Show in Files".
+
 ## Hash verification
 
 SHA-256, SHA-512, SHA-1, MD5, CRC32 and BLAKE3. A pasted hash is cleaned up (prefixes, `sha256sum` and
@@ -200,8 +215,8 @@ it again or keeps it anyway.
 
 Replaces an expired or slow link without losing progress. The new link must have the same size and
 support ranges. A different `ETag` or date is only a warning, since mirrors often differ. The download
-is stopped first, then the link, its validators and the status change together, so old segments never
-resume against the new link. Checking the hash at the end is what really guards against a mirror with
+goes on while the new link is checked. Once it is applied, the download is stopped, then the link, its
+validators and the status change together, so old segments never resume against the new link. Checking the hash at the end is what really guards against a mirror with
 different content.
 
 ## Streams (HLS and DASH)
@@ -220,7 +235,17 @@ result without re-encoding.
   pause or any doubt throws it away, and the joined tracks are combined at the end.
 - **Remuxing** (`AndroidRemuxer`) uses `MediaExtractor` and `MediaMuxer`. It handles packed AAC frames,
   clocks that start over between parts, and streams whose sound is in a file of its own. A transport
-  stream that can't be repackaged is saved as `.ts`.
+  stream that can't be repackaged is saved as `.ts`. If the extractor silently reads only a small part of
+  a file, that counts as a failure and the joined tracks are kept.
+- **Breaks.** After an advertisement the clock starts over, and the picture may have other parameter sets.
+  Runs that belong together share a `RunClock`, so sound and picture are moved by the same amount. The
+  MP4 has one set of sound settings, so it gets those most of the stream has: the show's, not an advert's.
+- **The last picture.** Android's extractor drops the last picture of a transport stream, because only the
+  next one tells it where that ends. `TransportTail` puts an empty start of a picture behind each run.
+- **Subtitles** are saved as one WebVTT file, with each piece's lines at the time the piece plays.
+- **Bare sound** (`PackedAudio`). HLS may send AAC or MP3 without a container, each part behind an ID3 tag
+  with its start time. Those tags would end the sound early, so only the first is kept; it lines the
+  sound up with the picture.
 - **Where.** Parts and the finished video are kept in app storage and then copied to the destination,
   which is faster than muxing straight into shared storage. If there is no room for that, the video is
   written straight to its destination.
@@ -240,6 +265,14 @@ The task compares them with libtorrent's on every beat and corrects differences:
 piece priorities once those have been applied. libtorrent applies file priorities on its disk thread and
 resets the pieces when it does, so building on what it reports would bring back old choices.
 
+**Files that are already there.** libtorrent takes any file under a torrent's name for its own and writes
+over it. So a new torrent that would meet some gets a folder of its own, unless the user chooses "Use the
+existing files"; those stay when the download is cancelled. A magnet link's name is known only once its file
+list arrives, so until then it writes nothing, and a small file beside its resume data (`<id>.undecided`)
+says that its folder isn't settled, should it be stopped just then. Android leaves other apps' files out of
+a folder's list, so the torrent's own paths are asked for one by one; files it may not open aren't offered
+for use.
+
 **Web links.** A torrent's files can also come from ordinary web servers. libtorrent stays the only
 scheduler: `LocalWebServer` listens on the phone's loopback address and is given to libtorrent as a
 standard web seed, and `WebLink` fetches the ranges it asks for.
@@ -247,6 +280,8 @@ standard web seed, and `WebLink` fetches the ranges it asks for.
 - The address contains a random token, and nothing is answered while links aren't allowed.
 - Before use, one piece is fetched from a link and compared with the torrent's hash, so a wrong file
   fails that link before libtorrent bans the seed.
+- Permission is asked before every request, and the ones under way are cancelled when it ends.
+- All links share one 12 MiB cache, and only four are checked at once.
 - Small requests are answered from shared 256 KiB chunks. Otherwise large pieces would mean thousands of
   tiny requests to the server.
 - Handing pieces to libtorrent directly (`add_piece`) was tried and dropped: writing a block that a peer
@@ -273,8 +308,11 @@ there are none it is sealed to loopback, with DHT, UPnP and local discovery off.
 - A WebView can't sign in to every kind of proxy. `BrowserRelay` is a small proxy inside the app that
   does it. It asks for a password made up for each run, since other apps can reach loopback ports too,
   and it never connects directly.
-- WebRTC can reveal the public address around any proxy, so it is removed from pages while the Browser
-  uses one.
+- WebRTC can reveal the public address around any proxy, so it is removed from pages, and the frames and
+  windows they open, while the Browser uses one.
+- If the WebView can't use a proxy, or the saved proxy can't be read, nothing is loaded. OkHttp would
+  connect directly to host names `java.net.URI` can't read; names aren't looked up while a proxy is set,
+  so those requests fail instead.
 
 ## Browser
 
@@ -285,6 +323,9 @@ Tailrace.
 older ones save their state and are rebuilt when shown. All WebViews share one renderer process, which
 can crash or be ended for memory: each tab then drops its view and loads again, rather than taking the
 app down with it. A WebView is made with the activity's context, because password managers rely on it.
+
+**Out of sight.** Pages' timers stop while the Browser isn't on screen, unless a page is handing over a
+file. They stop for all WebViews together; Android has no way to stop them for one.
 
 **Private tabs** use a WebView profile of their own. Its cookies and storage are cleared when the last
 one closes, and nothing is written to the history.
@@ -308,7 +349,9 @@ engine.
   and Roboto Mono are bundled, so they work without Google services. Icons are single vector drawables.
 - **Layout.** Phones have a floating navigation bar. From 600 dp there is a navigation rail, and from
   840 dp the list and details are side by side and sheets become dialogs.
-- **Large text.** Rows of buttons stack when a label would be cut off (`FittingButtonRow`).
+- **Large text.** Rows of buttons stack when a label would be cut off (`FittingButtonRow`), and so
+  do choices (`ConnectedChoiceGroup`). A line that doesn't fit is said shorter, but read out whole
+  (`WholeText`). `RoomForWordsTest` and `ScreensTest` check this.
 - **Predictive back.** `BackGestureSurface` draws the gesture between screens as Android's own apps do.
 - **Pictures of files.** `SystemThumbnails` makes a small picture of each finished photo and video once.
   `KeptThumbnails` keeps it in the app's cache until its download leaves the list, or its file changes.
