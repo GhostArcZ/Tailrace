@@ -1,5 +1,6 @@
 package com.tailrace.app.ui.settings
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -117,27 +118,38 @@ class SettingsViewModel @Inject constructor(
         exportPassword = null
         // Goes on when Settings is left: a half-written file would look like a backup.
         appScope.launch {
+            var opened = false
             val text = try {
                 // The app was stopped while the file was picked: never a backup without the lock asked for.
                 if (locked && password == null) throw IOException("the password is gone")
                 withContext(Dispatchers.IO) {
                     val key = password?.takeIf { locked }?.let(BackupKey::of)
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { backup.export(it, key) } ?: throw IOException("can't write")
+                    // Made whole before the file is opened, which empties it: it may be an older backup.
+                    val bytes = ByteArrayOutputStream().also { backup.export(it, key) }.toByteArray()
+                    val file = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("can't write")
+                    opened = true
+                    file.use { it.write(bytes) }
                 }
                 context.getString(R.string.backup_exported)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                withContext(Dispatchers.IO) { removeFailed(uri) }
+                withContext(Dispatchers.IO) { removeFailed(uri, opened) }
                 context.getString(R.string.backup_export_failed)
             }
             messageChannel.send(text)
         }
     }
 
-    /** The file picked for an export that failed is empty or half a backup: it goes. */
-    private fun removeFailed(uri: Uri) {
-        runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+    /**
+     * The file picked for an export that failed is empty or half a backup: it goes. Not when it was
+     * never [opened] and has something in it: that is an older backup, picked to be replaced.
+     */
+    private fun removeFailed(uri: Uri, opened: Boolean) {
+        runCatching {
+            val resolver = context.contentResolver
+            if (opened || resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } == 0L) DocumentsContract.deleteDocument(resolver, uri)
+        }
     }
 
     private val _lockedImport = MutableStateFlow<LockedImport?>(null)

@@ -238,7 +238,8 @@ class BackupManager @Inject constructor(
         var skipped = 0
         var addedMarks = 0
         db.withTransaction {
-            val seen = store.observeAll().first().mapTo(HashSet()) { it.url to it.fileName }
+            // A torrent's name is stored as it calls itself, which may not be what a file may be called.
+            val seen = store.observeAll().first().mapTo(HashSet()) { it.url to safeName(it.fileName) }
             var order = store.nextQueueOrder()
             for (b in file.downloads) {
                 if (!seen.add(b.url to safeName(b.fileName))) {
