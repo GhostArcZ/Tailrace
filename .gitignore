@@ -70,8 +70,9 @@ mapping.txt
 .DS_Store
 Thumbs.db
 
-# Agents' settings, notes and instructions
-/.claude/
+# Agents' settings, notes and instructions. Only the skills are shared.
+/.claude/*
+!/.claude/skills/
 .mcp.json
 CLAUDE.local.md
 AGENTS.md
