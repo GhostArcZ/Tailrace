@@ -186,6 +186,8 @@
     <string name="checking_link">Vérification du lien…</string>
     <string name="link_error_invalid">Cela ne ressemble pas à un lien web. Les liens commencent par http:// ou https://</string>
     <string name="link_error_unreachable">Impossible de joindre le serveur. Vérifiez le lien et votre connexion.</string>
+    <string name="link_web_page">C’est une page web, pas un fichier. Ouvrez-la dans le navigateur, puis utilisez son bouton de téléchargement ou lancez la vidéo.</string>
+    <string name="open_in_browser">Ouvrir dans le navigateur</string>
     <string name="preview_resumable">reprise possible</string>
     <string name="preview_not_resumable">reprise impossible</string>
     <string name="rename_file">Renommer le fichier</string>
@@ -751,8 +753,12 @@
     <string name="browser_site_done">Terminé</string>
     <string name="browser_popup_blocked">Une nouvelle fenêtre de %1$s a été bloquée</string>
     <string name="browser_popup_allow">Autoriser</string>
+    <string name="browser_app_link">Ce bouton ouvre une autre application.</string>
+    <string name="browser_app_none">Aucune application de ce téléphone ne peut l’ouvrir.</string>
     <string name="browser_sheet_refreshing">Nouvelle analyse de la page…</string>
     <string name="browser_sheet_refresh">Rechercher à nouveau</string>
+    <string name="browser_look_for_videos">Rechercher à nouveau des vidéos</string>
+    <string name="browser_no_video_found">Aucune vidéo trouvée sur cette page. Si elle a un lecteur, lancez-le puis recherchez à nouveau.</string>
     <string name="browser_video_checking">Vérification…</string>
     <string name="browser_video_check_failed">Impossible de vérifier la taille</string>
     <string name="status_waiting_vpn">En attente du VPN</string>
@@ -960,7 +966,6 @@
     <string name="torrent_info_hash">Info hash</string>
     <string name="torrent_magnet_copied">Lien magnet copié</string>
     <string name="file_priority_high">Haute</string>
-    <string name="file_priority_skip_short">Ignorer</string>
     <string name="torrent_sharing_until">Jusqu’au ratio %1$s · %2$s actuellement</string>
     <string name="torrent_sharing_always">Jusqu’à la mise en pause · ratio %1$s actuellement</string>
     <string name="torrent_uploaded">%1$s envoyés</string>
@@ -1042,7 +1047,6 @@
     <string name="action_share_file">Partager le fichier</string>
     <string name="settings_language">Langue</string>
     <string name="settings_language_system">Celle du téléphone</string>
-    <string name="internal_storage">Stockage interne</string>
     <string name="stats_site_torrents">Torrents</string>
     <string name="browser_find_count">%1$d sur %2$d</string>
     <string name="proxy_wrong_login">Le proxy n’a pas accepté le nom d’utilisateur ou le mot de passe</string>

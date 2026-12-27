@@ -39,4 +39,24 @@ sealed interface ProbeOutcome {
 interface LinkProber {
     /** [session]: asked as the Browser tab would (user agent, referrer, the WebView's cookies). */
     suspend fun probe(url: String, session: BrowserSession? = null): ProbeOutcome
+
+    /**
+     * As [probe], but without asking for any of the file: some links work only once, and it is for the
+     * user to use them. Null when the server doesn't say what is there that way.
+     */
+    suspend fun peek(url: String, session: BrowserSession? = null): ProbeOutcome? = probe(url, session)
+}
+
+/** A page to read rather than a file, unless the server says that it is one to save. */
+fun ProbeResult.isWebPage(): Boolean = !nameFromServer && WebPages.isType(mimeType)
+
+object WebPages {
+    private val types = setOf("text/html", "application/xhtml+xml")
+    private val names = setOf("html", "htm", "xhtml", "xht", "shtml", "php", "asp", "aspx", "jsp")
+
+    fun isType(mime: String?): Boolean = mime?.substringBefore(';')?.trim()?.lowercase() in types
+
+    /** Whether a file asked for as [fileName], said to be [mime] then (null: not known), can be a page. */
+    fun mayBe(fileName: String, mime: String?): Boolean =
+        isType(mime) || fileName.substringAfterLast('.', "").lowercase().let { it in names || (it.isEmpty() && mime == null) }
 }

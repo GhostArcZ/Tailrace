@@ -37,6 +37,7 @@ data class Download(
     val startedAt: Instant? = null,
     val completedAt: Instant? = null,
     val scheduledAt: Instant? = null,
+    /** The whole path of the folder it is saved to. */
     val savedTo: String = "",
     val wifiOnly: Boolean = false,
     val hashCheck: HashCheck? = null,

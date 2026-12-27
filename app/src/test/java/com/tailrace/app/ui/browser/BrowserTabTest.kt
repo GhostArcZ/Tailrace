@@ -285,4 +285,31 @@ class BrowserTabTest {
         assertEquals(1, tab.pageVideos.value.size)
         tab.close()
     }
+
+    @Test
+    fun aLinkedFileIsNeverFetchedToBeLookedAt() = runTest(StandardTestDispatcher()) {
+        val film = "https://cdn.example.com/get/film.mp4"
+        val peeked = ArrayList<String>()
+        val prober = object : LinkProber {
+            override suspend fun probe(url: String, session: BrowserSession?): ProbeOutcome = throw AssertionError("asked for the file")
+            override suspend fun peek(url: String, session: BrowserSession?): ProbeOutcome {
+                peeked += url
+                return ProbeOutcome.Success(ProbeResult(url, "Film.mp4", FileCategory.VIDEO, "video/mp4", 30_000_000L, true, null, null, nameFromServer = true))
+            }
+        }
+        val reader = object : PageReader {
+            override suspend fun facts(url: String, session: BrowserSession, file: ProbeResult) = throw AssertionError("read the file")
+            override suspend fun text(url: String, session: BrowserSession) = null
+        }
+        val tab = BrowserTab(1, page, null, null, this, StreamLoader(OkHttpClient()), prober, private = false, reader = reader) {}
+        tab.detector.fromScan(VideoSources.PageScan(null, emptyList(), linked = listOf(film)), page)
+        advanceUntilIdle()
+        assertEquals(listOf(film), tab.videos.value.map { it.url })
+        assertTrue("known to be a file without opening it", tab.isFile(film))
+        tab.refreshVideos(tab.videos.value)
+        advanceUntilIdle()
+        assertEquals("the list's refresh too", listOf(film, film), peeked)
+        assertFalse(tab.isFile("https://cdn.example.com/other"))
+        tab.close()
+    }
 }

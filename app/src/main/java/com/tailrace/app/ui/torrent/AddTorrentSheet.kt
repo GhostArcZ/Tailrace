@@ -75,7 +75,7 @@ import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.extendedColors
-import com.tailrace.app.util.folderLabel
+import com.tailrace.app.util.folderPath
 import java.time.Instant
 
 /**
@@ -319,7 +319,8 @@ private fun TorrentHeader(state: AddTorrentUiState, modifier: Modifier = Modifie
 
 /**
  * The files as the downloading screen shows them: the ones at the top, then folders that open,
- * each file and folder with its priority (Don't download leaves it out); All and None.
+ * each file and folder with a box to tick and its priority; All and None. A torrent of one file
+ * has nothing to pick from.
  */
 private fun LazyListScope.fileList(files: TorrentFileList, onEvent: (AddTorrentEvent) -> Unit) = torrentFiles(
     list = files,
@@ -328,7 +329,9 @@ private fun LazyListScope.fileList(files: TorrentFileList, onEvent: (AddTorrentE
     onFolderPriority = { all, priority -> onEvent(AddTorrentEvent.Priority(all.map { it.index }, priority)) },
     onOpenFile = null,
     onAddWebLink = null,
+    ticks = files.files.size > 1,
 ) {
+    if (files.files.size == 1) return@torrentFiles
     TextButton(onClick = { onEvent(AddTorrentEvent.SelectAll) }) { Text(stringResource(R.string.torrent_select_all)) }
     TextButton(onClick = { onEvent(AddTorrentEvent.SelectNone) }) { Text(stringResource(R.string.torrent_select_none)) }
 }
@@ -341,7 +344,7 @@ private fun Options(state: AddTorrentUiState, onEvent: (AddTorrentEvent) -> Unit
             OptionRow(icon = R.drawable.ic_folder) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.save_to), style = MaterialTheme.typography.bodyLarge)
-                    Text(folderText(folderLabel(state.folder)), style = MaterialTheme.typography.bodySmall, color = muted)
+                    Text(folderText(folderPath(state.folder)), style = MaterialTheme.typography.bodySmall, color = muted)
                 }
                 Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = muted)
             }

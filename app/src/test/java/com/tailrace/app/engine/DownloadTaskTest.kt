@@ -285,4 +285,51 @@ class DownloadTaskTest {
         const val MIB = 1 shl 20
         const val SEED = 42
     }
+
+    private fun page() = object : mockwebserver3.Dispatcher() {
+        override fun dispatch(request: mockwebserver3.RecordedRequest) =
+            mockwebserver3.MockResponse.Builder().addHeader("Content-Type", "text/html; charset=utf-8")
+                .apply { if (request.method != "HEAD") body("<html>This link has expired</html>") }.build()
+    }
+
+    @Test
+    fun aPageInPlaceOfTheFileIsAnExpiredLinkNotAFinishedDownload() = runBlocking {
+        server.dispatcher = page()
+        val id = newDownload(connections = 4)
+        store.update(id) { it.copy(fileName = "film.mp4", mimeType = "video/mp4") }
+        try {
+            task(id).run()
+            fail("saved a page as the film")
+        } catch (e: TransferException) {
+            assertEquals(DownloadError.LINK_EXPIRED, e.error)
+            assertFalse(e.retryable)
+        }
+    }
+
+    @Test
+    fun aPageInPlaceOfTheRestOfAFileIsAnExpiredLink() = runBlocking {
+        val body = bytes(3 * MIB)
+        // Checked while it was still good, and run out by the time the file is asked for.
+        val file = FileServer(body, supportsRanges = false)
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest) =
+                if (request.method == "HEAD" || request.headers["Range"] == "bytes=0-0") file.dispatch(request) else page().dispatch(request)
+        }
+        val id = newDownload(connections = 1)
+        try {
+            task(id).run()
+            fail("saved a page as the file")
+        } catch (e: TransferException) {
+            assertEquals(DownloadError.LINK_EXPIRED, e.error)
+        }
+    }
+
+    @Test
+    fun aPageDownloadedOnPurposeIsSaved() = runBlocking {
+        server.dispatcher = page()
+        val id = newDownload(connections = 1)
+        store.update(id) { it.copy(fileName = "article.html", mimeType = "text/html") }
+        task(id).run()
+        assertTrue(files.partFile(id).readText().contains("expired"))
+    }
 }

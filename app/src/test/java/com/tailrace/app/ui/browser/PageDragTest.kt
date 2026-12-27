@@ -36,4 +36,20 @@ class PageDragTest {
         drag.onTouch(moving = true, pointerCount = 1, x = 500f, y = 1790f)
         assertEquals(listOf(-10f), moves)
     }
+
+    @Test
+    fun thePagesScrollingCountsOnlyOnceTheFingerLeft() {
+        drag.onTouch(moving = false, pointerCount = 1, x = 500f, y = 1500f)
+        drag.onTouch(moving = true, pointerCount = 1, x = 500f, y = 1400f)
+        // What the page scrolled for that, and back a little as the bars moved.
+        drag.onPageScrolled(-100f)
+        drag.onPageScrolled(30f)
+        assertEquals(listOf(-100f), moves)
+        drag.onTouch(moving = false, pointerCount = 1, x = 500f, y = 1400f, over = true)
+        drag.onPageScrolled(-40f)
+        assertEquals("its fling", listOf(-100f, -40f), moves)
+        drag.onTouch(moving = false, pointerCount = 1, x = 500f, y = 900f)
+        drag.onPageScrolled(-5f)
+        assertEquals("caught again", 2, moves.size)
+    }
 }

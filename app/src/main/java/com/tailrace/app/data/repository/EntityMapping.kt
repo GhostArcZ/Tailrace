@@ -13,7 +13,7 @@ import com.tailrace.app.domain.model.HashCheck
 import com.tailrace.app.domain.model.LinkEntry
 import com.tailrace.app.domain.model.SegmentProgress
 import com.tailrace.app.engine.LiveStats
-import com.tailrace.app.util.folderLabel
+import com.tailrace.app.util.savedPath
 import java.time.Instant
 
 fun DownloadEntity.toDomain(
@@ -54,7 +54,7 @@ fun DownloadEntity.toDomain(
     startedAt = startedAt?.let(Instant::ofEpochMilli),
     completedAt = completedAt?.let(Instant::ofEpochMilli),
     scheduledAt = scheduledAt?.let(Instant::ofEpochMilli),
-    savedTo = folderLabel(folder),
+    savedTo = savedPath(folder, finalPath, partLocation),
     wifiOnly = wifiOnly,
     hashCheck = HashCheck(
         algorithm = hashAlgorithm ?: HashAlgorithm.Default,

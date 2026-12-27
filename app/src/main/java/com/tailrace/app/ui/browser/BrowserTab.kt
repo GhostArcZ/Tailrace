@@ -3,6 +3,7 @@ package com.tailrace.app.ui.browser
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
+import android.os.SystemClock
 import android.webkit.WebView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -13,11 +14,12 @@ import com.tailrace.app.data.repository.ProbeOutcome
 import com.tailrace.app.data.repository.ProbeResult
 import com.tailrace.app.data.network.PageReader
 import com.tailrace.app.engine.http.VideoHeader
+import com.tailrace.app.engine.http.KeptPageData
 import com.tailrace.app.engine.stream.StreamCodecs
 import com.tailrace.app.engine.stream.StreamRefusal
 import com.tailrace.app.domain.model.BrowserSession
 import com.tailrace.app.engine.stream.StreamLoader
-import com.tailrace.app.ui.newdownload.isWebPage
+import com.tailrace.app.data.repository.isWebPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -74,6 +76,7 @@ class BrowserTab internal constructor(
     /** Nothing of it is kept: no history, and its cookies go with the last private tab (see [com.tailrace.app.engine.android.PrivateBrowsing]). */
     val private: Boolean = false,
     private val reader: PageReader = PageReader.None,
+    private val kept: KeptPageData = KeptPageData(null),
     private val onChanged: () -> Unit,
 ) {
     /** The tab's own work (playlists read, videos checked), cancelled when it is closed. */
@@ -178,6 +181,54 @@ class BrowserTab internal constructor(
         onReading = { showRefreshing() },
     ) { found -> onFound(found) }
 
+    /** The page's playlists that have no address: each is given one, and is then found like any other. */
+    private val inPage = InPagePlaylists(
+        keep = { text, host, dash -> kept.playlist(text, host, dash, private) },
+        onFound = { found, page -> detector.fromPage(PageReport(PageReport.Kind.MANIFEST, found, page)) },
+    )
+
+    /** A request the page made (any thread); see [VideoDetector.fromRequest]. */
+    fun requested(url: String, referer: String?, mediaLoad: Boolean) {
+        detector.fromRequest(url, referer, mediaLoad)
+        inPage.requested(url)
+    }
+
+    /** The user asks for the page's videos: everything refused, failed or left out is looked at again. */
+    fun lookAgain() {
+        inPage.settle()
+        detector.retryFailed()
+        detector.retryRefused()
+        detector.includeSmall()
+    }
+
+    /** A form the page sent (POST), and when. */
+    private class SentForm(val action: String, val body: String, val at: Long)
+    private var sentForm: SentForm? = null
+
+    /** The link to download [url] with when it is what a form of this page was just answered with, else null. Main thread. */
+    fun formLink(url: String): String? = sentForm
+        ?.takeIf { it.action.substringBefore('#') == url.substringBefore('#') && SystemClock.elapsedRealtime() - it.at < FORM_MS }
+        ?.let { kept.form(it.action, it.body, private) }
+
+    /** The address the page opened a window for, and when. */
+    private var windowOpened: Pair<String, Long>? = null
+
+    /** The address of the window the page has just opened; null when it gave none (or fills it itself). Main thread. */
+    val windowAddress: String?
+        get() = windowOpened?.takeIf { SystemClock.elapsedRealtime() - it.second < WINDOW_MS }?.first
+
+    /** How often this page's wishes nobody tapped for (a window, another app) were told to the user. */
+    var wishesTold = 0
+
+    /** The user lets the page open its next window by itself. */
+    var windowAllowed = false
+
+    /** The server said [url] is a file to save (its headers name it): it needn't be opened to find out. */
+    fun isFile(url: String): Boolean {
+        val key = VideoDetector.keyOf(url) ?: return false
+        return videoInfo.value[key]?.file?.nameFromServer == true
+    }
+
     /**
      * Checks a candidate the way the New download sheet will: a playlist is read (whether it can be
      * saved, and its qualities, tracks and pieces, which are never offered on their own), anything
@@ -185,6 +236,7 @@ class BrowserTab internal constructor(
      */
     private suspend fun verify(request: VerifyRequest): Verdict {
         val session = session(request.referer)
+        if (request.strength == Strength.LINKED && !request.maybePlaylist) return verifyLinked(request, session)
         if (request.maybePlaylist) {
             val read = streams.classify(request.url, session)
             if (read.failed) return Verdict.Failed
@@ -213,6 +265,25 @@ class BrowserTab internal constructor(
             is ProbeOutcome.StreamRefused -> Verdict.NotVideo(refusal = outcome.reason)
             else -> Verdict.NotVideo()
         }
+    }
+
+    /**
+     * A file the page only links to: offered by its headers, or by its name when the server won't give
+     * them. None of it is fetched, unless its headers are those of a file that lies there for good
+     * (a one-time link is made up as it is asked for): then its length and quality are read too.
+     */
+    private suspend fun verifyLinked(request: VerifyRequest, session: BrowserSession): Verdict = when (val outcome = prober.peek(request.url, session)) {
+        null -> Verdict.File(VideoDetails(failed = true), VideoSources.isVideoFileUrl(request.url))
+        is ProbeOutcome.Success -> {
+            val file = outcome.result
+            val video = isVideo(file.mimeType, request)
+            val lasting = file.resumable && (file.etag != null || file.lastModified != null)
+            if (video && lasting && (file.totalBytes ?: 0) >= VideoDetector.MIN_BYTES) readFacts(request.url, session, file)
+            Verdict.File(detailsOf(outcome, request.url), video)
+        }
+        is ProbeOutcome.HttpError -> if (outcome.code == NOT_FOUND || outcome.code == GONE) Verdict.NotVideo() else Verdict.Failed
+        ProbeOutcome.Unreachable -> Verdict.Failed
+        else -> Verdict.NotVideo()
     }
 
     /** What the video files said of themselves (see [PageReader.facts]), by address. Any thread. */
@@ -416,6 +487,17 @@ class BrowserTab internal constructor(
 
     /** What the page's script hook saw. Main thread. */
     fun reported(report: PageReport) {
+        when (report.kind) {
+            PageReport.Kind.TEXT -> inPage.heard(
+                text = report.text ?: return,
+                page = report.page,
+                blob = report.url.takeIf { it.startsWith("blob:") },
+                base = report.url.takeIf { it.startsWith("http") },
+            )
+            PageReport.Kind.FORM -> sentForm = SentForm(report.url, report.text ?: return, SystemClock.elapsedRealtime())
+            PageReport.Kind.WINDOW -> windowOpened = report.url to SystemClock.elapsedRealtime()
+            else -> Unit
+        }
         detector.fromPage(report)
         if (report.kind == PageReport.Kind.PLAYING) {
             anyPlayed = true
@@ -507,6 +589,10 @@ class BrowserTab internal constructor(
     /** A new page: nothing known yet about its player. */
     fun pageStarted() {
         files.pageStarted()
+        inPage.clear()
+        windowOpened = null
+        wishesTold = 0
+        windowAllowed = false
         blockedCount.value = 0
         forgetWatched()
     }
@@ -600,7 +686,8 @@ class BrowserTab internal constructor(
     private fun check(video: VideoSource, inRound: Long): Job {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val outcome = try {
-                prober.probe(video.url, session(video.referer).copy(knownStream = video.stream))
+                val session = session(video.referer).copy(knownStream = video.stream)
+                if (detector.isOnlyLinked(video.url)) prober.peek(video.url, session) else prober.probe(video.url, session)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -608,7 +695,7 @@ class BrowserTab internal constructor(
             }
             // A "video" too small to be one now (a link that answers with a stub once it expires).
             val size = (outcome as? ProbeOutcome.Success)?.result?.totalBytes
-            if (size != null && size < VideoDetector.MIN_BYTES) {
+            if (size != null && size < detector.least) {
                 synchronized(infoLock) { rechecking.remove(video.url) }
                 detector.notAVideo(video.url)
                 return@launch
@@ -685,6 +772,13 @@ class BrowserTab internal constructor(
 
     private companion object {
         const val NOT_FOUND = 404
+
+        /** The page's script tells a window's address about when the window is asked for. */
+        const val WINDOW_MS = 1_500L
+
+        /** A form's answer comes within this. */
+        const val FORM_MS = 120_000L
+
         const val GONE = 410
         const val MAX_SAID = 300
         const val MAX_LOOKS = 3

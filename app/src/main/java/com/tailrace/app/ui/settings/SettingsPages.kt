@@ -74,7 +74,7 @@ import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.groupPosition
 import com.tailrace.app.ui.theme.supportsDynamicColor
-import com.tailrace.app.util.folderLabel
+import com.tailrace.app.util.folderPath
 import kotlinx.coroutines.delay
 
 /** The groups Settings is split into: each is a page of its own. The proxy is a sheet, so it has none. */
@@ -287,7 +287,7 @@ private fun summary(vararg parts: String?): String = parts.filterNotNull().joinT
 
 @Composable
 private fun savingSummary(s: AppSettings) = summary(
-    folderText(folderLabel(s.defaultFolder)),
+    folderText(folderPath(s.defaultFolder)),
     stringResource(
         when (s.organize) {
             Organize.OFF -> R.string.summary_not_sorted
@@ -414,7 +414,7 @@ private fun SavingPage(settings: AppSettings, onEvent: (SettingsEvent) -> Unit, 
             LinkSetting(
                 icon = R.drawable.ic_folder,
                 title = stringResource(R.string.settings_default_folder),
-                body = folderText(folderLabel(settings.defaultFolder)),
+                body = folderText(folderPath(settings.defaultFolder)),
                 action = if (settings.defaultFolder != AppSettings.DEFAULT_FOLDER) {
                     {
                         TextButton(onClick = { onEvent(SettingsEvent.DefaultFolder(AppSettings.DEFAULT_FOLDER)) }) {

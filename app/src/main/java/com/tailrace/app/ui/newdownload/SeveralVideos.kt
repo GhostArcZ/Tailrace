@@ -7,6 +7,7 @@ import com.tailrace.app.data.repository.LinkProber
 import com.tailrace.app.data.repository.NewDownloadRequest
 import com.tailrace.app.data.repository.PickedVideo
 import com.tailrace.app.data.repository.ProbeOutcome
+import com.tailrace.app.data.repository.isWebPage
 import com.tailrace.app.data.repository.StreamChoice
 import com.tailrace.app.data.settings.SettingsRepository
 import com.tailrace.app.domain.model.AppSettings

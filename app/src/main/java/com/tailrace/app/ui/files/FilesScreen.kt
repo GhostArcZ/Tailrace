@@ -651,7 +651,7 @@ private fun RecentFileRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.m + Spacing.xs / 2),
         ) {
-            FileTile(file.category, thumbnailOf(file.uri, file.category, file.sizeBytes), size = Dimens.CategoryTileSmall)
+            FileTile(file.category, thumbnailOf(file.downloadId, file.uri, file.category, file.sizeBytes, file.completedAt), size = Dimens.CategoryTileSmall)
             Column(modifier = Modifier.weight(1f)) {
                 Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(

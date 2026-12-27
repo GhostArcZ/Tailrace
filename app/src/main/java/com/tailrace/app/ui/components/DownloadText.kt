@@ -2,9 +2,11 @@ package com.tailrace.app.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.compositionLocalOf
 import com.tailrace.app.domain.model.SpeedFormat
 import com.tailrace.app.R
@@ -13,7 +15,6 @@ import com.tailrace.app.domain.model.DownloadError
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.util.Duration
 import com.tailrace.app.util.Formatters
-import com.tailrace.app.util.INTERNAL_STORAGE
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -36,10 +37,10 @@ fun bytesText(bytes: Long): String = Formatters.bytes(bytes, currentLocale())
 @ReadOnlyComposable
 fun numberText(value: Int): String = String.format(currentLocale(), "%,d", value)
 
-/** A folder as [folderLabel] names it, in the screen's language: only the phone's own storage has a name to translate. */
+/** A folder's path. Kept together left to right (an isolate), so a right-to-left screen doesn't move its slashes. */
 @Composable
 @ReadOnlyComposable
-fun folderText(label: String): String = if (label == INTERNAL_STORAGE) stringResource(R.string.internal_storage) else label
+fun folderText(path: String): String = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "\u2066$path\u2069" else path
 
 /** 83 seconds as "1:23", 3725 as "1:02:05". */
 fun clockText(seconds: Long): String {

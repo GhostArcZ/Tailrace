@@ -192,6 +192,10 @@ fun TailraceApp(
     // A torrent to add: a magnet link, or the content URI of a .torrent file.
     var torrentLink by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // A web page to show in a new Browser tab: a link that turned out to be one, from the New download sheet.
+    var pageToOpen by rememberSaveable { mutableStateOf<String?>(null) }
+    var pagePrivate by rememberSaveable { mutableStateOf(false) }
+
     fun closeIntakeSheets() {
         newDownloadOpen = false
         prefill = null
@@ -349,6 +353,9 @@ fun TailraceApp(
                         onBrowserDownload = { link, session -> openNewDownload(link, session) },
                         onShowDownloads = { selectTopLevel(TopLevel.DOWNLOADS) },
                         onBrowserTorrent = { openTorrent(it) },
+                        pageToOpen = pageToOpen,
+                        pagePrivate = pagePrivate,
+                        onPageOpened = { pageToOpen = null },
                         snackbarHostState = snackbarHostState,
                     )
                     // Fades with the screens, timed like their fade through: gone before
@@ -446,6 +453,12 @@ fun TailraceApp(
             onOtherVideos = {
                 closeIntakeSheets()
                 navFab.showVideos?.invoke()
+            },
+            onOpenInBrowser = { link, private ->
+                closeIntakeSheets()
+                pagePrivate = private
+                pageToOpen = link
+                selectTopLevel(TopLevel.BROWSER)
             },
             onShowExisting = { id ->
                 closeIntakeSheets()
@@ -548,6 +561,9 @@ private fun AppNavHost(
     onCopiedLink: (String) -> Unit,
     onBrowserDownload: (String, BrowserSession) -> Unit,
     onBrowserTorrent: (String) -> Unit,
+    pageToOpen: String?,
+    pagePrivate: Boolean,
+    onPageOpened: () -> Unit,
     onShowDownloads: () -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
@@ -618,6 +634,9 @@ private fun AppNavHost(
                     onShowDownloads = onShowDownloads,
                     snackbarHostState = snackbarHostState,
                     pageRunning = settled,
+                    openPage = pageToOpen,
+                    openPrivate = pagePrivate,
+                    onPageOpened = onPageOpened,
                 )
             }
         }

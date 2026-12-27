@@ -310,6 +310,10 @@ engine.
   840 dp the list and details are side by side and sheets become dialogs.
 - **Large text.** Rows of buttons stack when a label would be cut off (`FittingButtonRow`).
 - **Predictive back.** `BackGestureSurface` draws the gesture between screens as Android's own apps do.
+- **Pictures of files.** `SystemThumbnails` makes a small picture of each finished photo and video once.
+  `KeptThumbnails` keeps it in the app's cache until its download leaves the list, or its file changes.
+  Android has no pictures of videos in a folder picked with the system picker, so the app reads a frame
+  of those itself.
 - **Fewer redraws.** Lists reuse the same object for a row in which nothing changed (`UnchangedRows`), and
   pages that are out of sight keep what they last showed.
 

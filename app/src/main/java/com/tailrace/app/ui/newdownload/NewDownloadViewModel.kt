@@ -10,6 +10,7 @@ import com.tailrace.app.data.repository.LinkProber
 import com.tailrace.app.data.repository.NewDownloadRequest
 import com.tailrace.app.domain.model.BrowserSession
 import com.tailrace.app.data.repository.ProbeOutcome
+import com.tailrace.app.data.repository.isWebPage
 import com.tailrace.app.data.repository.StreamChoice
 import com.tailrace.app.engine.stream.StreamInfo
 import com.tailrace.app.engine.stream.StreamQualities
@@ -121,6 +122,9 @@ data class NewDownloadUiState(
     val bytes: Long? get() = (probe as? ProbeState.Ready)?.result?.totalBytes ?: option?.bytes
 
     val isStream: Boolean get() = probe is ProbeState.Stream
+
+    /** The link leads to a page to read rather than to a file: it can be saved, but is rarely what was meant. */
+    val isWebPage: Boolean get() = video == null && (probe as? ProbeState.Ready)?.result?.isWebPage() == true
 
     /** An empty hash means "don't verify"; anything else must be valid for the algorithm. */
     val hashCheck: HashInput.Check get() = HashInput.check(expectedHash, hashAlgorithm)
@@ -587,10 +591,10 @@ class NewDownloadViewModel @Inject constructor(
                 startLink = null
                 effectChannel.send(NewDownloadEffect.StartNow)
             }
-            // A file (not a stream) may have its checksum published beside it: offered, never applied by itself.
-            (probe as? ProbeState.Ready)?.result?.let { result ->
+            // A file (not a stream, nor a page) may have its checksum published beside it: offered, never applied by itself.
+            (probe as? ProbeState.Ready)?.result?.takeIf { !it.isWebPage() }?.let { result ->
                 val found = checksums.find(result.finalUrl, result.publishedName, session)
-                    ?: checksums.find(link, result.publishedName, session).takeIf { link != result.finalUrl }
+                    ?: if (link == result.finalUrl) null else checksums.find(link, result.publishedName, session)
                 if (found != null) _state.update { if (it.link == link) it.copy(foundChecksum = found) else it }
             }
         }
@@ -659,10 +663,6 @@ internal fun hasRunOut(outcome: ProbeOutcome?): Boolean = when (outcome) {
     is ProbeOutcome.Success -> outcome.result.isWebPage()
     else -> false
 }
-
-/** A page to read rather than a file, unless the server says that it is one to save. */
-internal fun com.tailrace.app.data.repository.ProbeResult.isWebPage(): Boolean =
-    !nameFromServer && mimeType?.substringBefore(';')?.trim()?.lowercase() in setOf("text/html", "application/xhtml+xml")
 
 internal fun com.tailrace.app.data.repository.ProbeResult.isTorrentFile(): Boolean =
     com.tailrace.app.engine.torrent.TorrentFileFetcher.isTorrentLink(finalUrl, mimeType, null) || fileName.endsWith(".torrent", ignoreCase = true)

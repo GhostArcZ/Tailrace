@@ -118,7 +118,7 @@ object VideoSources {
      * A page that moves to another video without loading anew often leaves the names it had for the first
      * (og:title, og:image) as they were: once the address has changed, only new ones count.
      */
-    const val SCAN_SCRIPT = """(function(){var r=[],st=[],md=[],ds=[];
+    const val SCAN_SCRIPT = """(function(){var r=[],st=[],md=[],lk=[],ds=[];
 function abs(u){try{return new URL(u,location.href).href;}catch(e){return null;}}
 function add(a,u){u=u&&abs(u);if(u&&/^https?:/.test(u)&&a.indexOf(u)<0&&a.length<60)a.push(u);}
 document.querySelectorAll('video,audio').forEach(function(v){var s=v.currentSrc||v.src;if(s&&s.indexOf('blob:')!==0)add(r,s);
@@ -143,7 +143,7 @@ document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url
 function walk(o,d){if(!o||d>8||typeof o!=='object')return;if(Array.isArray(o)){o.forEach(function(x){walk(x,d+1);});return;}
 if(typeof o.contentUrl==='string'){add(md,o.contentUrl);var cu=[];add(cu,o.contentUrl);tell({u:cu,n:txt(o.name),p:image(o.thumbnailUrl||o.thumbnail)||'',l:secs(o.duration),b:false});}for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k)&&o[k]&&typeof o[k]==='object')walk(o[k],d+1);}}
 document.querySelectorAll('script[type="application/ld+json"]').forEach(function(s){try{walk(JSON.parse(s.textContent),0);}catch(e){}});
-document.querySelectorAll('a[href]').forEach(function(a){if(/\.(mp4|webm|mkv|mov|m4v|m3u8|mpd)(\?|#|$)/i.test(a.getAttribute('href')||'')){add(md,a.href);tell({u:[a.href],n:txt(a.title||a.textContent),p:'',l:0,b:false});}});
+document.querySelectorAll('a[href]').forEach(function(a){if(/\.(mp4|webm|mkv|mov|m4v|m3u8|mpd)(\?|#|$)/i.test(a.getAttribute('href')||'')){add(lk,a.href);tell({u:[a.href],n:txt(a.title||a.textContent),p:'',l:0,b:false});}});
 var re=/["'](?:https?:)?(?:\\?\/){2}[^"'\s<>]+?\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:\?[^"'\s<>]*)?["']/gi,left=3000000;
 document.querySelectorAll('script:not([src])').forEach(function(s){var t=s.textContent||'';if(left<=0||!t)return;left-=t.length;re.lastIndex=0;var m,n=0;
 while((m=re.exec(t))&&n<40){n++;var u=m[0].slice(1,-1).replace(/\\\//g,'/').replace(/\\u0026/gi,'&');if(u.indexOf('//')===0)u=location.protocol+u;add(md,u);}});}
@@ -154,7 +154,10 @@ var was=window.__dtPage;if(!was)was=window.__dtPage={h:here,o:og,i:pic,t:documen
 if(was.h!==here){if(og===was.o&&document.title!==was.t)og='';if(pic===was.i)pic='';}
 var t=og||document.title||'';var p=null;document.querySelectorAll('video').forEach(function(v){
 if(!v.videoHeight)return;var on=!v.paused&&!v.ended;if(!p||(on&&!p.on)||(on===p.on&&v.currentTime>p.c))p={s:v.currentSrc||'',h:v.videoHeight,on:on,c:v.currentTime,i:Array.prototype.indexOf.call(all,v)};});
-return JSON.stringify({t:t,v:r,s:st,m:md,p:p,n:all.length,d:ds,i:pic});})()"""
+return JSON.stringify({t:t,v:r,s:st,m:md,l:lk,p:p,n:all.length,d:ds,i:pic});})()"""
+
+    /** Makes the next [SCAN_SCRIPT] read the page's scripts, links and metadata again, also when none were added. */
+    const val FORGET_SCAN_SCRIPT = "window.__dtScan=null"
 
     /**
      * The video the page shows: its address (`blob:` or empty when a script feeds it), its picture's
@@ -187,10 +190,12 @@ return JSON.stringify({t:t,v:r,s:st,m:md,p:p,n:all.length,d:ds,i:pic});})()"""
         val streams: List<String> = emptyList(),
         /**
          * Addresses the page names (og:video, twitter:player:stream, JSON-LD `contentUrl`, `data-src`
-         * and the like, links to media files, media addresses in its inline scripts), found again only
+         * and the like, media addresses in its inline scripts), found again only
          * when the page has new scripts or links.
          */
         val named: List<String> = emptyList(),
+        /** Media files the page only links to (`<a href>`), found again as [named] are. */
+        val linked: List<String> = emptyList(),
         /** What the page says of its videos: its `<video>`s first, in order (see [Shown.index]), then the rest, found only when the page has new scripts or links. */
         val said: List<Said> = emptyList(),
         /** The picture the page shows of itself (og:image). */
@@ -227,8 +232,9 @@ return JSON.stringify({t:t,v:r,s:st,m:md,p:p,n:all.length,d:ds,i:pic});})()"""
             val count = (obj["n"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0
             val streams = (obj["s"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             val named = (obj["m"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            val linked = (obj["l"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             val said = (obj["d"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::readSaid) }
-            PageScan(title, urls, shown, count, streams, named, said, webAddress(obj["i"]))
+            PageScan(title, urls, shown, count, streams, named, linked, said, webAddress(obj["i"]))
         } catch (e: Exception) {
             none
         }

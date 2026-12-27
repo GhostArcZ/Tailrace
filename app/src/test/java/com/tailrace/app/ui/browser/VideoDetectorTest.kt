@@ -496,4 +496,66 @@ class VideoDetectorTest {
         assertEquals(listOf("https://cdn.example/play/7"), scan.streams)
         assertEquals(listOf("https://cdn.example/og.mp4"), scan.named)
     }
+
+    @Test
+    fun aFileOnlyLinkedToIsAskedAboutAsSuchUntilItPlays() = runTest {
+        val h = harness()
+        val link = "https://cdn.example/get/film.mp4"
+        h.server.fixed[link] = file(700 * mb)
+        h.detector.fromScan(VideoSources.PageScan(null, emptyList(), linked = listOf(link)), page)
+        advanceUntilIdle()
+        assertEquals(listOf(Strength.LINKED), h.server.asked.map { it.strength })
+        assertEquals(listOf(link), h.urls)
+        assertTrue(h.detector.isOnlyLinked(link))
+        h.detector.fromScan(VideoSources.PageScan(null, listOf(link)), page)
+        assertFalse(h.detector.isOnlyLinked(link))
+        finish(h)
+    }
+
+    @Test
+    fun aShortVideoIsOfferedOnceTheUserLooksAgain() = runTest {
+        val h = harness()
+        val clip = "https://cdn.example/clip.mp4"
+        val icon = "https://cdn.example/icon.mp4"
+        val named = "https://cdn.example/preview.mp4"
+        h.server.fixed[clip] = file(300 * 1024)
+        h.server.fixed[icon] = file(9 * 1024)
+        h.server.fixed[named] = file(300 * 1024)
+        h.detector.fromScan(VideoSources.PageScan(null, listOf(clip, icon), named = listOf(named)), page)
+        advanceUntilIdle()
+        assertTrue(h.urls.isEmpty())
+        h.detector.includeSmall()
+        advanceUntilIdle()
+        assertEquals(listOf(clip), h.urls)
+        h.detector.clear()
+        assertEquals("only on that page", VideoDetector.MIN_BYTES, h.detector.least)
+        finish(h)
+    }
+
+    @Test
+    fun lookingAgainBesideAFilmLeavesTheShortOnesOut() = runTest {
+        val h = harness()
+        val film = "https://cdn.example/film.mp4"
+        val advert = "https://cdn.example/advert.mp4"
+        h.server.fixed[film] = file(700 * mb)
+        h.server.fixed[advert] = file(300 * 1024)
+        h.detector.fromScan(VideoSources.PageScan(null, listOf(film, advert)), page)
+        advanceUntilIdle()
+        h.detector.includeSmall()
+        advanceUntilIdle()
+        assertEquals(listOf(film), h.urls)
+        finish(h)
+    }
+
+    @Test
+    fun theHooksTextsAreReadWhole() {
+        val long = "#EXTM3U\\n" + "https://cdn.example/1.ts\\n".repeat(1000)
+        val read = PageReport.parse("""{"k":"t","u":"blob:https://site.example/1","x":"$long","p":"https://site.example/"}""")
+        assertEquals(PageReport.Kind.TEXT, read?.kind)
+        assertEquals("blob:https://site.example/1", read?.url)
+        assertEquals(1001, read?.text?.trimEnd()?.lines()?.size)
+        assertEquals("a=1", PageReport.parse("""{"k":"f","u":"https://site.example/get","x":"a=1"}""")?.text)
+        assertNull("only a text may be long", PageReport.parse("""{"k":"u","u":"https://site.example/","x":"$long"}"""))
+        assertNull(PageReport.parse("""{"k":"f","u":"javascript:x","x":"a=1"}"""))
+    }
 }

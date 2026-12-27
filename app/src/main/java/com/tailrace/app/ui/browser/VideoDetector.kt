@@ -23,6 +23,9 @@ enum class Strength {
     /** The page names it: og:video, JSON-LD, a link, an address in its scripts or its player's settings. */
     MEDIUM,
 
+    /** Only a link on the page to such a file. It may work only once, so it is asked about without fetching any of it. */
+    LINKED,
+
     /** A script fetched it, as a stream player fetches its pieces: a video only if it is big enough. */
     WEAK,
 }
@@ -107,6 +110,9 @@ class VideoDetector(
         var tries = 0
         var details: VideoDetails? = null
         var stream = false
+
+        /** The check said it is a video, whatever its size. */
+        var video = false
 
         /** A video, but one that can't be saved: why. */
         var refusal: StreamRefusal? = null
@@ -195,6 +201,7 @@ class VideoDetector(
         val requested = mainFrameAt?.takeIf { keepNewPage && now - it in 0..PENDING_NS }
         mainFrameAt = null
         movedAt = null
+        least = MIN_BYTES
         cutoff = requested ?: if (keepNewPage) now else now + 1
         candidates.values.removeAll { it.foundAt < cutoff }
         owned.values.removeAll { it.at < cutoff }
@@ -270,6 +277,12 @@ class VideoDetector(
                 VideoSources.isSavableMediaUrl(url) -> offer(url, pageUrl, Strength.MEDIUM, requested = false)
             }
         }
+        for (url in scan.linked) {
+            when {
+                StreamAddress.mightBeStream(url) -> offer(url, pageUrl, Strength.PLAYLIST, requested = false)
+                VideoSources.isSavableMediaUrl(url) -> offer(url, pageUrl, Strength.LINKED, requested = false)
+            }
+        }
         if (synchronized(lock) { movedAt != null }) change {}
     }
 
@@ -296,6 +309,8 @@ class VideoDetector(
             }
             // A video file plays from its own address; for one a script feeds, its requests tell which it is.
             PageReport.Kind.PLAYING -> touch(report.url)
+            // Not videos: the tab's own (see BrowserTab.reported).
+            PageReport.Kind.TEXT, PageReport.Kind.FORM, PageReport.Kind.WINDOW -> Unit
         }
     }
 
@@ -316,6 +331,36 @@ class VideoDetector(
         }
         pump()
     }
+
+    /**
+     * The user asked for the page's videos and there were none: short ones a `<video>` plays count too,
+     * on this page (they are left out at first, as most are previews and adverts).
+     */
+    fun includeSmall() {
+        change {
+            if (candidates.values.any { it.state == State.OFFERED }) return@change
+            least = SMALL_BYTES
+            for (c in candidates.values) {
+                val bytes = c.bytes ?: continue
+                if (c.state != State.REJECTED || c.strength != Strength.STRONG || c.key in owned || bytes !in SMALL_BYTES until MIN_BYTES) continue
+                if (c.details == null) {
+                    c.state = State.WAITING
+                    c.notBefore = clock()
+                } else if (c.video) {
+                    c.state = State.OFFERED
+                }
+            }
+        }
+        pump()
+    }
+
+    /** Whether the page has no more than a link to [url] (see [Strength.LINKED]). */
+    fun isOnlyLinked(url: String): Boolean = synchronized(lock) { candidates[keyOf(url)]?.strength == Strength.LINKED }
+
+    /** What a `<video>`'s file has to weigh to be one to offer. */
+    @Volatile
+    var least = MIN_BYTES
+        private set
 
     /** Checking [url] again showed it is too small to be a video: it isn't offered, now or later on this page. */
     fun notAVideo(url: String) = change {
@@ -441,7 +486,7 @@ class VideoDetector(
                     if (bytes == null) {
                         c.state = State.WAITING
                         c.notBefore = now
-                    } else if (bytes >= MIN_BYTES && c.details != null) {
+                    } else if (bytes >= (if (strength == Strength.STRONG) least else MIN_BYTES) && c.details != null) {
                         c.state = State.OFFERED
                     }
                 }
@@ -595,7 +640,8 @@ class VideoDetector(
                 val bytes = verdict.details.sizeBytes
                 c.bytes = bytes
                 c.details = verdict.details
-                val big = if (bytes == null) c.strength != Strength.WEAK else bytes >= MIN_BYTES
+                c.video = verdict.video
+                val big = if (bytes == null) c.strength != Strength.WEAK else bytes >= if (c.strength == Strength.STRONG) least else MIN_BYTES
                 val piece = c.strength == Strength.WEAK && seriesOf(c.key) in pieceSeries
                 c.state = if (verdict.video && big && !piece && c.key !in owned) State.OFFERED else State.REJECTED
             }
@@ -664,6 +710,9 @@ class VideoDetector(
     companion object {
         /** A video is at least this big; anything smaller is a piece, a preview, an advert, an icon. */
         const val MIN_BYTES = 1024L * 1024
+
+        /** ...and at least this big when the user looks again for one (see [includeSmall]). */
+        const val SMALL_BYTES = 48L * 1024
 
         val RETRY_DELAYS_MS = listOf(2_000L, 6_000L)
         const val MAX_CHECKING = 4

@@ -50,7 +50,7 @@ object SampleData {
                 segments = trailSegments,
                 createdAt = started,
                 startedAt = started,
-                savedTo = "Movies / Downloads",
+                savedTo = "/storage/emulated/0/Movies/Downloads",
                 hashCheck = HashCheck(
                     algorithm = HashAlgorithm.SHA256,
                     expected = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -74,7 +74,7 @@ object SampleData {
                 segments = segments(460 * MB, listOf(0.42f, 0.33f, 0.28f, 0.21f)),
                 createdAt = started,
                 startedAt = started,
-                savedTo = "Download / Tailrace",
+                savedTo = "/storage/emulated/0/Download/Tailrace",
             ),
             Download(
                 id = 3,
@@ -90,7 +90,7 @@ object SampleData {
                 resumable = false,
                 createdAt = started,
                 startedAt = started,
-                savedTo = "Download / Tailrace",
+                savedTo = "/storage/emulated/0/Download/Tailrace",
             ),
             Download(
                 id = 4,
@@ -105,7 +105,7 @@ object SampleData {
                 segments = segments(84 * MB, listOf(0.62f, 0.48f, 0.40f, 0.31f)),
                 createdAt = now.minus(Duration.ofMinutes(30)),
                 startedAt = now.minus(Duration.ofMinutes(30)),
-                savedTo = "Download / Tailrace",
+                savedTo = "/storage/emulated/0/Download/Tailrace",
             ),
             Download(
                 id = 5,
@@ -120,7 +120,7 @@ object SampleData {
                 error = DownloadError.CONNECTION_LOST,
                 createdAt = now.minus(Duration.ofHours(1)),
                 startedAt = now.minus(Duration.ofHours(1)),
-                savedTo = "Documents",
+                savedTo = "/storage/emulated/0/Documents",
             ),
             Download(
                 id = 6,
@@ -133,7 +133,7 @@ object SampleData {
                 connections = 16,
                 resumable = true,
                 createdAt = now.minus(Duration.ofMinutes(2)),
-                savedTo = "Download / Tailrace",
+                savedTo = "/storage/emulated/0/Download/Tailrace",
                 wifiOnly = true,
             ),
             Download(
@@ -147,12 +147,12 @@ object SampleData {
                 connections = 8,
                 resumable = true,
                 createdAt = now.minus(Duration.ofMinutes(1)),
-                savedTo = "Movies / Downloads",
+                savedTo = "/storage/emulated/0/Movies/Downloads",
             ),
-            completed(8, "wallpaper-pack.jpg", FileCategory.IMAGE, 24 * MB, todayAt(10, 42), "Pictures / Tailrace"),
-            completed(9, "invoice-october.pdf", FileCategory.DOCUMENT, 312_000, now.minus(Duration.ofDays(1)), "Documents"),
-            completed(10, "field-recording.flac", FileCategory.AUDIO, 58 * MB, now.minus(Duration.ofDays(4)), "Music / Tailrace"),
-            completed(11, "design-tokens.zip", FileCategory.ARCHIVE, 6_400_000, now.minus(Duration.ofDays(9)), "Download / Tailrace"),
+            completed(8, "wallpaper-pack.jpg", FileCategory.IMAGE, 24 * MB, todayAt(10, 42), "/storage/emulated/0/Pictures/Tailrace"),
+            completed(9, "invoice-october.pdf", FileCategory.DOCUMENT, 312_000, now.minus(Duration.ofDays(1)), "/storage/emulated/0/Documents"),
+            completed(10, "field-recording.flac", FileCategory.AUDIO, 58 * MB, now.minus(Duration.ofDays(4)), "/storage/emulated/0/Music/Tailrace"),
+            completed(11, "design-tokens.zip", FileCategory.ARCHIVE, 6_400_000, now.minus(Duration.ofDays(9)), "/storage/emulated/0/Download/Tailrace"),
         )
     }
 

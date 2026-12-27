@@ -47,6 +47,31 @@ class HttpProber @Inject constructor(
         }
     }
 
+    override suspend fun peek(url: String, session: BrowserSession?): ProbeOutcome? {
+        val normalized = Links.normalize(url) ?: return ProbeOutcome.InvalidUrl
+        val request = try {
+            Request.Builder().url(normalized).head().header(ACCEPT_ENCODING, IDENTITY).session(session).build()
+        } catch (e: IllegalArgumentException) {
+            return ProbeOutcome.InvalidUrl
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                client.executeCancellable(request) { response ->
+                    val length = response.header(CONTENT_LENGTH)?.toLongOrNull()?.takeIf { it > 0 }
+                    val ranges = response.header(ACCEPT_RANGES)?.contains("bytes", ignoreCase = true) == true
+                    when {
+                        response.isSuccessful -> ProbeOutcome.Success(result(response, length, resumable = ranges && length != null))
+                        response.code == NOT_FOUND || response.code == GONE -> ProbeOutcome.HttpError(response.code)
+                        // Refused, as many do with HEAD: that says nothing of the file.
+                        else -> null
+                    }
+                }
+            } catch (e: IOException) {
+                ProbeOutcome.Unreachable
+            }
+        }
+    }
+
     private suspend fun probeFile(url: String, session: BrowserSession?): ProbeOutcome {
         val outcome = probeHead(url, session) ?: probeRangeGet(url, session)
         // A link without a telling address, but served as a playlist.
@@ -143,6 +168,8 @@ class HttpProber @Inject constructor(
         private const val OK = 200
         private const val PARTIAL_CONTENT = 206
         private const val RANGE_NOT_SATISFIABLE = 416
+        private const val NOT_FOUND = 404
+        private const val GONE = 410
         private const val FALLBACK_NAME = "download"
     }
 }

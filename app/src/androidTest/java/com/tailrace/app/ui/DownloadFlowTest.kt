@@ -80,6 +80,20 @@ class DownloadFlowTest {
     }
 
     @Test
+    fun aWebPageIsSaidToBeOneAndOpensInTheBrowser() {
+        compose.onNodeWithContentDescription("New download").performClick()
+        // Nothing answers on this port: the Browser has only the address to show.
+        compose.onNode(hasSetTextAction()).performTextInput("http://127.0.0.1:1/watch.html")
+
+        compose.waitUntilExactlyOneExists(hasText("This is a web page, not a file.", substring = true), TIMEOUT_MS)
+        compose.onNodeWithText("Open in Browser").performScrollTo().performClick()
+
+        compose.waitUntilDoesNotExist(hasText("Open in Browser"), TIMEOUT_MS)
+        compose.waitUntilAtLeastOneExists(hasText("127.0.0.1", substring = true), TIMEOUT_MS)
+        assertEquals("nothing is downloaded", 0, repository.downloads.value.size)
+    }
+
+    @Test
     fun pauseAndResumeFromTheList() {
         repository.add(running(id = 7, name = "dataset.tar"))
 

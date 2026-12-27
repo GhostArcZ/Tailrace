@@ -100,6 +100,15 @@ import com.tailrace.app.ui.settings.SettingsScreen
 import com.tailrace.app.ui.settings.SettingsUiState
 import com.tailrace.app.ui.stats.Statistics
 import com.tailrace.app.ui.stats.StatsScreen
+import com.tailrace.app.domain.model.FilePriority
+import com.tailrace.app.domain.model.TorrentFile
+import com.tailrace.app.ui.details.rememberTorrentFileList
+import com.tailrace.app.ui.details.torrentFiles
+import com.tailrace.app.ui.details.torrentFilesCard
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import com.tailrace.app.ui.torrent.AddTorrentContent
 import com.tailrace.app.ui.torrent.AddTorrentUiState
 import com.tailrace.app.ui.torrent.TorrentPhase
@@ -296,12 +305,39 @@ class ScreensTest(private val language: String, private val fontScale: Float) {
             )
         },
         "addtorrent" to { AddTorrentContent(AddTorrentUiState(phase = TorrentPhase.Ready(SampleTorrents.meta), name = SampleTorrents.meta.name), onEvent = {}, onPickFolder = {}, onLater = {}) },
+        "torrentnames" to {
+            // Names as torrents have them: long, without spaces, alike but for a few letters.
+            val files = longNames
+            AddTorrentContent(
+                AddTorrentUiState(
+                    phase = TorrentPhase.Ready(SampleTorrents.meta.copy(name = "The Example Show Season 1 (2010) 1080p WEB x264-GROUP", files = files)), name = "The Example Show",
+                    priorities = mapOf(1 to FilePriority.HIGH, 2 to FilePriority.SKIP), folder = "Download/Films",
+                ),
+                onEvent = {}, onPickFolder = {}, onLater = {},
+            )
+        },
+        "torrentnamesdetails" to {
+            val files = longNames.mapIndexed { i, f -> f.copy(priority = listOf(FilePriority.NORMAL, FilePriority.HIGH, FilePriority.LOW, FilePriority.SKIP)[i % 4], downloadedBytes = if (i % 4 == 3) 0 else f.sizeBytes / (i % 3 + 1)) }
+            val list = rememberTorrentFileList(files, "The Example Show Season 1 (2010) 1080p WEB x264-GROUP", "names").also { l -> LaunchedEffect(Unit) { listOf("Extras", "Extras/Deep").forEach(l::toggle) } }
+            val scroll = rememberLazyListState()
+            LazyColumn(state = scroll, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.torrentFilesCard(scroll, 16.dp)) {
+                torrentFiles(list, editable = true, onPriority = { _, _ -> }, onFolderPriority = { _, _ -> }, onOpenFile = {}, onAddWebLink = {}, webLinked = setOf(0, 1))
+            }
+        },
         "mismatch" to { MismatchPanel(HashCheck(expected = "9f86d081884c7d65", computed = "60303ae22b998861"), quarantined = true, onEvent = {}) },
     ) + SettingsPage.entries.associate<SettingsPage, String, @Composable () -> Unit> { page ->
         "settings-${page.name.lowercase()}" to {
             SettingsScreen(state = SettingsUiState.Ready(AppSettings(statsEnabled = true, speedLimitOn = true)), appInfo = PreviewAppInfo, onEvent = {}, onBack = {}, onPickFolder = {}, page = page)
         }
     }
+
+    private val longNames = listOf("Earthfall", "The.Man.From.Mars", "Alone_in_the_Night", "War.of.the.World").mapIndexed { i, title ->
+        TorrentFile(i, "The.Example.Show.S01E0${i + 1}.$title.1080p.WEB.x264-GROUP.mkv", 1_120_000_000L + i * 30_000_000)
+    } + listOf(
+        TorrentFile(4, "Extras/Behind the scenes of the example show, part one (2010).mp4", 310_000_000),
+        TorrentFile(5, "Extras/Deep/averyveryverylongnamewithoutanyspaceordotthatcannotbreakanywhereatallbutmust.bin", 2_000_000),
+        TorrentFile(6, "Extras/Deep/قصة طويلة جدًا عن المريخ.srt", 42_000),
+    )
 
     private fun stream(heights: List<Int>, subtitles: Boolean = false) = ProbeState.Stream(
         StreamInfo(

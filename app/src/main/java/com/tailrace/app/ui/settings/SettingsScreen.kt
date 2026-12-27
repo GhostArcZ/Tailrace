@@ -90,7 +90,6 @@ import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.supportsDynamicColor
-import com.tailrace.app.util.folderLabel
 import kotlinx.coroutines.launch
 
 @Composable
