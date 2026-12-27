@@ -88,7 +88,10 @@ class StreamTaskTest {
 
     private fun segs(dir: String, vararg names: String) = names.map { HlsFixtures.bytes("$dir/$it") }
 
-    private fun concat(parts: List<ByteArray>) = parts.fold(ByteArray(0)) { a, b -> a + b }
+    /** Joined so far; [concat] is the finished file. */
+    private fun partly(parts: List<ByteArray>) = parts.fold(ByteArray(0)) { a, b -> a + b }
+
+    private fun concat(parts: List<ByteArray>) = HlsFixtures.ended(partly(parts))
 
     @Test
     fun subtitlesWhoseAddressDoesntSayPlaylistAreStillJoinedFromTheirPieces() = runBlocking {
@@ -503,7 +506,7 @@ class StreamTaskTest {
     fun aResumeDoesntFetchThePartsAlreadyJoined() = runBlocking {
         hls.mount("/ts", "ts", listOf("media.m3u8", "seg0.ts", "seg1.ts", "seg2.ts"))
         val id = newStream("/ts/media.m3u8")
-        val joined = concat(segs("ts", "seg0.ts", "seg1.ts"))
+        val joined = partly(segs("ts", "seg0.ts", "seg1.ts"))
         // Two parts joined (and deleted), the third not fetched yet.
         leftBehind(id, "TRANSPORT_STREAM 0 3", "t0.joined" to "2 ${joined.size}".toByteArray(), "t0-g0.join.tmp" to joined)
         val remux = RecordingRemuxer()
@@ -517,7 +520,7 @@ class StreamTaskTest {
     @Test
     fun bytesAppendedAfterTheLastRecordAreCutOff() = runBlocking {
         val id = newStream("/ts/media.m3u8")
-        val joined = concat(segs("ts", "seg0.ts", "seg1.ts"))
+        val joined = partly(segs("ts", "seg0.ts", "seg1.ts"))
         // The app stopped after appending more, before it could say so.
         leftBehind(
             id, "TRANSPORT_STREAM 0 3",
@@ -673,7 +676,7 @@ class StreamTaskTest {
         assertEquals(listOf(2), remux.fileCounts.single())
         val (a, b) = remux.files.single().single()
         assertArrayEquals(concat(segs("ts", "seg0.ts", "seg1.ts")), a)
-        assertArrayEquals(HlsFixtures.bytes("ts/seg2.ts"), b)
+        assertArrayEquals(concat(segs("ts", "seg2.ts")), b)
     }
 
     @Test

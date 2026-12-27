@@ -41,6 +41,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
@@ -980,6 +981,7 @@ class StreamTask(
                     appended += next
                     next++
                     if (next == starts[run + 1]) {
+                        if (track.container == StreamContainer.TRANSPORT_STREAM) endLastPicture(run, channel)
                         // The run is complete: it becomes a joined file, and the next run starts empty.
                         channel.force(false)
                         channel.close()
@@ -1020,6 +1022,22 @@ class StreamTask(
                 // Lost from the stream's folder: the next start fetches what is missing.
                 Layout.forgetComplete(dir)
                 throw IOException("Part ${next - first + 1} of track ${k + 1} is missing")
+            }
+        }
+
+        /** So that the last picture isn't lost: see [TransportTail]. */
+        private fun endLastPicture(run: Int, out: FileChannel) {
+            val size = out.position()
+            RandomAccessFile(tmpOf(run), "r").use { file ->
+                fun read(from: Long, bytes: Long) = ByteArray(minOf(bytes, size - from).toInt()).also {
+                    file.seek(from)
+                    file.readFully(it)
+                }
+                val end = minOf(size, TransportTail.END_BYTES.toLong())
+                TransportTail.of(read(0, TransportTail.HEAD_BYTES.toLong()), read(size - end, end))
+            }?.let { tail ->
+                val bytes = ByteBuffer.wrap(tail)
+                while (bytes.hasRemaining()) out.write(bytes)
             }
         }
 

@@ -236,7 +236,10 @@ result without re-encoding.
   stream that can't be repackaged is saved as `.ts`. If the extractor silently reads only a small part of
   a file, that counts as a failure and the joined tracks are kept.
 - **Breaks.** After an advertisement the clock starts over, and the picture may have other parameter sets.
-  Runs that belong together share a `RunClock`, so sound and picture are moved by the same amount.
+  Runs that belong together share a `RunClock`, so sound and picture are moved by the same amount. The
+  MP4 has one set of sound settings, so it gets those most of the stream has: the show's, not an advert's.
+- **The last picture.** Android's extractor drops the last picture of a transport stream, because only the
+  next one tells it where that ends. `TransportTail` puts an empty start of a picture behind each run.
 - **Subtitles** are saved as one WebVTT file, with each piece's lines at the time the piece plays.
 - **Bare sound** (`PackedAudio`). HLS may send AAC or MP3 without a container, each part behind an ID3 tag
   with its start time. Those tags would end the sound early, so only the first is kept; it lines the

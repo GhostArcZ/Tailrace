@@ -38,6 +38,8 @@ class AndroidRemuxer internal constructor(
         val head: (ByteArray) -> Int,
         val openToCopy: (MediaExtractor) -> Unit,
         val openIn: (MediaExtractor) -> Unit = openToCopy,
+        /** Still being written: nothing can be looked up in it without waiting for it. */
+        val grows: Boolean = false,
     ) {
         fun head(bytes: Int): ByteArray = ByteArray(bytes).let { it.copyOf(head(it).coerceAtLeast(0)) }
     }
@@ -231,8 +233,7 @@ class AndroidRemuxer internal constructor(
             (0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith(kind) }
 
         /** Copies track [i] of the first file into [muxer]; false when the MP4 can't hold it. */
-        fun add(muxer: MediaMuxer, i: Int): Boolean {
-            val format = extractor.getTrackFormat(i)
+        fun add(muxer: MediaMuxer, i: Int, format: MediaFormat = extractor.getTrackFormat(i)): Boolean {
             val track = try {
                 muxer.addTrack(format)
             } catch (e: IllegalArgumentException) {
@@ -247,6 +248,33 @@ class AndroidRemuxer internal constructor(
                 aacRates[track] = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             }
             return true
+        }
+
+        /**
+         * The settings for the sound, track [i] of the first file. An MP4 holds one set of them for
+         * all of it, but an advert can have another sample rate or other channels than the show, and
+         * then plays at the wrong pitch. Those of most of the stream are taken: the first file is
+         * often an advert, and the whole show would sound wrong for it.
+         */
+        fun mainSound(i: Int): MediaFormat {
+            val first = extractor.getTrackFormat(i)
+            if (files.size < 2 || files.any { it.grows } || first.getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_AAC) return first
+            val formats = files.mapIndexed { n, file ->
+                if (n == 0) return@mapIndexed first
+                val one = MediaExtractor()
+                try {
+                    file.openIn(one)
+                    (0 until one.trackCount).map(one::getTrackFormat).firstOrNull { it.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC }
+                } catch (e: IOException) {
+                    // Said when it is that file's turn to be copied.
+                    null
+                } finally {
+                    one.release()
+                }
+            }
+            val weights = files.indices.filter { formats[it] != null }.groupBy { SoundSettings.of(formats[it]!!) }
+                .mapValues { (_, of) -> of.sumOf { files[it].length() } to formats[of.first()]!! }
+            return weights.values.maxBy { it.first }.second
         }
 
         /** The copied tracks in file order: how every later file is matched to them. */
@@ -318,6 +346,10 @@ class AndroidRemuxer internal constructor(
                     }
                 }
                 if (found < 0) throw IOException("${files[chunk].name} has no $mime track, which the stream began with")
+                // Which settings most of it has can't be told yet: it is combined again once all of it is here (see [mainSound]).
+                if (files[chunk].grows && mime == MediaFormat.MIMETYPE_AUDIO_AAC && SoundSettings.of(extractor.getTrackFormat(found)) != SoundSettings.of(formats[n])) {
+                    throw IOException("The sound of ${files[chunk].name} has other settings than before")
+                }
                 extractor.selectTrack(found)
                 next[found] = muxerTrackList[n]
                 noteHeaders(muxerTrackList[n], extractor.getTrackFormat(found))
@@ -367,6 +399,17 @@ class AndroidRemuxer internal constructor(
         }
     }
 
+    /** What a decoder has to know of AAC sound before it plays. */
+    private data class SoundSettings(val rate: Int, val channels: Int, val config: List<Byte>) {
+        companion object {
+            fun of(format: MediaFormat) = SoundSettings(
+                if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0,
+                if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 0,
+                format.getByteBuffer("csd-0")?.duplicate()?.let { b -> ByteArray(b.remaining()).also(b::get).toList() }.orEmpty(),
+            )
+        }
+    }
+
     private class PictureHeaders(val bytes: ByteArray, val hevc: Boolean)
 
     override fun mux(inputs: List<List<File>>, output: FileDescriptor) =
@@ -388,7 +431,7 @@ class AndroidRemuxer internal constructor(
         val all = inputs.flatten()
         val pieces = inputs.map { files ->
             files.map { file ->
-                Piece(file.name, { file.size }, { head -> readHead(file, head) }, { it.setDataSource(GrowingSource(file, copies = true)) }, { it.setDataSource(GrowingSource(file, copies = false)) })
+                Piece(file.name, { file.size }, { head -> readHead(file, head) }, { it.setDataSource(GrowingSource(file, copies = true)) }, { it.setDataSource(GrowingSource(file, copies = false)) }, grows = true)
             }
         }
         combine(pieces, output) {
@@ -427,7 +470,7 @@ class AndroidRemuxer internal constructor(
             var haveAudio = false
             for (source in opened.asReversed()) {
                 val i = source.firstTrack("audio/") ?: continue
-                if (source.add(muxer, i)) {
+                if (source.add(muxer, i, source.mainSound(i))) {
                     haveAudio = true
                     break
                 }
