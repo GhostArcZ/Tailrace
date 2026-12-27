@@ -56,6 +56,8 @@ enum class Organize {
 
 data class AppSettings(
     val defaultFolder: String = DEFAULT_FOLDER,
+    /** The folder chosen before can't be written to any more, so [defaultFolder] is Download again. */
+    val defaultFolderLost: Boolean = false,
     val maxSimultaneous: Int = 3,
     val defaultConnections: Int = 8,
     val wifiOnlyByDefault: Boolean = false,

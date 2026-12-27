@@ -18,6 +18,7 @@ import com.tailrace.app.data.backup.BackupManager
 import com.tailrace.app.data.backup.WrongPasswordException
 import com.tailrace.app.R
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -114,7 +115,8 @@ class SettingsViewModel @Inject constructor(
     fun export(uri: Uri, locked: Boolean) {
         val password = exportPassword
         exportPassword = null
-        viewModelScope.launch {
+        // Goes on when Settings is left: a half-written file would look like a backup.
+        appScope.launch {
             val text = try {
                 // The app was stopped while the file was picked: never a backup without the lock asked for.
                 if (locked && password == null) throw IOException("the password is gone")
@@ -126,10 +128,16 @@ class SettingsViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                withContext(Dispatchers.IO) { removeFailed(uri) }
                 context.getString(R.string.backup_export_failed)
             }
             messageChannel.send(text)
         }
+    }
+
+    /** The file picked for an export that failed is empty or half a backup: it goes. */
+    private fun removeFailed(uri: Uri) {
+        runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
     }
 
     private val _lockedImport = MutableStateFlow<LockedImport?>(null)
@@ -156,7 +164,8 @@ class SettingsViewModel @Inject constructor(
 
     private fun import(uri: Uri, password: String?) {
         importing?.cancel()
-        importing = viewModelScope.launch {
+        // Goes on when Settings is left: stopped half way, it would leave the list without the settings.
+        importing = appScope.launch {
             val text = try {
                 val result = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { backup.import(it, password) } ?: throw IOException("can't read")
@@ -192,7 +201,7 @@ class SettingsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SettingsUiState.Loading)
 
     fun onEvent(event: SettingsEvent) {
-        viewModelScope.launchAction("update setting $event") {
+        viewModelScope.launchAction("Change ${event.javaClass.simpleName}") {
             when (event) {
                 is SettingsEvent.DefaultFolder -> repository.setDefaultFolder(event.folder)
                 is SettingsEvent.MaxSimultaneous -> repository.setMaxSimultaneous(event.value)

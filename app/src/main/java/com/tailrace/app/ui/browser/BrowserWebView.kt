@@ -2,7 +2,6 @@ package com.tailrace.app.ui.browser
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -17,6 +16,7 @@ import android.webkit.WebView
 import androidx.core.net.toUri
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.webkit.ScriptHandler
+import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -56,6 +56,13 @@ class PageWebView(context: Context) : WebView(context) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
         webRtcBlock = runCatching { WebViewCompat.addDocumentStartJavaScript(this, WebRtcBlock.SCRIPT, setOf("*")) }.getOrNull()
         return webRtcBlock != null
+    }
+
+    /** Whether the Browser may load nothing: it is to use a proxy, and this WebView can't. Returns whether that changed. */
+    fun refuseNetwork(refuse: Boolean): Boolean {
+        if (settings.blockNetworkLoads == refuse) return false
+        settings.blockNetworkLoads = refuse
+        return true
     }
 
     init {
@@ -100,6 +107,8 @@ class PageWebView(context: Context) : WebView(context) {
  * What follows is only how it is set up, for sites to treat it like a normal browser.
  */
 object BrowserWebView {
+    private const val MAX_COOKIE_PATHS = 40
+
     /**
      * The WebView's user agent says "wv" and "Version/4.0": it names itself an embedded view, and
      * sites that gate features or sign-ins on that (Google's among them) turn them off. Chrome's
@@ -172,8 +181,8 @@ object BrowserWebView {
         when (uri.scheme?.lowercase()) {
             "mailto", "tel", "sms" -> try {
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: ActivityNotFoundException) {
-                // No app for it.
+            } catch (e: Exception) {
+                // No app for it, or a link too long to hand over: a page can make one of any length.
             }
             "intent" -> {
                 val fallback = try {
@@ -239,6 +248,12 @@ object BrowserWebView {
     fun clearSiteData(url: String, cookies: CookieManager = CookieManager.getInstance(), storage: WebStorage = WebStorage.getInstance()) {
         val parsed = url.toHttpUrlOrNull() ?: return
         val host = parsed.host
+        // The whole site at once, where this WebView can: also its cache, and cookies of paths not known here.
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+                WebStorageCompat.deleteBrowsingDataForSite(storage, host) {}
+            }
+        }
         val parts = host.split('.')
         val domains = buildList {
             add("")
@@ -250,6 +265,9 @@ object BrowserWebView {
             }
         }.distinct()
         val cookieUrls = listOf(url, "https://$host", "http://$host").distinct()
+        // A cookie goes only when its path is named too, and only its name is known: every path above the page.
+        val paths = parsed.pathSegments.runningFold("/") { path, segment -> if (path.endsWith('/')) "$path$segment" else "$path/$segment" }
+            .flatMap { listOf(it, "$it/") }.map { it.replace("//", "/") }.distinct().take(MAX_COOKIE_PATHS)
         val names = cookieUrls.flatMap { u ->
             cookies.getCookie(u)?.split(';')?.map { it.substringBefore('=').trim() }?.filter { it.isNotEmpty() }.orEmpty()
         }.distinct()
@@ -257,13 +275,15 @@ object BrowserWebView {
             val origin = "$scheme://$host"
             val secure = if (scheme == "https") "; Secure" else ""
             names.forEach { name ->
-                for (domain in domains) {
-                    cookies.setCookie(origin, "$name=; Max-Age=0; Path=/$domain")
-                    if (secure.isNotEmpty()) cookies.setCookie(origin, "$name=; Max-Age=0; Path=/$domain$secure")
+                for (domain in domains) for (path in paths) {
+                    cookies.setCookie(origin, "$name=; Max-Age=0; Path=$path$domain")
+                    if (secure.isNotEmpty()) cookies.setCookie(origin, "$name=; Max-Age=0; Path=$path$domain$secure")
                 }
             }
             storage.deleteOrigin(origin)
         }
+        // What a site on a port of its own keeps is its own; cookies don't look at the port.
+        storage.deleteOrigin("${parsed.scheme}://$host:${parsed.port}")
         cookies.flush()
     }
 
@@ -281,6 +301,7 @@ object BrowserWebView {
             WebView(context).apply {
                 clearCache(true)
                 clearFormData()
+                clearSslPreferences()
                 destroy()
             }
         }

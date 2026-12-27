@@ -568,6 +568,7 @@
     <string name="link_error_not_found">لا يوجد ملف على الخادم عند هذا الرابط (HTTP 404).</string>
     <string name="settings_title">الإعدادات</string>
     <string name="settings_default_folder">المجلد الافتراضي</string>
+    <string name="settings_folder_lost">%1$s · لم يعد بالإمكان استخدام المجلد المختار سابقًا</string>
     <string name="settings_organize">الترتيب في مجلدات</string>
     <string name="backup_export">تصدير التنزيلات والإعدادات</string>
     <string name="backup_export_body">إلى ملف تختاره: القائمة والإشارات المرجعية والإعدادات، دون سجل التصفح</string>
@@ -1027,6 +1028,9 @@
     <string name="settings_encryption_body">أقران أقل، لكن شبكتك لا تستطيع معرفة ما تتم مشاركته</string>
     <string name="settings_proxy">الوكيل</string>
     <string name="proxy_off_body">متوقف · اتصال مباشر</string>
+    <string name="proxy_unreadable_body">تعذّرت قراءة الوكيل المحفوظ. لن يتصل أي شيء حتى تضبطه من جديد.</string>
+    <string name="browser_proxy_unsupported_title">لا يمكن استخدام الوكيل هنا</string>
+    <string name="browser_proxy_unsupported_body">تم ضبط الصفحات لتُحمَّل عبر الوكيل، لكن Android System WebView على هذا الهاتف قديم جدًا لذلك، فلم يُحمَّل شيء. حدِّث Android System WebView، أو أوقف الوكيل للمتصفح من الإعدادات ← الشبكة.</string>
     <string name="proxy_summary_unused">%1$s · غير مستخدم</string>
     <string name="proxy_title">الوكيل</string>
     <string name="proxy_type_off">إيقاف</string>

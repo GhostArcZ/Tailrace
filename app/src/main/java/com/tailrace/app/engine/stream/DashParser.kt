@@ -55,6 +55,9 @@ object DashParser {
         if ("<!DOCTYPE" in text || "<!ENTITY" in text) return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
         // The document is built in memory, many times its size as text: a huge one is refused, not read.
         if (text.length > MAX_CHARS) return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
+        // Android builds the document by calling itself for each level: thousands of them, one inside
+        // the other, would end the app.
+        if (isTooDeep(text)) return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
         val root = try {
             val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false; isExpandEntityReferences = false }
             factory.newDocumentBuilder().parse(ByteArrayInputStream(text.toByteArray())).documentElement
@@ -390,6 +393,40 @@ object DashParser {
         return total.takeIf { trimmed.length > 2 }
     }
 
+    /** Whether [text] puts more than [MAX_DEPTH] elements inside one another (a manifest needs about eight). */
+    internal fun isTooDeep(text: String): Boolean {
+        var depth = 0
+        var at = text.indexOf('<')
+        while (at >= 0) {
+            val end = when {
+                text.startsWith("<!--", at) -> text.indexOf("-->", at + 4)
+                text.startsWith("<![CDATA[", at) -> text.indexOf("]]>", at + 9)
+                text.startsWith("<?", at) -> text.indexOf("?>", at + 2)
+                else -> tagEnd(text, at).also { end ->
+                    if (text.startsWith("</", at)) depth-- else if (end > 0 && text[end - 1] != '/') depth++
+                }
+            }
+            if (depth > MAX_DEPTH) return true
+            if (end < 0) return false
+            at = text.indexOf('<', end)
+        }
+        return false
+    }
+
+    /** Where the tag that starts at [from] ends: a ">" in the quotes of an attribute doesn't end it. */
+    private fun tagEnd(text: String, from: Int): Int {
+        var quote: Char? = null
+        for (i in from until text.length) {
+            val c = text[i]
+            when {
+                quote != null -> if (c == quote) quote = null
+                c == '"' || c == '\'' -> quote = c
+                c == '>' -> return i
+            }
+        }
+        return -1
+    }
+
     private fun resolve(base: String?, reference: String?): String? {
         val b = base ?: return null
         if (reference.isNullOrBlank()) return b
@@ -423,4 +460,5 @@ object DashParser {
 
     /** The longest manifest that is read. Real ones are well under a megabyte. */
     const val MAX_CHARS = 4 * 1024 * 1024
+    private const val MAX_DEPTH = 64
 }

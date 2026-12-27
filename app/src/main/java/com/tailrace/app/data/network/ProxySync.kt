@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.concurrent.Executor
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,7 +44,12 @@ class ProxySync @Inject constructor(
         routing.install()
         routing.expectSettings()
         scope.launch {
-            settings.migrateProxySettings()
+            // What couldn't be moved is still read from where it is, and moved the next time.
+            try {
+                settings.migrateProxySettings()
+            } catch (e: IOException) {
+                Log.w(TAG, "The proxy settings of an older version couldn't be moved", e)
+            }
             var browserInitialized = false
             var lastBrowserKey: BrowserProxyKey? = null
             settings.settings.map { it.proxy }.distinctUntilChanged().collect { proxy ->
@@ -79,13 +85,12 @@ class ProxySync @Inject constructor(
             routing.markBrowserProxyApplied(proxied = false)
             return
         }
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            routing.markBrowserProxyApplied(proxied)
-            return
-        }
-        val controller = runCatching { ProxyController.getInstance() }.getOrNull()
+        // Without the second one WebRTC can't be kept from going around the proxy (see WebRtcBlock).
+        val able = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        val controller = if (able) runCatching { ProxyController.getInstance() }.getOrNull() else null
         if (controller == null) {
-            routing.markBrowserProxyApplied(proxied)
+            routing.markBrowserProxyApplied(proxied, unsupported = proxied)
             return
         }
         val rule = browserRule(proxy, relayAt)
@@ -113,7 +118,7 @@ class ProxySync @Inject constructor(
                     }
                 }.isSuccess
                 if (blocked) browserOverridden = true
-                if (!blocked) routing.markBrowserProxyApplied(proxied = true)
+                if (!blocked) routing.markBrowserProxyApplied(proxied = true, unsupported = true)
             } else {
                 routing.markBrowserProxyApplied(proxied = browserOverridden)
             }

@@ -464,6 +464,7 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_default_folder">Default folder</string>
+    <string name="settings_folder_lost">%1$s · the folder chosen before can’t be used any more</string>
     <string name="settings_organize">Sort into folders</string>
     <string name="backup_export">Export downloads and settings</string>
     <string name="backup_export_body">To a file you choose: the list, bookmarks and settings, not your browsing history</string>
@@ -888,6 +889,9 @@
 
     <string name="settings_proxy">Proxy</string>
     <string name="proxy_off_body">Off · connects directly</string>
+    <string name="proxy_unreadable_body">The saved proxy couldn’t be read. Nothing connects until you set it again.</string>
+    <string name="browser_proxy_unsupported_title">The proxy can’t be used here</string>
+    <string name="browser_proxy_unsupported_body">Pages are set to load through your proxy, but this phone’s Android System WebView is too old for that, so nothing was loaded. Update Android System WebView, or turn the proxy off for the browser in Settings → Network.</string>
     <string name="proxy_summary_unused">%1$s · not used</string>
     <string name="proxy_title">Proxy</string>
     <string name="proxy_type_off">Off</string>

@@ -1,5 +1,6 @@
 package com.tailrace.app.data.network
 
+import com.tailrace.app.data.network.ProxyRouting.Companion.sendingThrough
 import com.tailrace.app.domain.model.ProxyCheck
 import com.tailrace.app.domain.model.ProxySettings
 import kotlinx.coroutines.CancellationException
@@ -7,10 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.net.Proxy
-import java.net.ProxySelector
-import java.net.SocketAddress
-import java.net.URI
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -23,15 +20,8 @@ class ProxyTester @Inject constructor(
 ) {
     suspend fun check(settings: ProxySettings): ProxyCheck = withContext(Dispatchers.IO) {
         if (!settings.active) return@withContext ProxyCheck.Failed("Off")
-        val proxy = ProxyRouting.proxyFor(settings)
         val probe = client.newBuilder()
-            .proxySelector(
-                object : ProxySelector() {
-                    override fun select(uri: URI?): List<Proxy> = listOf(proxy)
-
-                    override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: java.io.IOException?) = Unit
-                },
-            )
+            .sendingThrough { settings }
             .proxyAuthenticator(ProxyRouting.proxyAuthenticator { settings })
             .connectTimeout(TIMEOUT_S, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_S, TimeUnit.SECONDS)

@@ -164,6 +164,7 @@ internal fun seedGoalText(goal: SeedGoal): String = when (goal) {
 /** "Off · connects directly", or "SOCKS5 · 10.0.0.2:1080 · Downloads, Torrents". */
 @Composable
 internal fun proxySummary(proxy: ProxySettings): String {
+    if (proxy.unreadable) return stringResource(R.string.proxy_unreadable_body)
     if (!proxy.active) return stringResource(R.string.proxy_off_body)
     val uses = buildList {
         if (proxy.forDownloads) add(stringResource(R.string.proxy_for_downloads))
@@ -196,7 +197,7 @@ internal fun ProxySheet(
     test: suspend (ProxySettings) -> ProxyCheck,
 ) {
     AdaptiveSheet(onDismissRequest = onDismiss) {
-        ProxyContent(current, onSave, test)
+        ProxyContent(current.takeIf { !it.unreadable } ?: ProxySettings(), onSave, test)
     }
 }
 

@@ -462,4 +462,14 @@ class DashParserTest {
         assertEquals("en", sub.language)
         assertEquals(listOf("sub-1.vtt", "sub-2.vtt", "sub-3.vtt"), sub.parts.map { it.url.substringAfterLast('/') })
     }
+
+    /** On a phone the document is built one call inside another for each level: too many end the app. */
+    @Test
+    fun elementsNestedWithoutEndAreRefused() {
+        val deep = "<MPD>" + "<a>".repeat(100_000) + "</a>".repeat(100_000) + "</MPD>"
+        assertEquals(StreamRefusal.UNSUPPORTED, parse(deep).refusal)
+        assertEquals(StreamRefusal.UNSUPPORTED, parse("<MPD>" + "<a>".repeat(100_000)).refusal)
+        // Many beside one another are fine, whatever they hold.
+        assertFalse(DashParser.isTooDeep("<MPD>" + """<a b="x>y"/><!-- <a> --><c d='/'></c><![CDATA[<a>]]>""".repeat(1_000) + "</MPD>"))
+    }
 }

@@ -414,7 +414,9 @@ private fun SavingPage(settings: AppSettings, onEvent: (SettingsEvent) -> Unit, 
             LinkSetting(
                 icon = R.drawable.ic_folder,
                 title = stringResource(R.string.settings_default_folder),
-                body = folderText(folderPath(settings.defaultFolder)),
+                body = folderText(folderPath(settings.defaultFolder)).let {
+                    if (settings.defaultFolderLost) stringResource(R.string.settings_folder_lost, it) else it
+                },
                 action = if (settings.defaultFolder != AppSettings.DEFAULT_FOLDER) {
                     {
                         TextButton(onClick = { onEvent(SettingsEvent.DefaultFolder(AppSettings.DEFAULT_FOLDER)) }) {

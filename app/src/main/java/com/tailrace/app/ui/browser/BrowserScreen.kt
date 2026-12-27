@@ -186,6 +186,8 @@ data class BrowserUiState(
     val nextTab: TabInfo? = null,
     /** The shown tab is a private one. */
     val private: Boolean = false,
+    /** The page is shown although its certificate is wrong: the user chose to go on. */
+    val badCertificate: Boolean = false,
     /** A tab closed before can be brought back. */
     val canReopen: Boolean = false,
     /** Where a search from the address box goes. */
@@ -878,7 +880,8 @@ private fun BrowserBar(
             onDismiss = { siteSettings = false },
         )
     }
-    val shownAddress = state.url?.let(BrowserAddress::display).orEmpty()
+    val insecure = state.badCertificate || state.url?.startsWith("http://", ignoreCase = true) == true
+    val shownAddress = state.url?.let(BrowserAddress::inBar).orEmpty()
 
     // The box names the page until it is edited; then it holds the whole link, selected.
     LaunchedEffect(focused) {
@@ -929,19 +932,19 @@ private fun BrowserBar(
                         leadingIcon = {
                             when {
                                 // In place of the lock; a page that isn't secure still warns.
-                                !focused && state.private && state.url?.startsWith("http://", ignoreCase = true) != true ->
+                                !focused && state.private && !insecure ->
                                     Icon(
                                         painterResource(R.drawable.ic_private),
                                         contentDescription = stringResource(R.string.browser_private_title),
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
-                                !focused && state.pageOpen && state.url?.startsWith("https://", ignoreCase = true) == true ->
+                                !focused && state.pageOpen && !insecure && state.url?.startsWith("https://", ignoreCase = true) == true ->
                                     Icon(
                                         painterResource(R.drawable.ic_shield_lock),
                                         contentDescription = stringResource(R.string.browser_connection_secure),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                !focused && state.pageOpen && state.url?.startsWith("http://", ignoreCase = true) == true ->
+                                !focused && state.pageOpen && insecure ->
                                     Icon(
                                         painterResource(R.drawable.ic_warning),
                                         contentDescription = stringResource(R.string.browser_connection_insecure),

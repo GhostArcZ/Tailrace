@@ -167,7 +167,8 @@ class AdBlocker internal constructor(
                 remember(usedServer, host, answer.blocked, now + keepS * MS)
                 answer.blocked
             } catch (e: IOException) {
-                android.util.Log.w(TAG, "No answer about $host from $usedServer: ${e.message}")
+                // Not which site was asked about: others can read the log on some phones.
+                android.util.Log.w(TAG, "No answer from the ad blocker's server: ${e.javaClass.simpleName}")
                 remember(usedServer, host, false, now + FAILED_KEEP_MS)
                 false
             } catch (e: IllegalArgumentException) {

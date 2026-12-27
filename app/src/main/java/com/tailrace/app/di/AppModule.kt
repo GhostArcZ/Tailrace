@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
+import com.tailrace.app.data.settings.SettingsRepository
 import com.tailrace.app.background.WorkAutoBackupSchedule
 import com.tailrace.app.data.backup.AutoBackupSchedule
 import com.tailrace.app.data.backup.BackupFolder
@@ -120,10 +121,11 @@ object AppModule {
     @Singleton
     fun provideOkHttp(cookies: SessionCookies, proxy: ProxyRouting, kept: com.tailrace.app.engine.http.KeptPageData): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(kept.interceptor)
+        // Before the proxy's: that one decides which names may be looked up at all.
+        .dns(TimeoutDns())
         // Settings → Network → Proxy: asked for each new connection, so a change applies at once.
         .let { proxy.route(it) }
         .addNetworkInterceptor(SessionCookieInterceptor(cookies))
-        .dns(TimeoutDns())
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
@@ -226,7 +228,8 @@ object SettingsModule {
     @ProxyDataStore
     fun provideProxyDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
         PreferenceDataStoreFactory.create(
-            corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+            // Not the defaults: they mean no proxy, and everything would connect directly.
+            corruptionHandler = ReplaceFileCorruptionHandler { SettingsRepository.unreadableProxy() },
         ) { context.preferencesDataStoreFile("proxy") }
 
     @Provides

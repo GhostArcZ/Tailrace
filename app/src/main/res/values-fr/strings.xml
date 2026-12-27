@@ -470,6 +470,7 @@
     <string name="link_error_not_found">Le serveur n’a aucun fichier à ce lien (HTTP 404).</string>
     <string name="settings_title">Paramètres</string>
     <string name="settings_default_folder">Dossier par défaut</string>
+    <string name="settings_folder_lost">%1$s · le dossier choisi auparavant n’est plus utilisable</string>
     <string name="settings_organize">Trier dans des dossiers</string>
     <string name="backup_export">Exporter les téléchargements et paramètres</string>
     <string name="backup_export_body">Vers un fichier de votre choix : la liste, les favoris et les paramètres, pas l’historique de navigation</string>
@@ -887,6 +888,9 @@
     <string name="settings_encryption_body">Moins de pairs, mais votre réseau ne peut pas savoir ce qui est partagé</string>
     <string name="settings_proxy">Proxy</string>
     <string name="proxy_off_body">Désactivé · connexion directe</string>
+    <string name="proxy_unreadable_body">Le proxy enregistré n’a pas pu être lu. Rien ne se connecte tant que vous ne l’avez pas redéfini.</string>
+    <string name="browser_proxy_unsupported_title">Le proxy est inutilisable ici</string>
+    <string name="browser_proxy_unsupported_body">Les pages doivent passer par votre proxy, mais Android System WebView est trop ancien sur ce téléphone : rien n’a été chargé. Mettez à jour Android System WebView ou désactivez le proxy pour le navigateur dans Paramètres → Réseau.</string>
     <string name="proxy_summary_unused">%1$s · inutilisé</string>
     <string name="proxy_title">Proxy</string>
     <string name="proxy_type_off">Non</string>

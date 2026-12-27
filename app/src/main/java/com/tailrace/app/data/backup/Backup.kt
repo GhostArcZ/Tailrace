@@ -1,6 +1,7 @@
 package com.tailrace.app.data.backup
 
 import android.content.Context
+import android.os.Environment
 import androidx.room.withTransaction
 import com.tailrace.app.data.db.AppDatabase
 import com.tailrace.app.data.db.BookmarkEntity
@@ -25,11 +26,14 @@ import com.tailrace.app.domain.model.VerifyState
 import com.tailrace.app.engine.DownloadStore
 import com.tailrace.app.engine.Publishing
 import com.tailrace.app.engine.TimeSource
+import com.tailrace.app.engine.http.HttpHeaders
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -146,6 +150,30 @@ data class BackupBookmark(val url: String, val title: String, val host: String, 
 data class ImportResult(val downloads: Int, val skipped: Int, val bookmarks: Int)
 
 /**
+ * Which of a backup's locations are taken over. The app opens, shares and deletes what is there: a
+ * backup someone else wrote could name the app's own files (its database, its settings) instead of
+ * a download.
+ */
+internal object BackupLocations {
+    private val sharedStorage = listOf(File("/storage"), File("/sdcard"), File("/mnt/sdcard"))
+    private val appsOwn = setOf("data", "obb", "media")
+
+    /** [ownPackage]: the app's; [finished]: where it keeps finished files it couldn't put in shared storage. */
+    fun isUsable(location: String, ownPackage: String, finished: File?): Boolean {
+        if (location.startsWith("content://")) {
+            val authority = location.removePrefix("content://").substringBefore('/').substringAfter('@')
+            return !authority.contains(ownPackage, ignoreCase = true) && !authority.contains('%')
+        }
+        val file = runCatching { File(location).canonicalFile }.getOrNull() ?: return false
+        if (!File(location).isAbsolute) return false
+        if (finished != null && file.startsWith(finished) && file != finished) return true
+        val shared = sharedStorage.any { file.startsWith(it) || file.startsWith(runCatching { it.canonicalFile }.getOrDefault(it)) }
+        val parts = file.path.split('/').map { it.lowercase() }
+        return shared && parts.zipWithNext().none { (dir, inside) -> dir == "android" && inside in appsOwn }
+    }
+}
+
+/**
  * Settings → Your data: the settings, the list of downloads and the bookmarks, written to a file
  * the user picks and read back (on this phone after a reset, or on another one). Finished
  * downloads come back pointing at their files; unfinished ones come back paused, to start over.
@@ -205,7 +233,6 @@ class BackupManager @Inject constructor(
             throw IOException("Not a Tailrace backup", e)
         }
         if (file.app != BackupFile.APP) throw IOException("Not a Tailrace backup")
-        settings.restore(file.settings.toSettings(::usableFolder, settings.settings.first()))
         var added = 0
         var skipped = 0
         var addedMarks = 0
@@ -213,12 +240,12 @@ class BackupManager @Inject constructor(
             val seen = store.observeAll().first().mapTo(HashSet()) { it.url to it.fileName }
             var order = store.nextQueueOrder()
             for (b in file.downloads) {
-                if (!seen.add(b.url to b.fileName)) {
+                if (!seen.add(b.url to safeName(b.fileName))) {
                     skipped++
                     continue
                 }
                 val newId = store.insert(b.toEntity(order++, usableFolder(b.folder)))
-                b.webSeeds.forEach { seed ->
+                b.webSeeds.filter { it.url.toHttpUrlOrNull() != null }.forEach { seed ->
                     store.addWebSeed(WebSeedEntity(downloadId = newId, fileIndex = seed.fileIndex, url = seed.url, addedAt = seed.addedAt))
                 }
                 added++
@@ -238,6 +265,8 @@ class BackupManager @Inject constructor(
                 }
             }
         }
+        // Last: an import that fails on the list leaves the settings as they were too.
+        settings.restore(file.settings.toSettings(::usableFolder, settings.settings.first()))
         return ImportResult(added, skipped, addedMarks)
     }
 
@@ -260,6 +289,9 @@ class BackupManager @Inject constructor(
         return if (granted) folder else AppSettings.DEFAULT_FOLDER
     }
 
+    private fun usableLocation(location: String): Boolean =
+        BackupLocations.isUsable(location, context.packageName, context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS))
+
     private fun DownloadEntity.toBackup(seeds: List<WebSeedEntity>) = BackupDownload(
         url, fileName, mimeType, category.name, totalBytes, status.name, connections, wifiOnly, createdAt, startedAt, completedAt,
         folder, finalPath, hashAlgorithm?.name, expectedHash, autoVerify, computedHash, verifyState.name, kind.name,
@@ -272,10 +304,10 @@ class BackupManager @Inject constructor(
     )
 
     private fun BackupDownload.toEntity(order: Long, folder: String): DownloadEntity {
-        val finished = (status == DownloadStatus.COMPLETED.name || status == DownloadStatus.SEEDING.name) && finalPath != null
+        val finished = (status == DownloadStatus.COMPLETED.name || status == DownloadStatus.SEEDING.name) && finalPath?.let(::usableLocation) == true
         return DownloadEntity(
             url = url,
-            fileName = fileName,
+            fileName = safeName(fileName),
             mimeType = mimeType,
             category = enumOr(category, FileCategory.OTHER),
             totalBytes = totalBytes,
@@ -312,7 +344,7 @@ class BackupManager @Inject constructor(
             uploadedBytes = uploadedBytes.coerceAtLeast(0),
             subtitleUrl = subtitleUrl,
             subtitleLanguage = subtitleLanguage,
-            subtitlePath = subtitlePath.takeIf { finished },
+            subtitlePath = subtitlePath?.takeIf { finished && usableLocation(it) },
         )
     }
 
@@ -351,6 +383,8 @@ class BackupManager @Inject constructor(
         // Asked once per install: a restored phone asks again.
         notificationPromptShown = false,
     )
+
+    private fun safeName(name: String) = HttpHeaders.sanitizeFileName(name).ifEmpty { "download" }
 
     /** None when either end is missing or no time of day. */
     private fun hours(start: Int?, end: Int?): TimeWindow? {

@@ -3,6 +3,7 @@ package com.tailrace.app.engine.torrent
 import android.content.Context
 import android.util.Log
 import androidx.core.net.toUri
+import com.tailrace.app.data.network.ProxyRouting.Companion.sendingThrough
 import com.tailrace.app.engine.writeAtomically
 import com.tailrace.app.BuildConfig
 import com.tailrace.app.data.settings.SettingsRepository
@@ -333,15 +334,8 @@ class TorrentSession @Inject constructor(
     private var webSeedClient: Pair<com.tailrace.app.domain.model.ProxySettings?, ClientFor>? = null
 
     private fun buildWebSeedClient(base: okhttp3.OkHttpClient, proxy: com.tailrace.app.domain.model.ProxySettings?): okhttp3.OkHttpClient {
-        val chosen = com.tailrace.app.data.network.ProxyRouting.proxyFor(proxy)
         return base.newBuilder()
-            .proxySelector(
-                object : java.net.ProxySelector() {
-                    override fun select(uri: java.net.URI?): List<java.net.Proxy> = listOf(chosen)
-
-                    override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?) = Unit
-                },
-            )
+            .sendingThrough { proxy }
             .proxyAuthenticator(com.tailrace.app.data.network.ProxyRouting.proxyAuthenticator { proxy ?: com.tailrace.app.domain.model.ProxySettings() })
             .build()
             .withSeparateConnections()

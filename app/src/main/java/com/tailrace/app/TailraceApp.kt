@@ -87,6 +87,7 @@ class TailraceApp : Application(), Configuration.Provider {
         // Before anything connects: the proxy in Settings applies from the first request.
         proxySync.start()
         notifications.createChannels()
+        folderGrants.replaceLostDefault()
         // Picks up downloads interrupted by process death or a reboot.
         engine.start()
         notificationController.start()

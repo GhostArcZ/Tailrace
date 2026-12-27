@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import com.tailrace.app.data.settings.DownloadsListPrefs
 import com.tailrace.app.data.settings.SettingsRepository
+import com.tailrace.app.domain.model.ProxySettings
 import com.tailrace.app.domain.model.SortOrder
 import com.tailrace.app.domain.model.SpeedFormat
 import com.tailrace.app.domain.model.SpeedUnit
@@ -231,5 +232,33 @@ class SettingsRepositoryTest {
         assertEquals(null, repository.settings.first().downloadHours)
         assertEquals(evening, repository.lastHours.first().downloads)
         assertEquals(com.tailrace.app.domain.model.TimeWindow.Day, repository.settings.first().speedLimitHours)
+    }
+
+    @Test
+    fun aFolderThatCanNoLongerBeWrittenToIsReplacedAndSaidSo() = runBlocking {
+        repository.setDefaultFolder("content://docs/tree/a")
+        // Another one was chosen meanwhile: that one stays.
+        repository.defaultFolderLost("content://docs/tree/b")
+        assertEquals("content://docs/tree/a", repository.settings.first().defaultFolder)
+        repository.defaultFolderLost("content://docs/tree/a")
+        assertEquals("Download", repository.settings.first().defaultFolder)
+        assertTrue(repository.settings.first().defaultFolderLost)
+        repository.setDefaultFolder("Download/ISOs")
+        assertFalse(repository.settings.first().defaultFolderLost)
+    }
+
+    /** No proxy is the default: taken for a file that can't be read, everything would connect directly. */
+    @Test
+    fun aProxyThatCannotBeReadIsNotTakenForNone() = runBlocking {
+        val file = File(temp.root, "proxy.preferences_pb").apply { mkdir() }
+        val proxy = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val repository = SettingsRepository(store, proxy)
+        val read = repository.settings.first().proxy
+        assertTrue(read.unreadable)
+        assertTrue(read.appliesToDownloads() && read.appliesToBrowser() && read.appliesToTorrentPeers())
+        // Read again after a while, once it can be.
+        file.delete()
+        repository.setProxy(ProxySettings())
+        assertFalse(kotlinx.coroutines.withTimeout(5_000) { repository.settings.first { !it.proxy.unreadable } }.proxy.active)
     }
 }

@@ -66,6 +66,15 @@ class BrowserAddressTest {
     }
 
     @Test
+    fun `the bar never hides whose page it is`() {
+        assertEquals("example.com/a", BrowserAddress.inBar("https://www.example.com/a"))
+        assertEquals("…evil.example/login", BrowserAddress.inBar("https://accounts.bank.example.secure-session.evil.example/login"))
+        assertEquals("…shop.example.co.uk?a=b", BrowserAddress.inBar("https://a-rather-long-subdomain.shop.example.co.uk/?a=b".replace("/?", "?")))
+        assertEquals("…a-very-long-name-of-a-site-indeed.co.uk", BrowserAddress.inBar("https://m.a-very-long-name-of-a-site-indeed.co.uk/"))
+        assertEquals("a-very-long-name-of-a-site-indeed.example", BrowserAddress.inBar("https://a-very-long-name-of-a-site-indeed.example/"))
+    }
+
+    @Test
     fun `search respects chosen search engine`() {
         assertEquals("https://duckduckgo.com/?q=linux", BrowserAddress.resolve("linux", com.tailrace.app.domain.model.SearchEngine.DUCKDUCKGO))
         assertEquals("https://www.google.com/search?q=linux", BrowserAddress.resolve("linux", com.tailrace.app.domain.model.SearchEngine.GOOGLE))

@@ -40,6 +40,8 @@ object VideoHeader {
             size = (limit - at).toLong()
         }
         if (size < body - at) return null
+        // A size no file has is only a big one: added to where the box starts, it would overflow and lead back.
+        size = size.coerceAtMost(Long.MAX_VALUE / 2)
         return Box(type, at, body, minOf(limit.toLong(), at + size).toInt(), size)
     }
 
