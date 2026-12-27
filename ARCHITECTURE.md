@@ -127,7 +127,8 @@ to start over.
   host for ten minutes, and the segment waits for a free slot. Downloads from one host count together
   (`HostConnections`): one that finds no room because of another waits for it, and learns nothing
   lasting about the host meanwhile. It waits without end only while the server says it is busy, or
-  doesn't answer; a 403 or a 500 that stays is the link's own after about a minute.
+  doesn't answer; a 403 that stays is the link's own after about a minute, a 500 after two (the second is
+  the minute any error is tried again for).
 - **Servers that ignore ranges** after saying they don't are asked for the whole file in one connection,
   as long as nothing was saved yet. After that, a whole file in place of a part means the file changed.
 

@@ -249,7 +249,6 @@ class TorrentTask(
         var h = session.add(params)
         handle = h
         addedWith(params, d)
-        d = withItsRealHash(params, d)
         // One left from its last run (an alert that came as it stopped) isn't this run's.
         session.takeFileError(h)
         session.takeLocalSeedBans(h)
@@ -272,6 +271,8 @@ class TorrentTask(
                 kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("TorrentTask", "web source of $id failed", e) },
         )
         try {
+            // In here, as it can be stopped while it saves: the torrent is then taken out of the session below.
+            d = withItsRealHash(params, d)
             applyFlags(h, d)
             while (true) {
                 if (recheckRequested.get() && hadMetadata && h.torrentFile() != null) {

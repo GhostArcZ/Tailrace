@@ -12,6 +12,7 @@ import com.tailrace.app.engine.stream.StreamTask
 import com.tailrace.app.engine.stream.Subtitles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -141,11 +142,14 @@ internal class Finisher(
     /** A finished torrent: its files are listed where they are, or copied into a picked folder. */
     private suspend fun publishTorrent(d: DownloadEntity): Boolean = try {
         val published = withContext(Dispatchers.IO) { files.publishTorrent(d, partsFile(d.id)) }
-        store.update(d.id) {
-            // When it first finished: pausing after sharing doesn't move it to the top of the day.
-            it.copy(status = DownloadStatus.COMPLETED, completedAt = it.completedAt ?: time.nowMs(), finalPath = published.location, partLocation = null)
+        // Both or neither: stopped between them, the finished copy would stay noted as an unfinished one.
+        withContext(NonCancellable) {
+            store.update(d.id) {
+                // When it first finished: pausing after sharing doesn't move it to the top of the day.
+                it.copy(status = DownloadStatus.COMPLETED, completedAt = it.completedAt ?: time.nowMs(), finalPath = published.location, partLocation = null)
+            }
+            files.torrentCopyStored(d.id)
         }
-        files.torrentCopyStored(d.id)
         true
     } catch (e: CancellationException) {
         throw e

@@ -234,7 +234,11 @@ class AndroidPartFiles @Inject constructor(
     override fun delete(download: DownloadEntity) {
         val id = download.id
         streamDir(id).deleteRecursively()
-        if (download.kind == DownloadKind.TORRENT) dropUnfinishedCopy(id)
+        if (download.kind == DownloadKind.TORRENT) {
+            // Stored, and the app was stopped before it could be noted: a finished copy, which may be kept.
+            if (download.finalPath != null && unfinishedCopies.getString(id.toString(), null) == download.finalPath) torrentCopyStored(id)
+            dropUnfinishedCopy(id)
+        }
         synchronized(renameLock) { plannedNames.values.remove(id) }
         download.partLocation?.let(::deletePart)
         legacyPrivatePart(id).delete()
