@@ -198,4 +198,23 @@ class HttpProberTest {
         assertEquals("tool.gz", result.fileName)
         assertEquals("tool", result.publishedName)
     }
+
+    @Test
+    fun peekingNeverAsksForTheFile() = runBlocking {
+        val methods = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var code = 200
+        respond {
+            methods += it.method.orEmpty()
+            MockResponse.Builder().code(code).addHeader("Content-Length", "5000000").addHeader("Content-Type", "video/mp4").build()
+        }
+        val url = server.url("/once/film.mp4").toString()
+        val result = (prober.peek(url) as ProbeOutcome.Success).result
+        assertEquals(5_000_000L, result.totalBytes)
+        assertEquals("it didn't say that it gives parts", false, result.resumable)
+        code = 405
+        assertEquals("the server won't say", null, prober.peek(url))
+        code = 404
+        assertEquals(ProbeOutcome.HttpError(404), prober.peek(url))
+        assertEquals(listOf("HEAD", "HEAD", "HEAD"), methods)
+    }
 }

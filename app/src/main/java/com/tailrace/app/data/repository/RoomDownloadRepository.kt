@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.tailrace.app.engine.stream.StreamCodecs
 import com.tailrace.app.engine.FileRemoval
 import kotlinx.coroutines.CancellationException
@@ -56,6 +57,7 @@ class RoomDownloadRepository @Inject constructor(
     settings: com.tailrace.app.data.settings.SettingsRepository,
     private val cookies: com.tailrace.app.engine.http.SessionCookies,
     private val countries: com.tailrace.app.engine.torrent.PeerCountries,
+    private val kept: com.tailrace.app.engine.http.KeptPageData,
     @ApplicationScope scope: CoroutineScope,
 ) : DownloadRepository {
     private val dao = db.downloadDao()
@@ -154,6 +156,9 @@ class RoomDownloadRepository @Inject constructor(
     }
 
     override suspend fun enqueue(request: NewDownloadRequest): Long {
+        val stream = request.stream
+        val links = listOfNotNull(request.url, stream?.quality?.videoUrl, stream?.quality?.audioUrl, stream?.subtitle?.url)
+        withContext(Dispatchers.IO) { links.distinct().forEach(kept::persist) }
         request.stream?.let { return engine.enqueue(streamEntity(request, it)) }
         request.torrent?.let { return engine.enqueue(torrentEntity(request, it), it.meta) }
         val probe = request.probe
@@ -347,8 +352,10 @@ class RoomDownloadRepository @Inject constructor(
 
     override suspend fun setSpeedLimit(id: Long, bytesPerSecond: Long) = engine.setSpeedLimit(id, bytesPerSecond)
 
-    override suspend fun changeLink(id: Long, url: String, probe: ProbeResult?, restart: Boolean) =
+    override suspend fun changeLink(id: Long, url: String, probe: ProbeResult?, restart: Boolean) {
+        withContext(Dispatchers.IO) { kept.persist(url) }
         engine.changeLink(id, url, probe, restart, privateSession = ::openOnly)
+    }
 
     override fun newLinkSession(download: Download): BrowserSession? =
         download.browserSession?.let { it.copy(privateSession = it.privateSession?.let(::openOnly)) }

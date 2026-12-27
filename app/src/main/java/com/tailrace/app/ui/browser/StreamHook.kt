@@ -21,6 +21,8 @@ data class PageReport(
     val length: Long? = null,
     val status: Int = 0,
     val ranged: Boolean = false,
+    /** For [Kind.TEXT] the playlist; for [Kind.FORM] what the form sends, URL-encoded. */
+    val text: String? = null,
 ) {
     enum class Kind {
         /** A stream's playlist, by its type or its first bytes, whatever its address. */
@@ -34,23 +36,38 @@ data class PageReport(
 
         /** A video of the page, or of a frame in it, began to play: its address, or its frame's when a script feeds it. */
         PLAYING,
+
+        /** A playlist's own text, for one with no address to read it from; [url]: its `blob:` address, where it came from, or empty. */
+        TEXT,
+
+        /** A form is being sent (POST) to [url]: what it answers can be a file. */
+        FORM,
+
+        /** The page opens a window for [url]. */
+        WINDOW,
     }
 
     companion object {
         private const val MAX_MESSAGE = 8192
 
+        /** ...and one that carries a text: a whole playlist, escaped. */
+        private const val MAX_TEXT_MESSAGE = 4_000_000
+
         /** The hook's message (a JSON object), or null for anything else. */
         fun parse(message: String?): PageReport? {
-            if (message == null || message.length > MAX_MESSAGE) return null
+            if (message == null || message.length > if (message.startsWith("{\"k\":\"t\"") || message.startsWith("{\"k\":\"f\"")) MAX_TEXT_MESSAGE else MAX_MESSAGE) return null
             return try {
                 val obj = Json.parseToJsonElement(message) as? JsonObject ?: return null
                 fun text(name: String) = (obj[name] as? JsonPrimitive)?.contentOrNull
-                val url = text("u")?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return null
+                val url = text("u")?.takeIf { it.startsWith("https://") || it.startsWith("http://") || text("k") == "t" } ?: return null
                 val kind = when (text("k")) {
                     "m" -> Kind.MANIFEST
                     "v" -> Kind.MEDIA
                     "u" -> Kind.LINK
                     "p" -> Kind.PLAYING
+                    "t" -> Kind.TEXT
+                    "f" -> Kind.FORM
+                    "w" -> Kind.WINDOW
                     else -> return null
                 }
                 PageReport(
@@ -61,6 +78,7 @@ data class PageReport(
                     length = text("n")?.toDoubleOrNull()?.toLong()?.takeIf { it >= 0 },
                     status = text("s")?.toDoubleOrNull()?.toInt() ?: 0,
                     ranged = text("r") == "1",
+                    text = text("x"),
                 )
             } catch (e: Exception) {
                 null
@@ -81,7 +99,13 @@ data class PageReport(
  * - media addresses inside a JSON or text answer (a player's settings, an API's answer), as yt-dlp
  *   finds them in a page;
  * - a `<video>` that begins to play, so a player in another site's frame, which the page's scan
- *   can't look into, is known to have played.
+ *   can't look into, is known to have played;
+ * - a playlist with no address to read it from: written in one of the frame's scripts, put together
+ *   by its player (a `blob:`), or the answer to more than a plain GET;
+ * - the media addresses the frame's `<video>`s and scripts name, so another site's player is found
+ *   before it plays;
+ * - a form sent with POST, unless it has a password or a file in it, and the address a window is
+ *   opened for: a download, or a window that was blocked, may follow.
  * Media answers are never read (their headers say enough); text ones only when small, and at most
  * their first 2 MB (an answer of unknown length can be a stream that never ends, which a copy read
  * to its end would keep in memory); a stream of events (server-sent, NDJSON) not at all. The page
@@ -124,13 +148,16 @@ return s.indexOf('#EXTM3U')===0||(s.charAt(0)==='<'&&s.slice(0,4000).indexOf('<M
 var LINKS=/https?:(?:\\?\/){2}[^"'\s<>]+?\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:\?[^"'\s<>]*)?(?=["'\s<>,\]}]|$)/gi;
 function scan(t){if(!/m3u8|\.mpd|\.mp4|\.webm|\.m4v|\.mov/i.test(t))return;LINKS.lastIndex=0;var m,n=0;
 while((m=LINKS.exec(t))&&n<30){n++;post('u',m[0].replace(/\\\//g,'/').replace(/\\u0026/gi,'&'));}}
-var LIMIT=2000000;
-function answered(u,status,ct,len,ranged,text){
-if(!u)return;var n=parseInt(len||'-1',10);
-if(typed(ct)){post('m',u);return;}
+var LIMIT=2000000,texts=0,told={};
+function text(t,u){if(!t||t.length>LIMIT||texts>=60)return;t=t.replace(/^\uFEFF/,'').replace(/^\s+/,'');
+var id=(u||'')+'|'+t.length+t.slice(0,300)+t.slice(-300);if(told[id])return;told[id]=1;texts++;
+try{port.postMessage(JSON.stringify({k:'t',u:u||'',x:t,p:location.href}));}catch(e){}}
+function answered(u,status,ct,len,ranged,body,how){
+if(!u)return;var n=parseInt(len||'-1',10),plain=/^https?:/i.test(u)&&/^(get)?$/i.test(how||'');
+if(typed(ct)){if(plain)post('m',u);else body(function(t){if(looks((t||'').slice(0,4096)))text(t,u);});return;}
 if(media(ct)||(generic(ct)&&MEXT.test(u))){post('v',u,{t:ct||'',n:isNaN(n)?-1:n,s:status,r:(ranged||status===206)?1:0});return;}
 if(!texty(ct)||n>LIMIT||/event-stream|ndjson|jsonl|jsonlines/i.test(ct||''))return;if(n<0&&!/json|text|javascript|xml|mpegurl/i.test(ct||''))return;
-text(function(t){if(!t)return;t=t.slice(0,LIMIT);if(looks(t.slice(0,4096)))post('m',u);else scan(t);});}
+body(function(t){if(!t)return;t=t.slice(0,LIMIT);if(looks(t.slice(0,4096))){if(plain)post('m',u);else text(t,u);}else scan(t);});}
 function hasRange(h){try{if(!h)return false;if(typeof h.get==='function')return !!h.get('range');
 if(Array.isArray(h))return h.some(function(x){return /^range$/i.test(x[0]);});
 for(var k in h)if(/^range$/i.test(k))return true;}catch(e){}return false;}
@@ -145,10 +172,10 @@ var f=window.fetch;
 if(f){window.fetch=function(input,init){var p=f.apply(this,arguments);
 var ranged=hasRange(init&&init.headers)||hasRange(input&&input.headers);
 p.then(function(r){try{answered(r.url,r.status,r.headers.get('content-type'),r.headers.get('content-length'),ranged,
-function(done){capped(r.clone(),done);});}catch(e){}},function(){});return p;};}
+function(done){capped(r.clone(),done);},(init&&init.method)||(input&&input.method));}catch(e){}},function(){});return p;};}
 var X=window.XMLHttpRequest&&XMLHttpRequest.prototype;
 if(X){var open=X.open,send=X.send,setH=X.setRequestHeader;
-X.open=function(m,u){this.__dtUrl=u;this.__dtRange=false;return open.apply(this,arguments);};
+X.open=function(m,u){this.__dtUrl=u;this.__dtHow=m;this.__dtRange=false;return open.apply(this,arguments);};
 X.setRequestHeader=function(n){if(/^range$/i.test(n))this.__dtRange=true;return setH.apply(this,arguments);};
 X.send=function(){var x=this;x.addEventListener('load',function(){try{
 var ct=x.getResponseHeader('content-type'),u=x.responseURL||x.__dtUrl;
@@ -156,7 +183,28 @@ answered(u,x.status,ct,x.getResponseHeader('content-length'),x.__dtRange,functio
 if(t===''||t==='text')done(x.responseText||'');
 else if(t==='json'){try{done(JSON.stringify(x.response));}catch(e){}}
 else if(t==='arraybuffer'&&x.response){var b=new Uint8Array(x.response,0,Math.min(4096,x.response.byteLength)),s='';
-for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);if(looks(s))post('m',u);}});
+for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);if(looks(s))done(new TextDecoder().decode(x.response));}},x.__dtHow);
 }catch(e){}},{once:true});return send.apply(this,arguments);};}
+var UL=window.URL,make=UL&&UL.createObjectURL,line=Promise.resolve();
+if(make&&window.Blob){UL.createObjectURL=function(b){var a=make.apply(this,arguments);try{if(b instanceof Blob&&b.size>6&&b.size<=LIMIT&&(typed(b.type)||texty(b.type))){
+line=line.then(function(){return b.slice(0,4096).text();}).then(function(h){if(looks(h))return b.text().then(function(t){text(t,a);});}).catch(function(){});}}catch(e){}return a;};}
+var read=window.WeakSet?new WeakSet():null;
+function written(t){return t.replace(/["']\s*\+\s*["']/g,'').replace(/\\r/g,'').replace(/\\n/g,'\n').replace(/\\\//g,'/').replace(/\\u0026/gi,'&').replace(/\\(["'`])/g,'$1');}
+function own(){if(!read)return;try{document.querySelectorAll('script:not([src])').forEach(function(s){if(read.has(s))return;var t=s.textContent||'';if(t.length<20)return;read.add(s);if(t.length>3000000)return;
+if(window!==window.top)scan(t);if(t.indexOf('#EXTM3U')<0)return;
+var m,n=0,re=/#EXTM3U[\s\S]*?#EXT-X-ENDLIST/g,whole=/(?:`\s*(#EXTM3U[^`]*)`|"(#EXTM3U(?:[^"\\\n]|\\[\s\S])*)"|'(#EXTM3U(?:[^'\\\n]|\\[\s\S])*)')/g;
+while((m=whole.exec(t))&&n<40){var one=written(m[1]||m[2]||m[3]);if(one.length>20){n++;text(one,'');}}
+if(!n)while((m=re.exec(t))&&n++<40)text(written(m[0]),'');});
+if(window!==window.top)document.querySelectorAll('video,video source').forEach(function(v){var u=v.currentSrc||v.src||v.getAttribute('data-src');if(u)post('u',u);});}catch(e){}}
+document.addEventListener('DOMContentLoaded',own);window.addEventListener('load',function(){own();setTimeout(own,2000);});
+document.addEventListener('click',function(){setTimeout(own,1500);},true);
+function sent(f,by){try{if(!f||f.nodeName!=='FORM')return;function at(n){return (by&&by.getAttribute&&by.getAttribute('form'+n))||f.getAttribute(n)||'';}
+if(at('method').toLowerCase()!=='post')return;var e=at('enctype').toLowerCase();if(e&&e!=='application/x-www-form-urlencoded')return;
+if(f.querySelector('input[type=password],input[type=file]'))return;var d;try{d=by?new FormData(f,by):new FormData(f);}catch(x){d=new FormData(f);}
+var q=new URLSearchParams();d.forEach(function(v,k){if(typeof v==='string')q.append(k,v);});var b=q.toString(),u=abs(at('action')||location.href);
+if(b.length<=65536&&u&&/^https?:/.test(u))port.postMessage(JSON.stringify({k:'f',u:u,x:b,p:location.href}));}catch(e){}}
+[true,false].forEach(function(first){window.addEventListener('submit',function(e){sent(e.target,e.submitter);},first);});
+var F=window.HTMLFormElement&&HTMLFormElement.prototype,fs=F&&F.submit;if(fs)F.submit=function(){sent(this);return fs.apply(this,arguments);};
+var wo=window.open,opened=0;if(wo)window.open=function(u){try{var a=u&&abs(String(u));if(a&&/^https?:/.test(a)&&a.length<4000&&opened++<200)port.postMessage(JSON.stringify({k:'w',u:a,p:location.href}));}catch(e){}return wo.apply(this,arguments);};
 })();"""
 }

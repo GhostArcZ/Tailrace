@@ -27,7 +27,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -100,6 +102,17 @@ class StartWhenReadyTest {
         mime = "text/html; charset=utf-8"
         viewModel.open("1", link, startWhenReady = true)
         assertNull(effect())
+        // Said so, with the Browser offered; the page itself can still be saved.
+        assertTrue(viewModel.state.value.isWebPage)
+        assertTrue(viewModel.state.value.canStart)
+    }
+
+    @Test
+    fun aFileIsNotTakenForAPage() = runBlocking {
+        viewModel.open("1", link)
+        withTimeoutOrNull(2_000) { viewModel.state.first { it.probe is ProbeState.Ready } }
+        assertTrue(viewModel.state.value.canStart)
+        assertFalse(viewModel.state.value.isWebPage)
     }
 
     @Test

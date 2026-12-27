@@ -184,6 +184,8 @@
     <string name="checking_link">Checking link…</string>
     <string name="link_error_invalid">That doesn’t look like a web link. Links start with http:// or https://</string>
     <string name="link_error_unreachable">Couldn’t reach the server. Check the link and your connection.</string>
+    <string name="link_web_page">This is a web page, not a file. Open it in the Browser, then use its download button or play its video.</string>
+    <string name="open_in_browser">Open in Browser</string>
     <string name="preview_resumable">resumable</string>
     <string name="preview_not_resumable">not resumable</string>
     <string name="rename_file">Rename file</string>
@@ -750,8 +752,12 @@
     <string name="browser_site_done">Done</string>
     <string name="browser_popup_blocked">A new window from %1$s was blocked</string>
     <string name="browser_popup_allow">Allow</string>
+    <string name="browser_app_link">This button opens another app.</string>
+    <string name="browser_app_none">No app on this phone can open it.</string>
     <string name="browser_sheet_refreshing">Looking at the page again…</string>
     <string name="browser_sheet_refresh">Look again</string>
+    <string name="browser_look_for_videos">Look for videos again</string>
+    <string name="browser_no_video_found">No video found on this page. If it has a player, press play and look again.</string>
     <string name="browser_video_checking">Checking…</string>
     <string name="browser_video_check_failed">Couldn’t check the size</string>
 

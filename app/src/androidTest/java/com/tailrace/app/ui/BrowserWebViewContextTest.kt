@@ -45,6 +45,7 @@ class BrowserWebViewContextTest {
             com.tailrace.app.data.network.PagePictures(okhttp3.OkHttpClient()),
             com.tailrace.app.data.network.HttpPageReader(okhttp3.OkHttpClient()),
             com.tailrace.app.ui.newdownload.SeveralVideos(FakeLinkProber(), FakeDownloadRepository(), testSettings(InstrumentationRegistry.getInstrumentation().targetContext)),
+            com.tailrace.app.engine.http.KeptPageData(null),
         ).also { model = it }
 
     @After

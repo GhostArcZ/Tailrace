@@ -340,10 +340,25 @@ class BrowserScreenTest {
     }
 
     @Test
-    fun noVideoLeavesTheRoundButtonAlone() {
-        showWithNavFab(BrowserUiState(url = "https://example.com"))
-        assertEquals(null, navFab.action)
+    fun withoutAVideoTheRoundButtonLooksAgain() {
+        var looked = 0
+        showWithNavFab(BrowserUiState(url = "https://example.com"), BrowserActions(onLookAgain = { looked++ }))
+        assertEquals("Look for videos again", navFab.action?.label)
+        compose.runOnUiThread { navFab.action?.onClick?.invoke() }
+        assertEquals(1, looked)
         compose.onNodeWithText("Download video").assertDoesNotExist()
+    }
+
+    @Test
+    fun lookingAgainTurnsTheButton() {
+        showWithNavFab(BrowserUiState(url = "https://example.com", looking = true))
+        assertEquals(true, navFab.action?.spin)
+    }
+
+    @Test
+    fun theStartScreenLeavesTheRoundButtonAlone() {
+        showWithNavFab(BrowserUiState())
+        assertEquals(null, navFab.action)
     }
 
     @Test

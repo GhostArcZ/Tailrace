@@ -182,12 +182,13 @@ class FakeLinkProber @Inject constructor() : LinkProber {
     /** What every link is said to weigh. */
     var sizeBytes: Long = 15_000_000
 
+    /** A file, or a web page for an address ending in `.html`. */
     override suspend fun probe(url: String, session: BrowserSession?): ProbeOutcome = ProbeOutcome.Success(
         ProbeResult(
             finalUrl = url,
             fileName = url.substringAfterLast('/'),
             category = FileCategory.ARCHIVE,
-            mimeType = "application/zip",
+            mimeType = if (url.endsWith(".html")) "text/html" else "application/zip",
             totalBytes = sizeBytes,
             resumable = true,
             etag = "\"v1\"",

@@ -118,7 +118,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideOkHttp(cookies: SessionCookies, proxy: ProxyRouting): OkHttpClient = OkHttpClient.Builder()
+    fun provideOkHttp(cookies: SessionCookies, proxy: ProxyRouting, kept: com.tailrace.app.engine.http.KeptPageData): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(kept.interceptor)
         // Settings → Network → Proxy: asked for each new connection, so a change applies at once.
         .let { proxy.route(it) }
         .addNetworkInterceptor(SessionCookieInterceptor(cookies))

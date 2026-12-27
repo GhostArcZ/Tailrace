@@ -186,6 +186,8 @@
     <string name="checking_link">Verificando o link…</string>
     <string name="link_error_invalid">Isso não parece um link da web. Links começam com http:// ou https://</string>
     <string name="link_error_unreachable">Não foi possível acessar o servidor. Verifique o link e sua conexão.</string>
+    <string name="link_web_page">Isto é uma página da web, não um arquivo. Abra-a no navegador e use o botão de download ou reproduza o vídeo.</string>
+    <string name="open_in_browser">Abrir no navegador</string>
     <string name="preview_resumable">pode ser retomado</string>
     <string name="preview_not_resumable">não pode ser retomado</string>
     <string name="rename_file">Renomear arquivo</string>
@@ -751,8 +753,12 @@
     <string name="browser_site_done">Concluído</string>
     <string name="browser_popup_blocked">Uma nova janela de %1$s foi bloqueada</string>
     <string name="browser_popup_allow">Permitir</string>
+    <string name="browser_app_link">Este botão abre outro app.</string>
+    <string name="browser_app_none">Nenhum app neste telefone consegue abrir isso.</string>
     <string name="browser_sheet_refreshing">Verificando a página de novo…</string>
     <string name="browser_sheet_refresh">Procurar de novo</string>
+    <string name="browser_look_for_videos">Procurar vídeos de novo</string>
+    <string name="browser_no_video_found">Nenhum vídeo encontrado nesta página. Se houver um player, aperte play e procure de novo.</string>
     <string name="browser_video_checking">Verificando…</string>
     <string name="browser_video_check_failed">Não foi possível verificar o tamanho</string>
     <string name="status_waiting_vpn">Aguardando a VPN</string>

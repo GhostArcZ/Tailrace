@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -63,6 +64,30 @@ class PageWebView(context: Context) : WebView(context) {
         overScrollMode = OVER_SCROLL_ALWAYS
     }
 
+    /** Where the view was on the screen when the finger came down. */
+    private var touchedAt = 0f
+
+    /**
+     * The page moves on the screen while the bars around it hide or come back, often under the finger
+     * whose swipe does that. The page is told where the finger is as if it had stayed where it was:
+     * otherwise it takes its own move for the finger's, scrolls back a little against the swipe, and
+     * a flick loses speed.
+     */
+    @SuppressLint("ClickableViewAccessibility") // clicks are the WebView's own, as ever
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val at = event.rawY - event.y
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touchedAt = at
+        val moved = at - touchedAt
+        if (moved == 0f) return super.onTouchEvent(event)
+        val still = MotionEvent.obtain(event)
+        still.offsetLocation(0f, moved)
+        return try {
+            super.onTouchEvent(still)
+        } finally {
+            still.recycle()
+        }
+    }
+
     override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
         super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
         if (clampedY && scrollY <= 0) onTopOverscroll?.invoke()
@@ -118,9 +143,11 @@ object BrowserWebView {
             displayZoomControls = false
 
             // A link that opens a new window (target="_blank", window.open on a tap) opens in a new
-            // tab (BrowserRoute's onCreateWindow); pop-ups a page opens without a tap stay blocked.
+            // tab (BrowserRoute's onCreateWindow). Pop-ups a page opens without a tap get there too,
+            // and stay blocked there, but the user is told: a page that counts down before its
+            // download opens it that way.
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = false
+            javaScriptCanOpenWindowsAutomatically = true
 
             // A secure page with an insecure image still loads, as it does in Chrome.
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -138,9 +165,9 @@ object BrowserWebView {
     /**
      * Opens a link the web view doesn't load itself, for a tap on it: mail and phone links go to
      * the app for them; an `intent:` link goes to its fallback web address when it has one. Nothing
-     * else is started on a page's say-so.
+     * else is started on a page's say-so: false for a link the user is to be asked about (see [appIntent]).
      */
-    fun openExternally(context: Context, url: String, load: (String) -> Unit) {
+    fun openExternally(context: Context, url: String, load: (String) -> Unit): Boolean {
         val uri = url.toUri()
         when (uri.scheme?.lowercase()) {
             "mailto", "tel", "sms" -> try {
@@ -148,16 +175,47 @@ object BrowserWebView {
             } catch (e: ActivityNotFoundException) {
                 // No app for it.
             }
-            "intent" -> try {
-                val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-                intent.getStringExtra("browser_fallback_url")?.takeIf {
-                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
-                }?.let(load)
-            } catch (e: Exception) {
-                // A malformed link.
+            "intent" -> {
+                val fallback = try {
+                    Intent.parseUri(url, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url")
+                } catch (e: Exception) {
+                    // A malformed link.
+                    return true
+                }
+                if (fallback == null || !(fallback.startsWith("http://", ignoreCase = true) || fallback.startsWith("https://", ignoreCase = true))) return false
+                load(fallback)
             }
+            else -> return false
         }
+        return true
     }
+
+    /**
+     * What opens [url] in the app for it, once the user said so; null for a link that isn't another
+     * app's. A page can't reach more with it than any browser lets it: only what apps offer to web
+     * pages, never a part of an app by its name, nor with rights to files of this one.
+     */
+    fun appIntent(url: String): Intent? {
+        val scheme = url.substringBefore(':', "").lowercase()
+        if (scheme.isEmpty() || scheme in NOT_FOR_APPS) return null
+        val intent = try {
+            if (scheme == "intent") Intent.parseUri(url, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, url.toUri())
+        } catch (e: Exception) {
+            return null
+        }
+        // An `intent:` link may be about a web address, for the app that shows it better.
+        val about = intent.data?.scheme?.lowercase() ?: return null
+        if (about in NOT_FOR_APPS && about != "http" && about != "https") return null
+        // To look at something, never another action of the page's choice.
+        intent.action = Intent.ACTION_VIEW
+        intent.component = null
+        intent.selector = null
+        intent.clipData = null
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        return intent.addCategory(Intent.CATEGORY_BROWSABLE)
+    }
+
+    private val NOT_FOR_APPS = setOf("http", "https", "file", "content", "javascript", "about", "data", "blob", "filesystem", "chrome", "android-app", "android.resource")
 
     private val ANDROID_UA_REGEX = Regex("""\(Linux; Android[^)]*\)""")
 

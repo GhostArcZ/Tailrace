@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -138,6 +139,10 @@ fun BrowserRoute(
     onShowDownloads: () -> Unit = {},
     /** False while the tab slides in or out: the page is held until it is on screen and still. */
     pageRunning: Boolean = true,
+    /** A page to open in a new tab, asked for elsewhere in the app; [onPageOpened] once it is. */
+    openPage: String? = null,
+    openPrivate: Boolean = false,
+    onPageOpened: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -191,7 +196,10 @@ fun BrowserRoute(
     // files all the time, and a ring flashing for each says nothing.
     var videoChecking by remember(tabKey) { mutableStateOf(false) }
     // It was pressed meanwhile, or the page is looked at again: it goes on once the reading is done.
-    var awaited by remember(tabKey) { mutableStateOf<Awaited?>(null) }
+    var awaited by remember(tabKey) { mutableStateOf(false) }
+    // The page is being looked at again because the round button asked for it.
+    var looking by remember(tabKey) { mutableStateOf(false) }
+    var lookingSince by remember(tabKey) { mutableLongStateOf(0L) }
     LaunchedEffect(tabKey, videosRefreshing, videos.isEmpty()) {
         if (videosRefreshing && videos.isEmpty()) {
             delay(CHECKING_SHOWN_AFTER_MS)
@@ -274,6 +282,13 @@ fun BrowserRoute(
             picture?.let(leaving::pictured)
             then(picture)
         }
+    }
+
+    LaunchedEffect(openPage) {
+        if (openPage == null) return@LaunchedEffect
+        tabsShown = false
+        leaveTab { viewModel.openTab(openPage, select = true, private = openPrivate) }
+        onPageOpened()
     }
 
     // Where each card's picture is in the switcher, and the page's area, for the zoom between them.
@@ -424,6 +439,8 @@ fun BrowserRoute(
         val emptyWindow = isEmptyWindow(from, view)
         if (Links.normalize(url) != null) {
             val opener = from.openerId?.let(viewModel::tab)
+            // What a form was answered with has to be asked for with the form.
+            val link = from.formLink(url) ?: opener?.formLink(url)?.takeIf { emptyWindow } ?: url
             val session = if (emptyWindow && opener != null) {
                 // The page's, but as the tab the link was opened in: that can be a private one.
                 opener.session(opener.url).copy(privateSession = from.privateSession)
@@ -435,12 +452,12 @@ fun BrowserRoute(
                 // Anything else served in its place (a login page) goes on as a plain download.
                 scope.launch {
                     val fetching = launch { snackbarHostState.showSnackbar(resources.getString(R.string.browser_torrent_fetching)) }
-                    val local = viewModel.fetchTorrent(url, session)
+                    val local = viewModel.fetchTorrent(link, session)
                     fetching.cancel()
-                    if (local != null) currentOnTorrent(local) else currentOnDownload(url, session)
+                    if (local != null) currentOnTorrent(local) else currentOnDownload(link, session)
                 }
             } else {
-                currentOnDownload(url, session)
+                currentOnDownload(link, session)
             }
         } else if (PageFiles.isPageLink(url)) {
             // These exist only inside the page, which is asked for the file: the one that opened the
@@ -463,14 +480,68 @@ fun BrowserRoute(
         if (emptyWindow) closeEmptyWindow(from)
     }
 
+    // One question at a time, whatever a page asks for.
+    var asking by remember { mutableStateOf(false) }
+
+    /** Tells what the page wanted and couldn't do by itself; [then] is the user's yes. */
+    fun ask(from: BrowserTab, message: String, action: String, then: () -> Unit) {
+        if (asking || viewModel.current.value !== from) return
+        asking = true
+        scope.launch {
+            try {
+                if (snackbarHostState.showSnackbar(message, actionLabel = action, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) then()
+            } finally {
+                asking = false
+            }
+        }
+    }
+
+    /** A link of another app's ("tg://…"): opened there when the user says so. */
+    fun offerApp(from: BrowserTab, link: String) {
+        val intent = BrowserWebView.appIntent(link) ?: return
+        ask(from, resources.getString(R.string.browser_app_link), resources.getString(R.string.action_open)) {
+            try {
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                // No app for it, or one that doesn't let itself be opened from here.
+                scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.browser_app_none)) }
+            }
+        }
+    }
+
+    /**
+     * The page opened a window without a tap, which is blocked, as in any browser. Told a few times a
+     * page at most; "Allow" opens the one it wanted.
+     */
+    fun offerWindow(from: BrowserTab) {
+        if (from.wishesTold >= MAX_WISHES_TOLD) return
+        val site = from.url?.toHttpUrlOrNull()?.host ?: return
+        scope.launch {
+            // The address comes from the page's script, a moment later or earlier.
+            delay(WINDOW_ADDRESS_MS)
+            val link = from.windowAddress
+            if (link != null && viewModel.adBlocker.knownBlocked(link)) return@launch
+            from.wishesTold++
+            ask(from, resources.getString(R.string.browser_popup_blocked, site), resources.getString(R.string.browser_popup_allow)) {
+                if (link == null) from.windowAllowed = true else leaveTab { viewModel.openTab(link, select = true, opener = from) }
+            }
+        }
+    }
+
     /**
      * Only web pages load in a tab. A mail, phone or `intent:` link goes to its app on a tap (see
      * [BrowserWebView.openExternally]); a new window opened for one was tapped for too, and closes.
      */
     fun leaveForApp(from: BrowserTab, view: WebView, request: WebResourceRequest): Boolean {
         val scheme = request.url.scheme?.lowercase()
-        if (scheme == "http" || scheme == "https") return false
         val link = request.url.toString()
+        if (scheme == "http" || scheme == "https") {
+            // Known to be a file: handed over unopened, as a link that works once is used up by opening it.
+            if (!request.isForMainFrame || !request.hasGesture() || request.isRedirect) return false
+            if (!from.isFile(link) && from.openerId?.let(viewModel::tab)?.isFile(link) != true) return false
+            startDownload(from, view, link)
+            return true
+        }
         if (PageFiles.isPageLink(link)) {
             // A file the page made, opened instead of downloaded: it is offered for saving. In a frame it is shown.
             if (!request.isForMainFrame) return false
@@ -487,11 +558,17 @@ fun BrowserRoute(
         }
         if (request.hasGesture() || emptyWindow) {
             var loaded = false
-            BrowserWebView.openExternally(view.context, request.url.toString()) {
+            val done = BrowserWebView.openExternally(view.context, link) {
                 loaded = true
                 view.loadUrl(it)
             }
+            val opener = from.openerId?.let(viewModel::tab)
             if (emptyWindow && !loaded) closeEmptyWindow(from)
+            if (!done) scope.launch { offerApp(if (emptyWindow && opener != null) opener else from, link) }
+        } else if (request.isForMainFrame && from.wishesTold < MAX_WISHES_TOLD) {
+            // A page that only leads on to an app.
+            from.wishesTold++
+            offerApp(from, link)
         }
         return true
     }
@@ -663,16 +740,32 @@ fun BrowserRoute(
     }
     val navFab = LocalNavFab.current
     LaunchedEffect(tab, awaited) {
-        val waitsFor = awaited ?: return@LaunchedEffect
+        if (!awaited) return@LaunchedEffect
         val pageTab = tab
         if (pageTab != null) {
             withTimeoutOrNull(AWAITED_MS) {
                 combine(pageTab.refreshing, pageTab.pageVideos, pageTab.refused) { reading, found, no -> !reading || found.isNotEmpty() || no != null }.first { it }
             }
-            // Nothing to save after all: the button is the usual plus again, and does what that does.
-            if (!showFound(pageTab) && waitsFor == Awaited.PRESSED) navFab.newDownload()
+            // Long enough to be seen doing it.
+            if (looking) delay(lookingSince + LOOKING_SHOWN_MS - SystemClock.uptimeMillis())
+            looking = false
+            // Nothing to save after all: said, and what may help, as players often load their video only once played.
+            if (!showFound(pageTab)) scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.browser_no_video_found)) }
         }
-        awaited = null
+        looking = false
+        awaited = false
+    }
+
+    /** Looks for the page's videos from the start: what was refused or failed is asked about again, and its scripts read again. */
+    fun lookAgain() {
+        val pageTab = tab ?: return
+        if (looking) return
+        looking = true
+        lookingSince = SystemClock.uptimeMillis()
+        haptics.tick()
+        pageTab.lookAgain()
+        webView?.evaluateJavascript(VideoSources.FORGET_SCAN_SCRIPT, null)
+        scanPage { awaited = true }
     }
     val actions = BrowserActions(
         onSubmit = { input ->
@@ -714,7 +807,7 @@ fun BrowserRoute(
         onVideoButton = {
             if (videos.isEmpty() && refused == null) {
                 // Still being read: the page is asked meanwhile, and the answer goes on by itself.
-                awaited = Awaited.PRESSED
+                awaited = true
                 scanPage()
             } else {
                 tab?.takeIf { !finding.getAndSet(true) }?.let { pageTab ->
@@ -738,10 +831,7 @@ fun BrowserRoute(
             if (pageTab != null && chosen != null) startVideos { viewModel.startVideos(pageTab, videos.filter { it.id in chosen.ids }, chosen.maxHeight, at) }
         },
         onShowRefused = { refusedShown = it },
-        onLookAgain = {
-            tab?.detector?.retryRefused()
-            scanPage { awaited = Awaited.LOOKING }
-        },
+        onLookAgain = ::lookAgain,
         onDownloadVideo = { video ->
             videosShown = false
             tab?.let { downloadVideo(it, video) }
@@ -900,6 +990,7 @@ fun BrowserRoute(
             videoTitle = videoTitle ?: webView?.title?.let(VideoSources::cleanTitle),
             videosShown = videosShown,
             videoChecking = videoChecking,
+            looking = looking,
             selection = selection,
             videosHave = videosHave,
             refused = refused,
@@ -981,7 +1072,7 @@ fun BrowserRoute(
                                 }
                             }
                             if (request.method == "GET") {
-                                detector.fromRequest(
+                                pageTab.requested(
                                     request.url.toString(),
                                     request.requestHeaders["Referer"] ?: currentPage.get(),
                                     mediaLoad = VideoSources.isMediaLoad(request.requestHeaders),
@@ -1062,9 +1153,13 @@ fun BrowserRoute(
                         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                             val host = activity ?: return false
                             val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-                            if (!isUserGesture) return false
                             // The user said no new windows from this site (Site settings).
                             val site = view.url?.toHttpUrlOrNull()?.host
+                            if (!isUserGesture && !pageTab.windowAllowed) {
+                                if (site == null || site !in popupBlocked) offerWindow(pageTab)
+                                return false
+                            }
+                            pageTab.windowAllowed = false
                             if (site != null && site in popupBlocked) {
                                 scope.launch {
                                     val result = snackbarHostState.showSnackbar(
@@ -1102,7 +1197,7 @@ fun BrowserRoute(
                                         }
                                     }
                                     if (request.method == "GET") {
-                                        window.detector.fromRequest(
+                                        window.requested(
                                             request.url.toString(),
                                             request.requestHeaders["Referer"] ?: window.url ?: pageTab.url,
                                             mediaLoad = VideoSources.isMediaLoad(request.requestHeaders),
@@ -1180,7 +1275,13 @@ fun BrowserRoute(
                     // Only watches the touches (returns false): the page still gets every one, clicks included.
                     setOnTouchListener { v, event ->
                         lastTouch = event.eventTime
-                        drag.onTouch(event.actionMasked == MotionEvent.ACTION_MOVE, event.pointerCount, event.rawX, event.rawY)
+                        drag.onTouch(
+                            moving = event.actionMasked == MotionEvent.ACTION_MOVE,
+                            pointerCount = event.pointerCount,
+                            x = event.rawX,
+                            y = event.rawY,
+                            over = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL,
+                        )
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> pullToRefresh.onDown(event.rawY, event.rawX, pageAtTop = v.scrollY <= 0)
                             MotionEvent.ACTION_MOVE -> pullToRefresh.onMove(event.pointerCount, event.rawY, event.rawX)
@@ -1192,7 +1293,7 @@ fun BrowserRoute(
                     // The page's own scrolling counts too, but only soon after a touch (its fling): a page put
                     // back in its place, or one that scrolls itself, leaves the bars be.
                     setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-                        if (SystemClock.uptimeMillis() - lastTouch < FLING_MS) onPageScrolled((oldScrollY - scrollY).toFloat())
+                        if (SystemClock.uptimeMillis() - lastTouch < FLING_MS) drag.onPageScrolled((oldScrollY - scrollY).toFloat())
                     }
 
                     setDownloadListener { url, _, disposition, mime, _ -> startDownload(pageTab, this, url, mime, disposition) }
@@ -1449,8 +1550,12 @@ private const val CHECKING_SHOWN_AFTER_MS = 400L
 /** How long a press waits for a video that is still being read. */
 private const val AWAITED_MS = 10_000L
 
-/** Why the page's video is waited for: the round button was pressed, or "Look again". */
-private enum class Awaited { PRESSED, LOOKING }
+/** How long the round button turns, at least, when it looks for videos again. */
+private const val LOOKING_SHOWN_MS = 1_000L
+
+/** How many windows and other apps a page wants by itself the user hears of, and how long a window's address may take to be known. */
+private const val MAX_WISHES_TOLD = 3
+private const val WINDOW_ADDRESS_MS = 200L
 
 /** How long a refresh of the list waits for the page to say what its player shows. */
 private const val SCAN_ANSWER_MS = 600L

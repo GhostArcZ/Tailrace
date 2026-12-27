@@ -3,6 +3,11 @@ package com.tailrace.app.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,14 +26,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -51,6 +59,8 @@ data class NavFabAction(
     val count: Int = 0,
     /** It is being worked out: a ring turns around the icon. */
     val busy: Boolean = false,
+    /** The icon itself turns: what it stands for is being done. */
+    val spin: Boolean = false,
     /** Something is wrong: a red mark on the button's corner. */
     val alert: Boolean = false,
     val onClick: () -> Unit,
@@ -130,10 +140,28 @@ private fun NavFabIcon(action: NavFabAction?, modifier: Modifier = Modifier) {
         modifier = modifier,
         label = "navFabIcon",
     ) { shown ->
+        val turn = rememberTurn(shown?.spin == true && action?.spin == true)
         Icon(
             painter = painterResource(shown?.icon ?: R.drawable.ic_add),
             contentDescription = shown?.label ?: stringResource(R.string.action_new_download),
-            modifier = Modifier.size(if (shown?.busy == true) Dimens.Icon else Dimens.IconLarge),
+            modifier = Modifier.size(if (shown?.busy == true) Dimens.Icon else Dimens.IconLarge).graphicsLayer { rotationZ = turn.value },
         )
     }
 }
+
+/** Degrees that go round while [spinning]; it ends by finishing the turn it is in rather than jumping back. */
+@Composable
+private fun rememberTurn(spinning: Boolean): Animatable<Float, AnimationVector1D> {
+    val turn = remember { Animatable(0f) }
+    LaunchedEffect(spinning) {
+        if (turn.value != 0f) {
+            turn.animateTo(FULL_TURN, tween((TURN_MS * (FULL_TURN - turn.value) / FULL_TURN).toInt(), easing = LinearOutSlowInEasing))
+            turn.snapTo(0f)
+        }
+        if (spinning) turn.animateTo(FULL_TURN, infiniteRepeatable(tween(TURN_MS, easing = LinearEasing)))
+    }
+    return turn
+}
+
+private const val FULL_TURN = 360f
+private const val TURN_MS = 700

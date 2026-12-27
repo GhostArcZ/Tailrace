@@ -147,6 +147,8 @@ data class BrowserUiState(
     val videosHave: Set<String> = emptySet(),
     /** A video is being read, and nothing can be offered yet. */
     val videoChecking: Boolean = false,
+    /** The round button was asked to look for the page's videos again. */
+    val looking: Boolean = false,
     /** The video in the page's player can't be saved: why. */
     val refused: StreamRefusal? = null,
     /** The sheet that says so is open. */
@@ -393,7 +395,9 @@ private fun OpenPage(
     val hidden = LocalMainNavHidden.current && !editing
     val slide by animateFloatAsState(
         targetValue = if (hidden) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        // Without the bounce other things move with: a whole page that overshoots looks like a jolt in its
+        // scrolling, most of all at its end, where a gap would open below it.
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "browserBar",
     )
     var barHeight by remember { mutableIntStateOf(0) }
@@ -403,14 +407,16 @@ private fun OpenPage(
         onDispose { scrim.off = false }
     }
 
-    // A video on the page turns the floating navigation's round + button into its download, rather
-    // than a second button over the page.
+    // With a page open the floating navigation's round + button looks for videos on it again, and a
+    // video found turns it into its download, rather than a second button over the page.
     val videos = state.videos
     val navFab = LocalNavFab.current
     val onVideoButton by rememberUpdatedState(actions.onVideoButton)
     val onShowVideos by rememberUpdatedState(actions.onShowVideos)
     // It says what is known: a video being read, one that can't be saved, how many there are.
     val press = remember { { onVideoButton() } }
+    val onLookAgain by rememberUpdatedState(actions.onLookAgain)
+    val lookAgain = remember { { onLookAgain() } }
     val action = when {
         state.refused != null -> NavFabAction(R.drawable.ic_videocam, stringResource(R.string.video_refused), alert = true, onClick = press)
         videos.isNotEmpty() -> {
@@ -418,7 +424,8 @@ private fun OpenPage(
             NavFabAction(R.drawable.ic_download, label, count = videos.size, onClick = press)
         }
         state.videoChecking -> NavFabAction(R.drawable.ic_videocam, stringResource(R.string.checking_video), busy = true, onClick = press)
-        else -> null
+        state.looking -> NavFabAction(R.drawable.ic_refresh, stringResource(R.string.browser_sheet_refreshing), spin = true, onClick = {})
+        else -> NavFabAction(R.drawable.ic_refresh, stringResource(R.string.browser_look_for_videos), onClick = lookAgain)
     }
     DisposableEffect(navFab, action) {
         navFab.action = action

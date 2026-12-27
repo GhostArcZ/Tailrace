@@ -224,6 +224,8 @@
     <string name="checking_link">جارٍ فحص الرابط…</string>
     <string name="link_error_invalid">لا يبدو هذا رابط ويب. تبدأ الروابط بـ http:// أو https://</string>
     <string name="link_error_unreachable">تعذّر الوصول إلى الخادم. تحقق من الرابط ومن اتصالك.</string>
+    <string name="link_web_page">هذه صفحة ويب وليست ملفًا. افتحها في المتصفح ثم استخدم زر التنزيل فيها أو شغّل الفيديو.</string>
+    <string name="open_in_browser">فتح في المتصفح</string>
     <string name="preview_resumable">قابل للاستئناف</string>
     <string name="preview_not_resumable">غير قابل للاستئناف</string>
     <string name="rename_file">إعادة تسمية الملف</string>
@@ -879,8 +881,12 @@
     <string name="browser_site_done">تم</string>
     <string name="browser_popup_blocked">تم حظر نافذة جديدة من %1$s</string>
     <string name="browser_popup_allow">سماح</string>
+    <string name="browser_app_link">يفتح هذا الزر تطبيقًا آخر.</string>
+    <string name="browser_app_none">لا يوجد تطبيق على هذا الهاتف يمكنه فتحه.</string>
     <string name="browser_sheet_refreshing">جارٍ فحص الصفحة مرة أخرى…</string>
     <string name="browser_sheet_refresh">البحث مرة أخرى</string>
+    <string name="browser_look_for_videos">البحث عن الفيديوهات مجددًا</string>
+    <string name="browser_no_video_found">لم يُعثر على فيديو في هذه الصفحة. إن كان فيها مشغّل فشغّله ثم ابحث مجددًا.</string>
     <string name="browser_video_checking">جارٍ الفحص…</string>
     <string name="browser_video_check_failed">تعذّر فحص الحجم</string>
     <string name="status_waiting_vpn">في انتظار VPN</string>

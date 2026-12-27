@@ -29,10 +29,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -41,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +66,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +90,7 @@ import com.tailrace.app.domain.model.DuplicateKind
 import com.tailrace.app.data.repository.ProbeResult
 import com.tailrace.app.domain.model.AppSettings
 import com.tailrace.app.domain.model.FileCategory
+import com.tailrace.app.domain.model.Links
 import com.tailrace.app.engine.hash.HashInput
 import com.tailrace.app.ui.components.AdaptiveSheet
 import com.tailrace.app.ui.components.CategoryTile
@@ -130,6 +136,8 @@ fun NewDownloadSheet(
     onTorrent: (String) -> Unit = {},
     /** The list of the page's videos was asked for, from a video picked in the Browser. */
     onOtherVideos: () -> Unit = {},
+    /** The link is a web page and the user chose to look at it in the Browser (in a private tab, when it came from one). */
+    onOpenInBrowser: (link: String, private: Boolean) -> Unit = { _, _ -> },
     viewModel: NewDownloadViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -233,6 +241,7 @@ fun NewDownloadSheet(
             onDownloadNow = { submit(NewDownloadEvent.DownloadNow) },
             freeBytes = freeBytes,
             onOtherVideos = onOtherVideos,
+            onOpenInBrowser = { Links.normalize(state.link)?.let { onOpenInBrowser(it, browserSession?.privateSession != null) } },
             onCopyLink = { clipScope.launch { systemClipboard.copyText(state.link, null, null) } },
             onOpenTorrentFile = { runCatching { pickTorrent.launch(arrayOf("application/x-bittorrent", "application/octet-stream")) } },
         )
@@ -345,6 +354,7 @@ fun NewDownloadContent(
     onDownloadNow: () -> Unit = { onEvent(NewDownloadEvent.DownloadNow) },
     onOpenTorrentFile: () -> Unit = {},
     onOtherVideos: () -> Unit = {},
+    onOpenInBrowser: () -> Unit = {},
     onCopyLink: () -> Unit = {},
     @androidx.annotation.StringRes pasteChipLabel: Int = R.string.paste_link,
     freeBytes: Long? = null,
@@ -490,6 +500,8 @@ fun NewDownloadContent(
                 }
             }
 
+            AnimatedVisibility(visible = state.isWebPage) { WebPageNotice(onOpenInBrowser) }
+
             Options(state = state, onEvent = onEvent, onPickFolder = onPickFolder, onPasteHash = onPasteHash, freeBytes = freeBytes)
         }
 
@@ -597,6 +609,30 @@ private fun PreviewCard(result: ProbeResult, fileName: String, onRename: () -> U
         }
         IconButton(onClick = onRename) {
             Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.action_rename), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The link is a page: what to do to get the file or the video on it. Downloading still saves the page itself. */
+@Composable
+private fun WebPageNotice(onOpenInBrowser: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.secondaryContainer, GroupPosition.Single.shape())
+            .padding(RowPadding),
+        verticalArrangement = Arrangement.spacedBy(Spacing.m),
+    ) {
+        Text(
+            stringResource(R.string.link_web_page),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Button(onClick = onOpenInBrowser) {
+            Icon(painterResource(R.drawable.ic_public), contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text(stringResource(R.string.open_in_browser))
         }
     }
 }
@@ -926,6 +962,27 @@ private fun NewDownloadEmptyPreview() {
             NewDownloadUiState(folder = "Download/Tailrace", verifyExpanded = true),
             {},
             showPasteChip = true,
+            onPasteLink = {},
+            onPasteHash = {},
+            onPickFolder = {},
+            onLater = {},
+        )
+    }
+}
+
+@Preview(name = "Web page", widthDp = 390, heightDp = 700, showBackground = true)
+@Composable
+private fun NewDownloadWebPagePreview() {
+    PreviewTheme {
+        NewDownloadContent(
+            NewDownloadUiState(
+                link = "https://example.com/videos/42",
+                probe = ProbeState.Ready(ProbeResult("https://example.com/videos/42", "42.html", FileCategory.DOCUMENT, "text/html", null, false, null, null)),
+                fileName = "42.html",
+                folder = "Download/Tailrace",
+            ),
+            {},
+            showPasteChip = false,
             onPasteLink = {},
             onPasteHash = {},
             onPickFolder = {},

@@ -3,6 +3,8 @@ package com.tailrace.app.engine
 import com.tailrace.app.data.db.DownloadEntity
 import com.tailrace.app.data.db.SegmentEntity
 import com.tailrace.app.data.repository.ProbeOutcome
+import com.tailrace.app.data.repository.WebPages
+import com.tailrace.app.data.repository.isWebPage
 import com.tailrace.app.domain.model.DownloadError
 import com.tailrace.app.domain.model.SegmentProgress
 import com.tailrace.app.data.repository.session
@@ -178,6 +180,7 @@ class DownloadTask(
         when (val outcome = probeWithRetries()) {
             is ProbeOutcome.Success -> {
                 val r = outcome.result
+                if (r.isWebPage() && !mayBePage) throw pageInstead()
                 download = store.update(id) {
                     // The link stays as the user gave it: redirect targets are often signed
                     // URLs that expire, while the original keeps working on a later resume.
@@ -343,6 +346,13 @@ class DownloadTask(
         val speed: Long
         try {
             client.executeCancellable(request.build(), onCall = { parts.calling(part, it) }) { response ->
+                // The answer to a link that has run out, more often than not with a status that says all is well.
+                // Looked at first: its size would pass for a file that changed.
+                if (response.code == OK && !mayBePage && WebPages.isType(response.header(CONTENT_TYPE)) &&
+                    HttpHeaders.fileNameFromContentDisposition(response.header(CONTENT_DISPOSITION)) == null
+                ) {
+                    throw pageInstead()
+                }
                 checkResponse(
                     code = response.code,
                     contentRange = response.header(HttpProber.CONTENT_RANGE),
@@ -359,6 +369,11 @@ class DownloadTask(
         }
         return speed
     }
+
+    /** What was asked for is a web page itself, or was never said not to be one. */
+    private val mayBePage: Boolean get() = WebPages.mayBe(download.fileName, download.mimeType)
+
+    private fun pageInstead() = TransferException(DownloadError.LINK_EXPIRED, retryable = false, message = "The server sent a web page instead of the file")
 
     private fun checkResponse(code: Int, contentRange: String?, contentLength: Long?, retryAfterSeconds: Long?, from: Long) {
         if (!download.resumable) {
@@ -468,5 +483,7 @@ class DownloadTask(
         const val PARTIAL_CONTENT = 206
         const val RANGE_NOT_SATISFIABLE = 416
         const val CONTENT_LENGTH = "Content-Length"
+        const val CONTENT_TYPE = "Content-Type"
+        const val CONTENT_DISPOSITION = "Content-Disposition"
     }
 }

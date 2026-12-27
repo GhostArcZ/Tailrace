@@ -121,6 +121,7 @@ class BrowserViewModel @Inject constructor(
     private val pictures: PagePictures,
     private val reader: HttpPageReader,
     private val several: SeveralVideos,
+    private val kept: com.tailrace.app.engine.http.KeptPageData,
 ) : ViewModel() {
 
     /** Whether private tabs can be opened here (see [PrivateBrowsing.supported]). */
@@ -260,7 +261,7 @@ class BrowserViewModel @Inject constructor(
                 return AdBlockPage.blockedPart()
             }
             if (tab != null && request.method == "GET") {
-                tab.detector.fromRequest(
+                tab.requested(
                     request.url.toString(),
                     request.requestHeaders["Referer"] ?: tab.url,
                     mediaLoad = VideoSources.isMediaLoad(request.requestHeaders),
@@ -301,7 +302,7 @@ class BrowserViewModel @Inject constructor(
     }
 
     private fun newTab(url: String?, title: String?, openerId: Long?, private: Boolean = false) =
-        BrowserTab(nextId++, url, title, openerId, viewModelScope, streams, prober, private, reader, ::publish)
+        BrowserTab(nextId++, url, title, openerId, viewModelScope, streams, prober, private, reader, kept, ::publish)
 
     /** The tabs changed: tell the screen, and save them for after process death. */
     private fun publish() {
@@ -533,7 +534,7 @@ class BrowserViewModel @Inject constructor(
                 return AdBlockPage.blockedPart()
             }
             if (request.method == "GET") {
-                tab.detector.fromRequest(
+                tab.requested(
                     request.url.toString(),
                     request.requestHeaders["Referer"] ?: tab.url,
                     mediaLoad = VideoSources.isMediaLoad(request.requestHeaders),

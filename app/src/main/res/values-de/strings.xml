@@ -172,6 +172,8 @@
     <string name="checking_link">Link wird geprüft…</string>
     <string name="link_error_invalid">Das sieht nicht nach einem Weblink aus. Links beginnen mit http:// oder https://</string>
     <string name="link_error_unreachable">Server nicht erreichbar. Prüfe den Link und deine Verbindung.</string>
+    <string name="link_web_page">Das ist eine Webseite, keine Datei. Öffne sie im Browser und nutze dort den Download-Button oder spiele das Video ab.</string>
+    <string name="open_in_browser">Im Browser öffnen</string>
     <string name="preview_resumable">fortsetzbar</string>
     <string name="preview_not_resumable">nicht fortsetzbar</string>
     <string name="rename_file">Datei umbenennen</string>
@@ -707,8 +709,12 @@
     <string name="browser_site_done">Fertig</string>
     <string name="browser_popup_blocked">Ein neues Fenster von %1$s wurde blockiert</string>
     <string name="browser_popup_allow">Erlauben</string>
+    <string name="browser_app_link">Dieser Button öffnet eine andere App.</string>
+    <string name="browser_app_none">Keine App auf diesem Gerät kann das öffnen.</string>
     <string name="browser_sheet_refreshing">Seite wird erneut durchsucht…</string>
     <string name="browser_sheet_refresh">Erneut suchen</string>
+    <string name="browser_look_for_videos">Erneut nach Videos suchen</string>
+    <string name="browser_no_video_found">Kein Video auf dieser Seite gefunden. Wenn sie einen Player hat, starte ihn und suche erneut.</string>
     <string name="browser_video_checking">Wird geprüft…</string>
     <string name="browser_video_check_failed">Größe konnte nicht geprüft werden</string>
     <string name="status_waiting_vpn">Wartet auf VPN</string>

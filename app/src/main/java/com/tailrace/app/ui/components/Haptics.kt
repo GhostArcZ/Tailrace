@@ -20,6 +20,9 @@ class Haptics(private val feedback: HapticFeedback) {
 
     fun resumed() = feedback.performHapticFeedback(HapticFeedbackType.ToggleOn)
 
+    /** Something small begins at a press. */
+    fun tick() = feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+
     fun completed() = feedback.performHapticFeedback(HapticFeedbackType.Confirm)
 }
 
