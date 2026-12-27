@@ -37,9 +37,9 @@ class KeptThumbnails(private val dir: File) {
 
     /** Named after all that tells the file from another in its place, so a picture is never shown for the wrong one. */
     private fun fileFor(file: ThumbnailOf, px: Int): File {
-        // A document's date would take a question to its folder's app each time.
+        // A document's date would take a question to its folder's app each time: when it was finished tells enough.
         val changed = if (file.location.startsWith("content:")) 0 else file.path().lastModified()
-        val version = UUID.nameUUIDFromBytes("${file.location}|${file.bytes}|$changed|$px".toByteArray())
+        val version = UUID.nameUUIDFromBytes("${file.location}|${file.bytes}|${file.finishedAt}|$changed|$px".toByteArray())
         return File(dir, "${file.downloadId}-$version.webp")
     }
 

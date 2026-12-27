@@ -50,7 +50,7 @@ class BackupSettingsTest {
         assertEquals(listOf("folder"), did)
         compose.onNodeWithText("Folder for backups").assertDoesNotExist()
         compose.runOnIdle { state = AutoBackupState(folder = "content://com.android.externalstorage.documents/tree/primary%3ABackups", failing = true) }
-        compose.onNodeWithText("Backups", substring = false).assertExists()
+        compose.onNodeWithText("/storage/emulated/0/Backups").assertExists()
         compose.onNodeWithText("Couldn’t save to this folder", substring = true).assertExists()
         compose.onNodeWithText("Automatic backups").performScrollTo().performClick()
         assertEquals(listOf("folder", "off"), did)

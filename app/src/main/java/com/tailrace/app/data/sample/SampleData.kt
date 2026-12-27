@@ -149,9 +149,9 @@ object SampleData {
                 createdAt = now.minus(Duration.ofMinutes(1)),
                 savedTo = "/storage/emulated/0/Movies/Downloads",
             ),
-            completed(8, "wallpaper-pack.jpg", FileCategory.IMAGE, 24 * MB, todayAt(10, 42), "Pictures / Tailrace"),
-            completed(9, "invoice-october.pdf", FileCategory.DOCUMENT, 312_000, now.minus(Duration.ofDays(1)), "Documents"),
-            completed(10, "field-recording.flac", FileCategory.AUDIO, 58 * MB, now.minus(Duration.ofDays(4)), "Music / Tailrace"),
+            completed(8, "wallpaper-pack.jpg", FileCategory.IMAGE, 24 * MB, todayAt(10, 42), "/storage/emulated/0/Pictures/Tailrace"),
+            completed(9, "invoice-october.pdf", FileCategory.DOCUMENT, 312_000, now.minus(Duration.ofDays(1)), "/storage/emulated/0/Documents"),
+            completed(10, "field-recording.flac", FileCategory.AUDIO, 58 * MB, now.minus(Duration.ofDays(4)), "/storage/emulated/0/Music/Tailrace"),
             completed(11, "design-tokens.zip", FileCategory.ARCHIVE, 6_400_000, now.minus(Duration.ofDays(9)), "/storage/emulated/0/Download/Tailrace"),
         )
     }

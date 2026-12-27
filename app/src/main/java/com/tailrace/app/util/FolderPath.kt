@@ -28,11 +28,12 @@ fun folderPath(folder: String, storage: String = phoneStorage): String {
  */
 fun savedPath(folder: String, finalPath: String?, partPath: String? = null, storage: String = phoneStorage): String {
     val base = folderPath(folder, storage)
+    fun inside(path: String) = path == base || path.startsWith("$base/")
     // On its way to a picked folder, or while it is made, a file may be in the app's own storage:
     // that isn't where it is saved to.
-    val waiting = Publishing.isTreeUri(folder) && finalPath.orEmpty().contains("/Android/data/")
+    val waiting = Publishing.isTreeUri(folder) && finalPath?.startsWith("/") == true && !inside(File(finalPath).path)
     if (!waiting) finalPath?.let { fileFolder(it, storage) }?.let { return it }
-    return partPath?.let { fileFolder(it, storage) }?.takeIf { it.startsWith("$base/") } ?: base
+    return partPath?.let { fileFolder(it, storage) }?.takeIf(::inside) ?: base
 }
 
 /** The folder the file at [location] (a path or a document) is in, or null when it can't be told. */

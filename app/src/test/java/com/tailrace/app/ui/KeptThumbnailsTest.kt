@@ -36,7 +36,7 @@ class KeptThumbnailsTest {
         video = folder.newFile("video.mp4").apply { setLastModified(1_000_000) }
     }
 
-    private fun of(id: Long, location: String = video.path, bytes: Long = 5) = ThumbnailOf(id, location, FileCategory.VIDEO, bytes)
+    private fun of(id: Long, location: String = video.path, bytes: Long = 5, finishedAt: Long = 1) = ThumbnailOf(id, location, FileCategory.VIDEO, bytes, finishedAt)
 
     private fun red() = Bitmap.createBitmap(PX, PX, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
 
@@ -65,6 +65,15 @@ class KeptThumbnailsTest {
         KeptThumbnails(dir).write(of(1), PX, red())
         assertNotNull(read(of(1)))
         assertEquals("the old one is gone", 1, dir.listFiles()!!.size)
+    }
+
+    /** The same document and size, as when a damaged download is started over: the old picture isn't its. */
+    @Test
+    fun aDocumentDownloadedAgainGetsAPictureOfItsOwn() {
+        val document = "content://folder/document/video.mp4"
+        KeptThumbnails(dir).write(of(1, document), PX, red())
+        assertNotNull(read(of(1, document)))
+        assertNull(read(of(1, document, finishedAt = 2)))
     }
 
     @Test

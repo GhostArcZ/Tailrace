@@ -2,12 +2,13 @@ package com.tailrace.app.ui
 
 import android.graphics.Color
 import android.os.Environment
-import android.provider.DocumentsContract
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tailrace.app.domain.model.FileCategory
+import com.tailrace.app.engine.android.AndroidPartFiles
+import com.tailrace.app.engine.android.TorrentDataProvider
 import com.tailrace.app.ui.components.KeptThumbnails
 import com.tailrace.app.ui.components.SystemThumbnails
 import com.tailrace.app.ui.components.ThumbnailOf
@@ -31,6 +32,7 @@ class ThumbnailsTest {
     @Suppress("DEPRECATION")
     private val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TailraceThumbnailTest")
     private val video = File(dir, "red.mp4")
+    private val scratch = File(AndroidPartFiles.torrentsRoot(context), "9998")
 
     @Before
     fun setUp() {
@@ -42,28 +44,29 @@ class ThumbnailsTest {
     @After
     fun tearDown() {
         dir.deleteRecursively()
+        scratch.deleteRecursively()
         KeptThumbnails(context).keepOnly(emptySet())
     }
 
     @Test
-    fun aVideoInDownloads() = runBlocking { assertRed(load(ThumbnailOf(1, video.path, FileCategory.VIDEO, video.length()))) }
+    fun aVideoInDownloads() = runBlocking { assertRed(load(ThumbnailOf(1, video.path, FileCategory.VIDEO, video.length(), finishedAt = 1))) }
 
-    /** Android's own provider has no picture of a video in a picked folder: the frame is read here. The next opening of the app has it at hand. */
+    /**
+     * A video that can only be read through a content provider without pictures of its own, as one in
+     * a picked folder: the frame is read here. The next opening of the app has it at hand. The app's
+     * own provider stands in for the system's, which only opens what a person has picked.
+     */
     @Test
-    fun aVideoInAPickedFolder() = runBlocking {
-        val id = "primary:Download/${dir.name}"
-        val tree = DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents", id)
-        val file = ThumbnailOf(2, DocumentsContract.buildDocumentUriUsingTree(tree, "$id/${video.name}").toString(), FileCategory.VIDEO, video.length())
-        // The shell may read any document, as if the folder had been picked.
-        instrumentation.uiAutomation.adoptShellPermissionIdentity()
-        try {
-            assertRed(load(file))
-        } finally {
-            instrumentation.uiAutomation.dropShellPermissionIdentity()
-        }
-        // The document can't be read any more, so this one was kept.
+    fun aVideoBehindAProvider() = runBlocking {
+        scratch.mkdirs()
+        val copy = video.copyTo(File(scratch, video.name))
+        val file = ThumbnailOf(2, TorrentDataProvider.uriFor(context, copy).toString(), FileCategory.VIDEO, video.length(), finishedAt = 1)
         assertRed(load(file))
-        assertNull(load(file.copy(downloadId = 3)))
+        // It can't be read any more, so this one was kept.
+        copy.delete()
+        assertRed(load(file))
+        assertNull("another download", load(file.copy(downloadId = 3)))
+        assertNull("downloaded again", load(file.copy(finishedAt = 2)))
     }
 
     /** With nothing in memory, as when the app has just been opened. */

@@ -52,7 +52,14 @@ class FolderPathTest {
         // Not started, or made in the app's own storage first.
         assertEquals("$phone/Download", savedPath("Download", null, storage = phone))
         assertEquals("$phone/Download", savedPath("Download", null, "$phone/Android/data/com.tailrace.app/files/parts/7.part", phone))
-        assertEquals("$phone/Movies", savedPath("$tree/primary%3AMovies", "$phone/Android/data/com.tailrace.app/files/torrents/7/Films", storage = phone))
+        val scratch = "/data/user/0/com.tailrace.app/no_backup/torrent-data/7"
+        assertEquals("$phone/Movies", savedPath("$tree/primary%3AMovies", "$scratch/Films", scratch, phone))
+        assertEquals("Films", savedPath("content://com.example.cloud/tree/root%3AFilms", "$scratch/Films", scratch, phone))
+        // A torrent written in the picked folder by its path, also sorted into a folder there.
+        assertEquals("$phone/Movies", savedPath("$tree/primary%3AMovies", "$phone/Movies/Film", "$phone/Movies", phone))
+        assertEquals("$phone/Movies/Videos", savedPath("$tree/primary%3AMovies", "$phone/Movies/Videos/Film", "$phone/Movies/Videos", phone))
+        // A folder whose name only starts the same is another one.
+        assertEquals("$phone/Movies", savedPath("$tree/primary%3AMovies", "$phone/Movies2/film.mp4", storage = phone))
         // Listed by Android's media index, which doesn't say where.
         assertEquals("$phone/Download", savedPath("Download", "content://media/external/downloads/7", storage = phone))
     }

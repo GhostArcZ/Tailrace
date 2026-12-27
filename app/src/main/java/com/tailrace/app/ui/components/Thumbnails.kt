@@ -38,10 +38,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.Instant
 import kotlin.coroutines.resume
 
-/** A download's finished file to show a picture of. [bytes] tells it from another saved later under the same name. */
-data class ThumbnailOf(val downloadId: Long, val location: String, val category: FileCategory, val bytes: Long) {
+/**
+ * A download's finished file to show a picture of. [bytes] and [finishedAt] (epoch milliseconds)
+ * tell it from another saved later in its place: one downloaded again has the same size.
+ */
+data class ThumbnailOf(val downloadId: Long, val location: String, val category: FileCategory, val bytes: Long, val finishedAt: Long) {
     /** Where it is, when [location] is no document's. */
     internal fun path(): File = File(if (location.startsWith("file:")) location.toUri().path.orEmpty() else location)
 }
@@ -176,10 +180,10 @@ internal class SystemThumbnails : Thumbnails {
 }
 
 /** The file [this] left behind, when it is a photo or a video that is all there. */
-fun Download.thumbnail(): ThumbnailOf? = if (status.isFinished || isFinishedTorrent) thumbnailOf(id, fileLocation, category, totalBytes ?: downloadedBytes) else null
+fun Download.thumbnail(): ThumbnailOf? = if (status.isFinished || isFinishedTorrent) thumbnailOf(id, fileLocation, category, totalBytes ?: downloadedBytes, completedAt ?: createdAt) else null
 
-fun thumbnailOf(downloadId: Long, location: String?, category: FileCategory, bytes: Long): ThumbnailOf? =
-    location?.takeIf { category == FileCategory.VIDEO || category == FileCategory.IMAGE }?.let { ThumbnailOf(downloadId, it, category, bytes) }
+fun thumbnailOf(downloadId: Long, location: String?, category: FileCategory, bytes: Long, finishedAt: Instant): ThumbnailOf? =
+    location?.takeIf { category == FileCategory.VIDEO || category == FileCategory.IMAGE }?.let { ThumbnailOf(downloadId, it, category, bytes, finishedAt.toEpochMilli()) }
 
 /** The file's own picture for a photo or a video, its category's tile for anything else and until there is one. */
 @Composable
