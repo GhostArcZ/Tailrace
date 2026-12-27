@@ -88,4 +88,14 @@ class StatisticsTest {
         assertEquals(42L, s.adsBlocked)
         assertEquals(false, Statistics.of(emptyList(), today, zone, adsBlocked = 5).isEmpty)
     }
+
+    @Test
+    fun theTimeADownloadWasPausedIsNoneOfItsSpeed() {
+        // An hour from start to end, of which it ran ten seconds.
+        val paused = done(1, "https://a.example/x", 10_000_000, today, seconds = 3_600).copy(activeMs = 10_000)
+        assertEquals(1_000_000L, Statistics.of(listOf(paused), today, zone).averageSpeed)
+        assertEquals(1_000_000L, Statistics.of(listOf(paused), today, zone).fastest?.value)
+        // From before that was counted: all of it.
+        assertEquals(2_777L, Statistics.of(listOf(paused.copy(activeMs = null)), today, zone).averageSpeed)
+    }
 }

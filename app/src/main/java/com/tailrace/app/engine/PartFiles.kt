@@ -190,17 +190,18 @@ interface PartFiles {
 
     /**
      * A finished torrent made available: copied out of app storage if it was kept there (a picked
-     * folder) and that didn't happen yet, and anything it kept in app storage removed.
+     * folder) and that didn't happen yet, and anything it kept in app storage removed. [partsFile]
+     * is libtorrent's file of pieces shared with skipped files.
      */
-    suspend fun publishTorrent(download: DownloadEntity): Published {
+    suspend fun publishTorrent(download: DownloadEntity, partsFile: String? = null): Published {
         val path = download.finalPath ?: throw java.io.FileNotFoundException("no files for ${download.fileName}")
         val scratch = torrentScratch(download.id)
         val published = if (File(path).startsWith(scratch)) exportTorrent(download, File(path)) else Published(path, File(path).name)
         scratch.deleteRecursively()
-        // libtorrent's file of pieces shared with skipped files: of no use once it is finished
-        // (a later Check files fetches them again), and not to be left in the user's folder.
-        val hash = download.torrentInfoHash
-        if (hash != null && !path.startsWith("content://")) File(path).parentFile?.let { File(it, ".$hash.parts").delete() }
+        // Of no use once it is finished (a later Check files fetches them again), and not to be
+        // left in the user's folder.
+        val parts = partsFile ?: download.torrentInfoHash?.let { ".$it.parts" }
+        if (parts != null && !path.startsWith("content://")) File(path).parentFile?.let { File(it, parts).delete() }
         return published
     }
 
@@ -210,17 +211,18 @@ interface PartFiles {
      */
     fun deleteTorrentFiles(dir: String, relativePaths: List<String>) {
         val base = File(dir).canonicalFile
+        val inside = base.path + File.separator
+        val folders = HashSet<File>()
         relativePaths.forEach { relative ->
             val file = File(base, relative).canonicalFile
             // Only inside the folder: a path that climbs out of it ("../") is never followed.
-            if (!file.path.startsWith(base.path + File.separator)) return@forEach
+            if (!file.path.startsWith(inside)) return@forEach
             file.delete()
             var parent = file.parentFile
-            while (parent != null && parent != base && parent.path.startsWith(base.path + File.separator) && parent.list()?.isEmpty() == true) {
-                parent.delete()
-                parent = parent.parentFile
-            }
+            while (parent != null && parent.path.startsWith(inside) && folders.add(parent)) parent = parent.parentFile
         }
+        // Each folder once, after all the files, the inner ones first. One that isn't empty stays by itself.
+        folders.sortedByDescending { it.path.length }.forEach { it.delete() }
     }
 
     /** Where [exportTorrent]'s copy is has been stored: from here it is the download's, not one to take away. */

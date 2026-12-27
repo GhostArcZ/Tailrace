@@ -121,4 +121,11 @@ class SpeedInputTest {
         assertTrue(sent.comesBack(125.0))
         assertFalse(sent.comesBack(1.0))
     }
+
+    @Test
+    fun theDigitsOfAnyKeyboardAreRead() {
+        assertEquals("12.5", SpeedInput.accept("١٢٫٥"))
+        assertEquals("7", SpeedInput.accept("७"))
+        assertEquals(12.5, SpeedInput.value("١٢٫٥"), 0.0)
+    }
 }

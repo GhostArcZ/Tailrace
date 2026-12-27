@@ -49,11 +49,15 @@ class StartWhenReadyTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val settings by lazy { SettingsRepository(PreferenceDataStoreFactory.create(scope = scope) { File(temp.root, "s.preferences_pb") }) }
     private var mime = "application/zip"
+    private var failing = false
+    private var asked = 0
     private var answer: CompletableDeferred<Unit>? = null
 
     private val prober = object : LinkProber {
         override suspend fun probe(url: String, session: BrowserSession?): ProbeOutcome {
             answer?.await()
+            asked++
+            if (failing) return ProbeOutcome.Unreachable
             return ProbeOutcome.Success(ProbeResult(url, url.substringAfterLast('/'), FileCategory.OTHER, mime, 1_000, true, null, null))
         }
     }
@@ -122,5 +126,46 @@ class StartWhenReadyTest {
         viewModel.onEvent(NewDownloadEvent.WifiOnlyChanged(true))
         answer?.complete(Unit)
         assertNull(effect())
+    }
+
+    @Test
+    fun aFailedCheckIsMadeAgainWhenAsked() = runBlocking {
+        failing = true
+        viewModel.open("1", link)
+        withTimeoutOrNull(2_000) { viewModel.state.first { it.canRetry } }
+        assertTrue(viewModel.state.value.canRetry)
+        failing = false
+        viewModel.onEvent(NewDownloadEvent.Retry)
+        withTimeoutOrNull(2_000) { viewModel.state.first { it.canStart } }
+        assertTrue(viewModel.state.value.canStart)
+        // Shared again: checked again, from the start.
+        viewModel.open("2", link)
+        withTimeoutOrNull(2_000) { viewModel.state.first { it.canStart } }
+        assertEquals(3, asked)
+    }
+
+    @Test
+    fun aChecksumFoundBesideTheFileGoesWithItsLink() = runBlocking {
+        val hash = "a".repeat(64)
+        val server = mockwebserver3.MockWebServer()
+        try {
+            server.start()
+            server.dispatcher = object : mockwebserver3.Dispatcher() {
+                override fun dispatch(request: mockwebserver3.RecordedRequest) =
+                    if (request.url.encodedPath == "/file.zip.sha256") mockwebserver3.MockResponse.Builder().body("$hash  file.zip").build() else mockwebserver3.MockResponse.Builder().code(404).build()
+            }
+            viewModel.open("1", server.url("/file.zip").toString())
+            withTimeoutOrNull(5_000) { viewModel.state.first { it.foundChecksum != null } }
+            viewModel.onEvent(NewDownloadEvent.UseFoundChecksum)
+            assertEquals(hash, viewModel.state.value.expectedHash)
+            viewModel.onEvent(NewDownloadEvent.LinkChanged(link))
+            assertEquals("", viewModel.state.value.expectedHash)
+            // One the user typed is theirs.
+            viewModel.onEvent(NewDownloadEvent.HashChanged(hash))
+            viewModel.onEvent(NewDownloadEvent.LinkChanged("$link?again"))
+            assertEquals(hash, viewModel.state.value.expectedHash)
+        } finally {
+            server.close()
+        }
     }
 }

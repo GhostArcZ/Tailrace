@@ -558,4 +558,31 @@ class VideoDetectorTest {
         assertNull("only a text may be long", PageReport.parse("""{"k":"u","u":"https://site.example/","x":"$long"}"""))
         assertNull(PageReport.parse("""{"k":"f","u":"javascript:x","x":"a=1"}"""))
     }
+
+    @Test
+    fun aPlayingVideoIsOfferedOnceEveryTryHasFailed() = runTest {
+        val h = harness(retries = listOf(2_000L, 6_000L))
+        val video = "https://cdn.example/v/720"
+        h.server.fixed[video] = Verdict.Failed
+        h.detector.fromRequest(video, page, mediaLoad = true)
+        advanceTimeBy(60_000)
+        assertEquals("the first try and both later ones", 3, h.server.asked.size)
+        assertEquals(listOf(video), h.urls)
+        assertTrue(h.reported.last().single().details.failed)
+        finish(h)
+    }
+
+    @Test
+    fun aFileThatCouldntBeCheckedIsOfferedOnceAVideoElementPlaysIt() = runTest {
+        val h = harness()
+        val video = "https://cdn.example/other.mp4"
+        h.server.fixed[video] = Verdict.Failed
+        h.detector.fromRequest(video, page)
+        advanceUntilIdle()
+        assertTrue(h.urls.isEmpty())
+        h.detector.fromScan(VideoSources.PageScan(null, listOf(video)), page)
+        advanceUntilIdle()
+        assertEquals(listOf(video), h.urls)
+        finish(h)
+    }
 }

@@ -248,4 +248,14 @@ class StreamContainerTest {
         // Subtitles say nothing about the file.
         org.junit.Assert.assertEquals(StreamCodecs.Container.MP4, StreamCodecs.containerOf("avc1.4d401f,mp4a.40.2,wvtt"))
     }
+
+    @Test
+    fun partsMarkedAsMissingAreLeftOut() {
+        val text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:6,\na.ts\n#EXT-X-DISCONTINUITY\n#EXT-X-GAP\n#EXTINF:6,\nb.ts\n#EXTINF:4,\nc.ts\n#EXT-X-ENDLIST\n"
+        val media = HlsParser.parse(text, "https://x.example/v/i.m3u8") as HlsPlaylist.Media
+        assertEquals(listOf("https://x.example/v/a.ts", "https://x.example/v/c.ts"), media.parts.map { it.url })
+        assertEquals(listOf(5L, 7L), media.parts.map { it.sequence })
+        assertEquals("the break before it still counts", listOf(false, true), media.parts.map { it.discontinuity })
+        assertEquals(listOf(0.0, 6.0), media.parts.map { it.skippedSec })
+    }
 }

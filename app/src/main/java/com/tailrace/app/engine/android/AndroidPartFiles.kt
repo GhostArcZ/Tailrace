@@ -137,19 +137,16 @@ class AndroidPartFiles @Inject constructor(
         return document.toString()
     }
 
-    /** The folder [name] in [parent] of a picked folder, made when it isn't there yet. */
-    private fun childFolder(tree: Uri, parent: Uri, name: String): Uri {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent))
-        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
-        runCatching {
-            resolver.query(children, columns, null, null, null)?.use { c ->
-                while (c.moveToNext()) {
-                    if (c.getString(1) == name && c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        return DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
-                    }
-                }
-            }
-        }
+    /**
+     * The folder [name] in [parent] of a picked folder, made when it isn't there yet. One at a
+     * time: a provider asked twice makes "Videos" and "Videos (1)".
+     */
+    private fun childFolder(tree: Uri, parent: Uri, name: String): Uri = synchronized(folderLock) { findOrMakeFolder(tree, parent, name) }
+
+    private val folderLock = Any()
+
+    private fun findOrMakeFolder(tree: Uri, parent: Uri, name: String): Uri {
+        findChildFolder(tree, parent, name)?.let { return it }
         return DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name)
             ?: throw IOException("Couldn't make the folder $name")
     }

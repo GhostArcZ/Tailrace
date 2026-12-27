@@ -30,6 +30,8 @@ internal class Finisher(
     private val store: DownloadStore,
     private val files: PartFiles,
     private val time: TimeSource,
+    /** The name of libtorrent's file of pieces shared with skipped files, for a torrent. */
+    private val partsFile: (Long) -> String? = { null },
 ) {
     private val _hashProgress = MutableStateFlow<Map<Long, Float>>(emptyMap())
 
@@ -138,7 +140,7 @@ internal class Finisher(
 
     /** A finished torrent: its files are listed where they are, or copied into a picked folder. */
     private suspend fun publishTorrent(d: DownloadEntity): Boolean = try {
-        val published = withContext(Dispatchers.IO) { files.publishTorrent(d) }
+        val published = withContext(Dispatchers.IO) { files.publishTorrent(d, partsFile(d.id)) }
         store.update(d.id) {
             // When it first finished: pausing after sharing doesn't move it to the top of the day.
             it.copy(status = DownloadStatus.COMPLETED, completedAt = it.completedAt ?: time.nowMs(), finalPath = published.location, partLocation = null)

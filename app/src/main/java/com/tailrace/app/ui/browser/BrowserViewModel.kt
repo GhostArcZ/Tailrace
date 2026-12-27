@@ -451,6 +451,7 @@ class BrowserViewModel @Inject constructor(
         tab.owner = null
         tab.bundle = null
         tab.close()
+        if (!closingAll) forgetOldClosed(MAX_CLOSED)
         if (shown.value === tab) {
             shown.value = TabPolicy.afterClosing(tab.openerId, open.map { it.id })?.let(::tab)
         }
@@ -465,6 +466,13 @@ class BrowserViewModel @Inject constructor(
     private val closedTabs = ArrayDeque<ClosedTab>()
     private val closedCount = MutableStateFlow(0)
 
+    private var closingAll = false
+
+    private fun forgetOldClosed(keep: Int) {
+        while (closedTabs.size > keep) closedTabs.removeFirst()
+        closedCount.value = closedTabs.size
+    }
+
     /** Whether [reopen] has a tab to bring back. */
     val canReopen: StateFlow<Boolean> = closedCount.map { it > 0 }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -476,7 +484,6 @@ class BrowserViewModel @Inject constructor(
         closedTabs += closed
         // A page's saved state can be large: only the last few keep theirs, the others load their address.
         if (closedTabs.size > MAX_CLOSED_PAGES) closedTabs[closedTabs.size - 1 - MAX_CLOSED_PAGES].page = null
-        if (closedTabs.size > MAX_CLOSED) closedTabs.removeFirst()
         closedCount.value = closedTabs.size
         return closed
     }
@@ -507,7 +514,11 @@ class BrowserViewModel @Inject constructor(
 
     /** Closes every tab, or every private one. */
     fun closeAllTabs(onlyPrivate: Boolean = false): List<ClosedTab> {
+        // All of them can come back, however many they were.
+        closingAll = true
         val closed = open.filter { it.private || !onlyPrivate }.mapNotNull(::closeTab)
+        closingAll = false
+        forgetOldClosed(maxOf(MAX_CLOSED, closed.size))
         if (!onlyPrivate) shown.value = null
         publish()
         return closed
@@ -550,8 +561,28 @@ class BrowserViewModel @Inject constructor(
         if (running) view.onResume() else view.onPause()
     }
 
+    /** The Browser is on screen, so its pages' timers run. */
+    private var timersWanted = true
+
+    /**
+     * Pausing a WebView holds its drawing and media, not its scripts: those of every page went on with
+     * the app in the background, using the battery. Their timers stop for all WebViews together, so
+     * only when the Browser as a whole is out of sight, and not while a page still hands over a file.
+     */
+    fun runTimers(view: WebView, run: Boolean) {
+        timersWanted = run
+        if (run || saving.value == null) applyTimers(view)
+    }
+
+    private fun applyTimers(view: WebView) {
+        if (timersWanted) view.resumeTimers() else view.pauseTimers()
+    }
+
     /** What a held view runs with: keeps proxy auth, ad blocking, address/title, and renderer-gone safety. */
     private inner class HoldingClient(private val tab: BrowserTab) : WebViewClient() {
+        /** Between a page's start and its end, its address only settles (see [BrowserTab.addressIs]). */
+        private var loading = false
+
         override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String, realm: String?) {
             if (!handleProxyAuth(view, handler, host, realm)) super.onReceivedHttpAuthRequest(view, handler, host, realm)
         }
@@ -576,14 +607,19 @@ class BrowserViewModel @Inject constructor(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             clearProxyAuthAttempt(view)
+            loading = true
+            if (view === tab.view) tab.newPage(url)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            loading = false
             if (view === tab.view) tab.pageNavigated(view.url, view.title)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            if (view === tab.view) tab.pageNavigated(view.url, view.title)
+            if (view !== tab.view) return
+            tab.addressIs(url, loaded = loading)
+            tab.pageNavigated(view.url, view.title)
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -794,6 +830,7 @@ class BrowserViewModel @Inject constructor(
                 save(file, name, page)
             } finally {
                 saving.compareAndSet(name, null)
+                if (!timersWanted) open.firstNotNullOfOrNull { it.view }?.let(::applyTimers)
                 file.release()
             }
             saves.send(name to saved)
@@ -841,6 +878,7 @@ class BrowserViewModel @Inject constructor(
         if (tab.private) return
         // The ad blocker's page for a blocked site is no visit.
         if (adBlocker.knownBlocked(url)) return
+        if (!tab.notesVisit(url, title)) return
         viewModelScope.launch { history.record(url, title) }
     }
 

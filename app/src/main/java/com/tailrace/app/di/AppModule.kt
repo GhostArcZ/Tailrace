@@ -64,6 +64,7 @@ import com.tailrace.app.data.db.MIGRATION_8_9
 import com.tailrace.app.data.db.MIGRATION_9_10
 import com.tailrace.app.data.db.MIGRATION_10_11
 import com.tailrace.app.data.db.MIGRATION_11_12
+import com.tailrace.app.data.db.MIGRATION_12_13
 import com.tailrace.app.data.db.RetryingRowsCallback
 import com.tailrace.app.data.network.ProxyRouting
 import com.tailrace.app.engine.VpnMonitor
@@ -93,7 +94,7 @@ object AppModule {
         Room.databaseBuilder(context, AppDatabase::class.java, "tailrace.db")
             .addMigrations(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
+                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
             )
             .addCallback(RetryingRowsCallback)
             .build()

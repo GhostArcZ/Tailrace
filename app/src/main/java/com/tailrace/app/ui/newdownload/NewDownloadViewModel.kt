@@ -126,6 +126,9 @@ data class NewDownloadUiState(
     /** The link leads to a page to read rather than to a file: it can be saved, but is rarely what was meant. */
     val isWebPage: Boolean get() = video == null && (probe as? ProbeState.Ready)?.result?.isWebPage() == true
 
+    /** The link is one, but asking about it failed: it may work the next time. */
+    val canRetry: Boolean get() = probe is ProbeState.Unreachable || probe is ProbeState.HttpError
+
     /** An empty hash means "don't verify"; anything else must be valid for the algorithm. */
     val hashCheck: HashInput.Check get() = HashInput.check(expectedHash, hashAlgorithm)
 
@@ -143,7 +146,7 @@ sealed interface NewDownloadEvent {
     /** One of [NewDownloadUiState.options] was picked, by its place in them. */
     data class QualityChanged(val index: Int) : NewDownloadEvent
 
-    /** The video couldn't be checked: once more. */
+    /** The link or the video couldn't be checked: once more. */
     data object Retry : NewDownloadEvent
 
     /** The subtitles to save with a stream (-1: none). */
@@ -435,6 +438,8 @@ class NewDownloadViewModel @Inject constructor(
                 relooked = false
                 _state.update { it.copy(probe = ProbeState.Probing) }
                 checkVideo(_state.value.link)
+            } else {
+                setLink(_state.value.link, debounce = false)
             }
             is NewDownloadEvent.SubtitleChanged -> {
                 chosenSubtitle = (_state.value.probe as? ProbeState.Stream)?.info?.subtitles?.getOrNull(event.index)
@@ -563,7 +568,14 @@ class NewDownloadViewModel @Inject constructor(
         }
         if (link != sessionLink) session = null
         startOver()
-        _state.update {
+        _state.update { current ->
+            // The checksum found beside the last file is that file's: another one would never match it.
+            val found = current.foundChecksum
+            val it = if (link != current.link && found != null && HashInput.normalize(current.expectedHash) == HashInput.normalize(found.hex)) {
+                current.copy(expectedHash = "", verifyExpanded = false, hashAlgorithm = HashAlgorithm.Default)
+            } else {
+                current
+            }
             it.copy(link = link, probe = ProbeState.Idle, fileName = "", qualityIndex = 0, foundChecksum = null, subtitleIndex = -1, pastedNoLink = false, options = emptyList(), playing = null, existing = null)
         }
         probeJob?.cancel()

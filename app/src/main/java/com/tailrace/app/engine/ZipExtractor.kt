@@ -3,6 +3,13 @@ package com.tailrace.app.engine
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CharsetDecoder
+import java.nio.charset.CharsetEncoder
+import java.nio.charset.CoderResult
 import java.util.zip.ZipInputStream
 
 /** Where an archive's files go: a folder (on the device, or a picked one) and the folders inside it. */
@@ -35,7 +42,7 @@ object ZipExtractor {
         var files = 0
         var bytes = 0L
         try {
-            ZipInputStream(input.buffered()).use { zip ->
+            ZipInputStream(input.buffered(), ZipNames).use { zip ->
                 val buffer = ByteArray(BUFFER_BYTES)
                 while (true) {
                     val entry = zip.nextEntry ?: break
@@ -76,6 +83,34 @@ object ZipExtractor {
 
     private const val BUFFER_BYTES = 64 * 1024
     private const val MAX_ENTRIES = 20_000
+}
+
+/**
+ * How names in a ZIP are read. An entry should say when its name is UTF-8, but many tools write
+ * UTF-8 without saying so, and older ones the DOS characters: a name that isn't UTF-8 is taken for
+ * those, where Java's own reader would give up on the whole archive.
+ */
+internal object ZipNames : Charset("x-tailrace-zip-names", null) {
+    private val dos: Charset = runCatching { Charset.forName("IBM437") }.getOrDefault(Charsets.ISO_8859_1)
+
+    override fun contains(cs: Charset): Boolean = false
+
+    override fun newEncoder(): CharsetEncoder = Charsets.UTF_8.newEncoder()
+
+    override fun newDecoder(): CharsetDecoder = object : CharsetDecoder(this, 1f, 1f) {
+        /** [input] is always a whole name. */
+        override fun decodeLoop(input: ByteBuffer, output: CharBuffer): CoderResult {
+            val name = try {
+                Charsets.UTF_8.newDecoder().decode(input.duplicate())
+            } catch (e: CharacterCodingException) {
+                dos.decode(input.duplicate())
+            }
+            if (name.remaining() > output.remaining()) return CoderResult.OVERFLOW
+            output.put(name)
+            input.position(input.limit())
+            return CoderResult.UNDERFLOW
+        }
+    }
 }
 
 /** What happens when a download is done, by the user's settings (Settings → When a download finishes). */

@@ -66,7 +66,8 @@ data class Statistics(
             val timed = done.mapNotNull { d ->
                 val start = d.startedAt ?: return@mapNotNull null
                 val end = d.completedAt ?: return@mapNotNull null
-                val ms = end.toEpochMilli() - start.toEpochMilli()
+                // Without the time it was paused; for one from before that was counted, all of it.
+                val ms = d.activeMs?.takeIf { it > 0 } ?: (end.toEpochMilli() - start.toEpochMilli())
                 if (ms <= 0) null else Triple(d, size(d), ms)
             }
             val average = timed.takeIf { it.isNotEmpty() }?.let { list -> list.sumOf { it.second } * 1000 / list.sumOf { it.third }.coerceAtLeast(1) }

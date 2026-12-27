@@ -32,7 +32,11 @@ class DashLoader(client: OkHttpClient) {
         // Each picture quality comes with the best sound; a manifest of sound alone offers its tracks.
         val audioOnly = videos.isEmpty()
         // The best sound of the picture's own family: AAC beside H.264/HEVC (MP4), Opus/Vorbis beside VP9 (WebM).
-        fun soundFor(v: DashRepresentation) = audios.firstOrNull { a -> StreamCodecs.containerOf(listOfNotNull(v.codecs, a.codecs).joinToString(",")) != null }
+        // Of those the main track, in the language that comes first, before the bit rate: a dub may have more.
+        val firstLanguage = manifest.representations.filter { it.kind == TrackKind.AUDIO }.minByOrNull { it.soundRank }?.language
+        fun soundFor(v: DashRepresentation) = audios
+            .filter { a -> StreamCodecs.containerOf(listOfNotNull(v.codecs, a.codecs).joinToString(",")) != null }
+            .minWithOrNull(compareBy({ it.soundRank }, { it.language != firstLanguage }))
         val qualities = StreamCodecs.distinctLabels(
             if (audioOnly) {
                 audios.map { a -> StreamQuality(label(a), StreamAddress.withRepresentation(link, a.id), null, a.bandwidth, null, null, a.codecs) }

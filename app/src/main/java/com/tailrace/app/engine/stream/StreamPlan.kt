@@ -106,6 +106,8 @@ data class StreamPart(
     val fileLength: Long? = null,
     /** The last one a manifest's length allows for, and hardly any of it: it may well not exist. */
     val optional: Boolean = false,
+    /** How much of the stream before it was left out (parts said to be missing, periods without this track). */
+    val skippedSec: Double = 0.0,
 )
 
 /** Why a stream can't be saved as a file. */

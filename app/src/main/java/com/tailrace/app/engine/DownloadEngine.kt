@@ -125,6 +125,9 @@ class DownloadEngine @Inject constructor(
         @Volatile var desiredStatus: DownloadStatus? = null
         val statusMutex = Mutex()
 
+        /** Up to when its row counts how long it ran (see [countTime]). */
+        var countedTo = time.nowMs()
+
         fun stop(reason: StopReason) {
             if (stopReason == null) stopReason = reason
             job.cancel()
@@ -142,8 +145,15 @@ class DownloadEngine @Inject constructor(
     /** What downloads have open on each server together, and what servers have shown they allow. */
     private val hostConnections = HostConnections()
 
-    /** The one speed cap every task shares; its value follows the setting. */
+    /** Settings' speed limit as it is now, for everything together; 0 is none. */
+    @Volatile
+    private var speedLimit = 0L
+
+    /** The speed cap file and stream downloads share: their part of [speedLimit]. */
     private val limiter = SpeedLimiter()
+
+    /** Each running torrent's part of [speedLimit], shared out again every second ([shareSpeedLimit]). */
+    private val torrentShares = ConcurrentHashMap<Long, Long>()
 
     private val running = ConcurrentHashMap<Long, Running>()
     private val mutex = Mutex()
@@ -177,7 +187,7 @@ class DownloadEngine @Inject constructor(
     private val hashJobs = ConcurrentHashMap<Long, Job>()
 
     /** Checking and saving a finished transfer, and hashing a file on request. */
-    private val finisher = Finisher(store, files, time)
+    private val finisher = Finisher(store, files, time) { id -> torrents?.storedMeta(id)?.partsFile }
 
     private val _busy = MutableStateFlow(false)
 
@@ -190,7 +200,12 @@ class DownloadEngine @Inject constructor(
     /** Starts watching the queue. Safe to call more than once. */
     fun start() {
         if (!started.compareAndSet(false, true)) return
-        scope.launch { config.speedLimit.collect { limiter.bytesPerSecond = it } }
+        scope.launch {
+            config.speedLimit.collect {
+                speedLimit = it
+                shareSpeedLimit()
+            }
+        }
         torrents?.let { session -> scope.launch { session.rerouted.collect { restartTorrents() } } }
         scope.launch {
             // Before anything starts: old leftovers go, and data an older version kept elsewhere
@@ -232,6 +247,10 @@ class DownloadEngine @Inject constructor(
                 // Fallen behind (the device slept): start the beat again from now.
                 if (System.nanoTime() - next > LIVE_INTERVAL_MS * NANOS_PER_MS) next = System.nanoTime()
                 publishLive()
+                val nowMs = time.nowMs()
+                val toCount = running.values.filter { nowMs - it.countedTo >= COUNT_TIME_MS }
+                // Beside the clock, which waits for nobody.
+                if (toCount.isNotEmpty()) scope.launch { toCount.forEach { r -> mutex.withLock { if (running[r.id] === r) countTime(r) } } }
                 _ticks.tryEmit(time.nowMs())
             }
         }
@@ -293,10 +312,17 @@ class DownloadEngine @Inject constructor(
 
     suspend fun enqueue(download: DownloadEntity, torrentMeta: com.tailrace.app.engine.torrent.TorrentMeta? = null, useExisting: Boolean = false): Long {
         start()
-        val id = store.insertWithNextOrder(download)
-        // A torrent's file list (and trackers), so it never has to be asked for again.
-        torrentMeta?.let { meta -> torrents?.store(id, meta) }
-        if (useExisting) torrents?.useExisting(id)
+        // Under the queue's lock: it would otherwise start a torrent before its file list is kept,
+        // and ask peers for what is already here.
+        val id = mutex.withLock {
+            store.insertWithNextOrder(download).also { id ->
+                withContext(Dispatchers.IO) {
+                    // A torrent's file list (and trackers), so it never has to be asked for again.
+                    torrentMeta?.let { meta -> torrents?.store(id, meta) }
+                    if (useExisting) torrents?.useExisting(id)
+                }
+            }
+        }
         store.addLink(LinkHistoryEntity(downloadId = id, url = download.url, addedAt = time.nowMs(), reason = LinkReason.INITIAL, etag = download.etag, size = download.totalBytes))
         val at = download.scheduledAt
         if (download.status == DownloadStatus.SCHEDULED && at != null) scheduler.schedule(id, at, download.networkKind)
@@ -306,8 +332,9 @@ class DownloadEngine @Inject constructor(
 
     suspend fun pause(id: Long) {
         unschedule(id)
-        store.update(id) { if (it.status in pausable) it.copy(status = DownloadStatus.PAUSED) else it }
-        running[id]?.stop(StopReason.USER)
+        val now = store.update(id) { if (it.status in pausable) it.copy(status = DownloadStatus.PAUSED) else it }
+        // A tap that came too late (a stream already being combined): stopped, it would only start over.
+        if (now == null || now.status == DownloadStatus.PAUSED) running[id]?.stop(StopReason.USER)
     }
 
     /**
@@ -459,6 +486,7 @@ class DownloadEngine @Inject constructor(
                 error = null,
                 errorDetail = null,
                 completedAt = null,
+                activeMs = 0,
                 verifyState = VerifyState.NONE,
                 computedHash = null,
             )
@@ -514,7 +542,7 @@ class DownloadEngine @Inject constructor(
                 if (now.kind == DownloadKind.TORRENT) {
                     // Its files go unless the user said to keep them, whatever its state: a paused, failed
                     // or checking torrent may hold whole files too (its copy in app storage always goes).
-                    runCatching { deleteTorrentContent(now, filesToo = deleteFile) }
+                    runCatching { deleteTorrentContent(now, filesToo = deleteFile) }.onSuccess { removal = it }
                     torrents?.discard(id)
                 }
                 // A torrent's "part" is the folder it writes into (the Download folder itself, maybe): never deleted.
@@ -794,7 +822,7 @@ class DownloadEngine @Inject constructor(
         val target = files.mappedTorrentDir(d.copy(folder = folder, partLocation = null, finalPath = null))
             ?: return false.also { android.util.Log.w("DownloadEngine", "move $id: $folder can't be written by path") }
         if (target.absoluteFile == from.absoluteFile) return true
-        val names = listOf(meta.root, ".${meta.infoHash}.parts")
+        val names = listOf(meta.root, meta.partsFile)
         if (withContext(Dispatchers.IO) { names.any { java.io.File(target, it).exists() } }) return false
         val before = d.status
         holdAndStop(id)
@@ -1256,7 +1284,7 @@ class DownloadEngine @Inject constructor(
                     store.get(id)?.torrentSeedGoal?.let { g -> com.tailrace.app.domain.model.SeedGoal.entries.firstOrNull { it.name == g } }
                         ?: config.seedGoal.first()
                 },
-                ownLimit = { r.ownLimit.bytesPerSecond },
+                ownLimit = { torrentLimit(id, r.ownLimit.bytesPerSecond) },
                 onFirstBytes = onFirstBytes,
                 client = client,
                 recheckFirst = recheckOnStart.remove(id),
@@ -1309,28 +1337,33 @@ class DownloadEngine @Inject constructor(
      * Deletes what a torrent kept in app storage (always: it is the download's own) and, when
      * [filesToo], its files where they were written or copied: its own files by its list (and its
      * part file of skipped pieces), then the folders they leave empty, or the document made for it
-     * in a picked folder. A folder of the same name that held other files keeps them.
+     * in a picked folder. A folder of the same name that held other files keeps them. Without its
+     * list (one that came with a backup) its files can't be told from others: they stay.
      */
-    private fun deleteTorrentContent(d: DownloadEntity, filesToo: Boolean) {
+    private fun deleteTorrentContent(d: DownloadEntity, filesToo: Boolean): FileRemoval {
         val scratch = files.torrentScratch(d.id)
         scratch.deleteRecursively()
-        if (!filesToo) return
+        if (!filesToo) return FileRemoval.DELETED
         val final = d.finalPath
-        if (final != null && final.startsWith("content://")) return files.deleteTorrentDocument(final)
-        val meta = torrents?.storedMeta(d.id) ?: return
-        val parts = ".${meta.infoHash}.parts"
+        if (final != null && final.startsWith("content://")) {
+            files.deleteTorrentDocument(final)
+            return FileRemoval.DELETED
+        }
+        val meta = torrents?.storedMeta(d.id)
+            ?: return if (final != null && java.io.File(final).exists()) FileRemoval.LEFT_ON_DEVICE else FileRemoval.DELETED
         if (final != null && !java.io.File(final).startsWith(scratch)) {
             val root = java.io.File(final)
-            val parent = root.parent ?: return
-            files.deleteTorrentFiles(parent, meta.files.map { f -> if (meta.rootIsFolder) "${root.name}/${f.path}" else root.name } + parts)
+            val parent = root.parent ?: return FileRemoval.LEFT_ON_DEVICE
+            files.deleteTorrentFiles(parent, meta.files.map { f -> if (meta.rootIsFolder) "${root.name}/${f.path}" else root.name } + meta.partsFile)
             files.removeOwnTorrentDir(java.io.File(parent), meta.root)
         } else {
             // Not finished: in the folder it is being written in.
-            val dir = d.partLocation?.takeIf { !java.io.File(it).startsWith(scratch) } ?: return
+            val dir = d.partLocation?.takeIf { !java.io.File(it).startsWith(scratch) } ?: return FileRemoval.DELETED
             // Those that were there before it started are the user's: cancelling it leaves them.
             files.deleteTorrentFiles(dir, meta.allOnDisk() - torrents?.existingBefore(d.id).orEmpty())
             files.removeOwnTorrentDir(java.io.File(dir), meta.root)
         }
+        return FileRemoval.DELETED
     }
 
     /**
@@ -1355,6 +1388,7 @@ class DownloadEngine @Inject constructor(
     private suspend fun onTaskEnded(r: Running, result: Result<DownloadEntity>) {
         val id = r.id
         mutex.withLock {
+            countTime(r)
             result.onSuccess { done ->
                 if (r.stopReason == StopReason.REMOVED) return@onSuccess
                 val next = if (needsVerify(done)) DownloadStatus.VERIFYING else DownloadStatus.PUBLISHING
@@ -1410,6 +1444,20 @@ class DownloadEngine @Inject constructor(
         _live.update { it - id }
         _torrentLive.update { it - id }
         wake.tryEmit(Unit)
+    }
+
+    /**
+     * Adds to its row how long [r] ran since the last time: when it ends, and now and then while it
+     * runs, as the app may be stopped. A torrent that shares has its files already: that isn't counted.
+     */
+    private suspend fun countTime(r: Running) {
+        val now = time.nowMs()
+        val from = r.countedTo
+        r.countedTo = now
+        store.update(r.id) {
+            val ran = (minOf(now, it.completedAt ?: now) - from).coerceAtLeast(0)
+            if (it.activeMs == null || ran == 0L) it else it.copy(activeMs = it.activeMs + ran)
+        }
     }
 
     /**
@@ -1545,8 +1593,40 @@ class DownloadEngine @Inject constructor(
         }
     }
 
+    /**
+     * Gives file downloads (together) and each torrent their part of Settings' speed limit, by what
+     * each used of its last one. A torrent that has all it wants only shares: it takes no part.
+     */
+    private fun shareSpeedLimit() {
+        val limit = speedLimit
+        val torrents = running.values.filter { r -> (r.task as? com.tailrace.app.engine.torrent.TorrentTask)?.wantsMore == true }
+        torrentShares.keys.retainAll(torrents.mapTo(HashSet()) { it.id })
+        if (limit <= 0 || torrents.isEmpty()) {
+            torrentShares.clear()
+            limiter.bytesPerSecond = limit
+            return
+        }
+        val files = running.values.filter { it.task !is com.tailrace.app.engine.torrent.TorrentTask }
+        val uses = listOf(SpeedShare.Use(files.sumOf { it.meter.bytesPerSecond() }, limiter.bytesPerSecond.takeIf { files.isNotEmpty() } ?: limit)) +
+            torrents.map { SpeedShare.Use((it.task as com.tailrace.app.engine.torrent.TorrentTask).downloadBytesPerSecond, torrentShares[it.id] ?: 0) }
+        val shares = SpeedShare.split(limit, uses)
+        limiter.bytesPerSecond = shares.first()
+        torrents.forEachIndexed { i, r -> torrentShares[r.id] = shares[i + 1] }
+    }
+
+    /** What torrent [id] may take: its part of Settings' limit, or its own limit ([own], 0: none) when that is lower. */
+    private fun torrentLimit(id: Long, own: Long): Long {
+        val shared = when {
+            speedLimit <= 0 -> 0
+            // Just started: an equal part until it is counted, within a second.
+            else -> torrentShares[id] ?: (speedLimit / (torrentShares.size + 2)).coerceAtLeast(1)
+        }
+        return listOf(shared, own).filter { it > 0 }.minOrNull() ?: 0
+    }
+
     private fun publishLive() {
         _busy.value = running.isNotEmpty() || finishing.isNotEmpty() || hashJobs.isNotEmpty()
+        shareSpeedLimit()
         if (running.isEmpty()) {
             if (_live.value.isNotEmpty()) _live.value = emptyMap()
             if (_torrentLive.value.isNotEmpty()) _torrentLive.value = emptyMap()
@@ -1603,6 +1683,9 @@ class DownloadEngine @Inject constructor(
         /** The scheduler's id for the opening of the download hours: no download's. */
         internal const val HOURS_WAKE_ID = -1L
         private const val LIVE_INTERVAL_MS = 1_000L
+
+        /** How often the time a download runs is written down while it does. */
+        private const val COUNT_TIME_MS = 30_000L
         private const val NANOS_PER_MS = 1_000_000L
         private const val HOST_REQUEST_INTERVAL_MS = 15_000L
         private const val LEGACY_UNDO_WINDOW_MS = 30_000L

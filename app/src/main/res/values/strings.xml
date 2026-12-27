@@ -219,6 +219,7 @@
     <!-- File actions -->
     <string name="file_missing">This file was moved or deleted.</string>
     <string name="file_no_app">No app on this device can open this file.</string>
+    <string name="share_too_many">At most %1$d files can be shared at once.</string>
     <string name="delete_file_body">“%1$s” will be deleted from your device.</string>
     <string name="file_deleted">Deleted %1$s</string>
     <string name="file_left_single">Removed “%1$s”. Android didn’t let Tailrace delete the file, so it’s still on your device.</string>
@@ -576,17 +577,17 @@
     <string name="settings_organize_off">Off</string>
     <string name="settings_organize_type">By type</string>
     <string name="settings_organize_site">By site</string>
-    <string name="apk_warning_title">Install this app?</string>
-    <string name="apk_warning_body_host">%1$s came from %2$s. Apps from the web can harm your phone: install it only if you trust that site.</string>
-    <string name="apk_warning_body">%1$s is an app. Apps from the web can harm your phone: install it only if you trust where it came from.</string>
-    <string name="apk_warning_install">Install</string>
+    <string name="apk_warning_title">This is an app</string>
+    <string name="apk_warning_body_host">%1$s came from %2$s. Tailrace doesn’t install apps: you can do it from your phone’s Files app. Apps from the web can harm your phone, so install it only if you trust that site.</string>
+    <string name="apk_warning_body">%1$s is an app. Tailrace doesn’t install apps: you can do it from your phone’s Files app. Apps from the web can harm your phone, so install it only if you trust where it came from.</string>
+    <string name="apk_show_in_files">Show in Files</string>
     <string name="settings_charging_only">Only while charging</string>
     <string name="settings_charging_only_body">Downloads wait until the phone is plugged in</string>
     <string name="settings_min_battery">Pause when the battery is below</string>
     <string name="settings_min_battery_body">Not while charging. They go on by themselves once it charges.</string>
     <string name="settings_min_battery_off">Off</string>
     <string name="settings_open_when_done">Open finished files</string>
-    <string name="settings_open_when_done_body">When Tailrace is on screen. Apps to install always ask first.</string>
+    <string name="settings_open_when_done_body">When Tailrace is on screen. An app isn’t opened: it can be shown in Files.</string>
     <string name="settings_extract_zips">Extract ZIP archives</string>
     <string name="settings_extract_zips_body">Into a folder beside the archive, which stays</string>
     <string name="settings_reset_folder">Reset</string>
@@ -1026,6 +1027,8 @@
     <string name="web_seed_add_title">Add web link</string>
     <string name="web_seed_add_body">A link to one of this torrent’s files on a web server, or to a folder with all of them. Its pieces are fetched alongside the peers, so the torrent downloads faster.</string>
     <string name="web_seed_file">File</string>
+    <string name="torrent_files_search">Search files</string>
+    <string name="torrent_files_search_none">No file matches “%1$s”.</string>
     <string name="web_seed_check_ok">Same file size (%1$s), and the server sends parts of it</string>
     <string name="web_seed_check_ok_all">The torrent’s files are there: %1$s is the same size (%2$s), and the server sends parts of it</string>
     <string name="web_seed_all_files">All files</string>

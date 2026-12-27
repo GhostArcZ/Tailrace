@@ -239,7 +239,7 @@ class DownloadTask(
                 is ProbeOutcome.Success -> return outcome
                 ProbeOutcome.Unreachable -> TransferException(DownloadError.CONNECTION_LOST, retryable = true, message = "Could not reach the server")
                 ProbeOutcome.InvalidUrl -> TransferException(DownloadError.NOT_FOUND, retryable = false)
-                is ProbeOutcome.HttpError -> RetryPolicy.forStatus(outcome.code)
+                is ProbeOutcome.HttpError -> RetryPolicy.forStatus(outcome.code, outcome.retryAfterSeconds)
                     ?: TransferException(DownloadError.UNKNOWN, retryable = false)
                 // A file download whose link now answers with a playlist: not something this task can fetch.
                 is ProbeOutcome.Stream, is ProbeOutcome.StreamRefused ->

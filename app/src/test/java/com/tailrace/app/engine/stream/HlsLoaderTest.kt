@@ -373,4 +373,13 @@ class HlsLoaderTest {
         val stored = url("/movie/media.m3u8?sig=old2")
         assertEquals("not a guess", stored, loader.current(url("/movie/master.m3u8"), stored, null, null).first)
     }
+
+    @Test
+    fun theMainSoundInsideTheVideoIsNotReplacedByAnotherLanguage() {
+        val variant = HlsVariant("https://x.example/v.m3u8", 1, null, null, null, null, audioGroup = "a")
+        fun sound(name: String, url: String?, default: Boolean) = HlsRendition("AUDIO", "a", name, name, url, default)
+        assertEquals(null, HlsLoader.audioUrlFor(variant, listOf(sound("fr", "https://x.example/fr", false), sound("en", null, true))))
+        assertEquals("https://x.example/en", HlsLoader.audioUrlFor(variant, listOf(sound("fr", null, false), sound("en", "https://x.example/en", true))))
+        assertEquals("https://x.example/fr", HlsLoader.audioUrlFor(variant, listOf(sound("fr", "https://x.example/fr", false))))
+    }
 }

@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -443,36 +444,38 @@ private fun FilesSearch(
     )
     ExpandedFullScreenSearchBar(state = searchBarState, inputField = inputField) {
         val query = textFieldState.text.toString().trim()
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(Dimens.ScreenGutter),
+        if (query.isNotEmpty() && results.isEmpty()) {
+            Text(
+                stringResource(R.string.files_no_results, query),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(Dimens.ScreenGutter + Spacing.l),
+            )
+        }
+        // Only the rows on screen are made: one letter can match a thousand files.
+        val shown = if (query.isEmpty()) emptyList() else results
+        val rowActions = actions.copy(
+            onDetails = { id ->
+                scope.launch { searchBarState.animateToCollapsed() }
+                actions.onDetails(id)
+            },
+            onSelect = { id ->
+                scope.launch { searchBarState.animateToCollapsed() }
+                actions.onSelect(id)
+            },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = Dimens.ScreenGutter,
+                top = Dimens.ScreenGutter,
+                end = Dimens.ScreenGutter,
+                bottom = Dimens.ScreenGutter + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(Dimens.GroupGap),
         ) {
-            when {
-                query.isEmpty() -> Unit
-                results.isEmpty() -> Text(
-                    stringResource(R.string.files_no_results, query),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(Spacing.l),
-                )
-                else -> results.forEachIndexed { index, file ->
-                    RecentFileRow(
-                        file = file,
-                        position = groupPosition(index, results.size),
-                        actions = actions.copy(
-                            onDetails = { id ->
-                                scope.launch { searchBarState.animateToCollapsed() }
-                                actions.onDetails(id)
-                            },
-                            onSelect = { id ->
-                                scope.launch { searchBarState.animateToCollapsed() }
-                                actions.onSelect(id)
-                            },
-                        ),
-                        modifier = Modifier.padding(bottom = Dimens.GroupGap),
-                    )
-                }
+            itemsIndexed(shown) { index, file ->
+                RecentFileRow(file = file, position = groupPosition(index, shown.size), actions = rowActions)
             }
         }
     }

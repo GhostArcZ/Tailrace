@@ -10,11 +10,16 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.tailrace.app.engine.Publishing
 import com.tailrace.app.engine.android.AndroidPartFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Opening, sharing and locating finished files. Results say why something didn't work. */
 object FileActions {
-    enum class Result { DONE, MISSING, NO_APP }
+    enum class Result { DONE, MISSING, NO_APP, TOO_MANY }
+
+    /** Android hands what is shared to the other app in one piece, which holds only so many addresses. */
+    const val MAX_SHARED = 300
 
     /** A URI other apps can read: content URIs as they are, file paths via FileProvider. */
     fun shareableUri(context: Context, location: String): Uri? =
@@ -33,7 +38,11 @@ object FileActions {
             File(location).exists()
         }
 
-    /** An app to install: opening it starts the installer. */
+    /** The folder the user picked that the document at [location] is in; null for a file anywhere else. */
+    fun pickedFolderOf(location: String): String? =
+        location.takeIf { it.startsWith("content://") && "/tree/" in it && "/document/" in it }?.substringBefore("/document/")
+
+    /** An app: opening it would be to install it. */
     fun isApk(fileName: String, mimeType: String?): Boolean =
         fileName.endsWith(".apk", ignoreCase = true) || mimeType == "application/vnd.android.package-archive"
 
@@ -74,10 +83,14 @@ object FileActions {
     }
 
     /** Sends several files to one app at once; files that are gone are left out. [files]: location, name and type. */
-    fun shareMany(context: Context, files: List<Triple<String, String, String?>>): Result {
-        val shared = files.mapNotNull { (location, name, mime) ->
-            if (!exists(context, location)) return@mapNotNull null
-            shareableUri(context, location)?.let { Triple(it, name, mime) }
+    suspend fun shareMany(context: Context, files: List<Triple<String, String, String?>>): Result {
+        if (files.size > MAX_SHARED) return Result.TOO_MANY
+        // Each one is opened to see that it is there, which takes a moment for hundreds.
+        val shared = withContext(Dispatchers.IO) {
+            files.mapNotNull { (location, name, mime) ->
+                if (!exists(context, location)) return@mapNotNull null
+                shareableUri(context, location)?.let { Triple(it, name, mime) }
+            }
         }
         if (shared.isEmpty()) return Result.MISSING
         val types = shared.map { AndroidPartFiles.mimeTypeOf(it.second, it.third) }.distinct()
@@ -120,5 +133,8 @@ object FileActions {
         Result.NO_APP
     } catch (e: SecurityException) {
         Result.MISSING
+    } catch (e: RuntimeException) {
+        // More than Android hands over at once, after all (long names).
+        if (e.cause is android.os.TransactionTooLargeException) Result.TOO_MANY else throw e
     }
 }

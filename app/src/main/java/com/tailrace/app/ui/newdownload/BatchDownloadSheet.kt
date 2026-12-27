@@ -4,14 +4,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -127,15 +129,15 @@ internal fun BatchContent(
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier = Modifier.fillMaxWidth().testTag(BATCH_SHEET_TAG)) {
-        Column(
+        // Only the rows on screen are made: a pasted list can be hundreds of links.
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState())
-                .padding(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.m),
-            verticalArrangement = Arrangement.spacedBy(Spacing.m + Spacing.xs / 2),
+                .weight(1f, fill = false),
+            contentPadding = PaddingValues(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.m),
+            verticalArrangement = Arrangement.spacedBy(Dimens.GroupGap),
         ) {
-            Column(Modifier.padding(start = Spacing.xs)) {
+            item(contentType = "title") { Column(Modifier.padding(start = Spacing.xs, bottom = BlockGap)) {
                 Text(
                     if (state.started > 0) {
                         pluralStringResource(R.plurals.batch_not_started, state.items.size, state.items.size)
@@ -154,23 +156,25 @@ internal fun BatchContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = muted,
                 )
-            }
+            } }
 
-            GroupedColumn {
-                state.items.forEachIndexed { index, item ->
-                    GroupedItem(position = groupPosition(index, state.items.size)) {
-                        BatchRow(item, state, onToggle = { onToggle(item.url) })
-                    }
+            itemsIndexed(state.items, contentType = { _, _ -> "link" }) { index, item ->
+                GroupedItem(position = groupPosition(index, state.items.size)) {
+                    BatchRow(item, state, onToggle = { onToggle(item.url) })
                 }
             }
 
             if (state.failed > 0) {
-                TextButton(onClick = onRecheck, modifier = Modifier.align(Alignment.End)) {
-                    Text(pluralStringResource(R.plurals.batch_recheck, state.failed, state.failed))
+                item(contentType = "recheck") {
+                    Box(Modifier.fillMaxWidth().padding(top = BlockGap), contentAlignment = Alignment.CenterEnd) {
+                        TextButton(onClick = onRecheck) {
+                            Text(pluralStringResource(R.plurals.batch_recheck, state.failed, state.failed))
+                        }
+                    }
                 }
             }
 
-            GroupedColumn {
+            item(contentType = "options") { GroupedColumn(Modifier.padding(top = BlockGap)) {
                 GroupedItem(position = GroupPosition.First, onClick = onPickFolder) {
                     OptionRow(icon = R.drawable.ic_folder) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -208,7 +212,7 @@ internal fun BatchContent(
                         CheckSwitch(checked = state.wifiOnly, onCheckedChange = null)
                     }
                 }
-            }
+            } }
         }
 
         // Nothing left that could start: the button closes the sheet instead of sitting there switched off.
@@ -345,5 +349,8 @@ private fun batchDetail(item: BatchItem, state: BatchUiState): String {
         else -> what
     }
 }
+
+/** Between the parts of the sheet, over the gap between rows. */
+private val BlockGap = Spacing.m
 
 internal const val BATCH_SHEET_TAG = "batchSheet"

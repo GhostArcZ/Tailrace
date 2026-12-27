@@ -36,6 +36,8 @@ data class Download(
     val createdAt: Instant,
     val startedAt: Instant? = null,
     val completedAt: Instant? = null,
+    /** How long it ran in all, pauses and waits left out; null when that wasn't counted. */
+    val activeMs: Long? = null,
     val scheduledAt: Instant? = null,
     /** The whole path of the folder it is saved to. */
     val savedTo: String = "",

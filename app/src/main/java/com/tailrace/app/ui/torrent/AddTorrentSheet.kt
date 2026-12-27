@@ -309,7 +309,7 @@ private fun TorrentHeader(state: AddTorrentUiState, modifier: Modifier = Modifie
                     pluralStringResource(R.plurals.torrent_file_count, meta.files.size, meta.files.size),
                     meta.trackers.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.torrent_trackers, it, it) },
                 ).joinToString(" · ")
-                state.fromFile != null -> stringResource(R.string.torrent_file_source, state.fromFile)
+                !state.fromFile.isNullOrEmpty() -> stringResource(R.string.torrent_file_source, state.fromFile)
                 else -> stringResource(R.string.torrent_magnet)
             }
             Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

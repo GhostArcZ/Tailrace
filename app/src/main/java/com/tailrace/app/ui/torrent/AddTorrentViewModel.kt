@@ -51,7 +51,7 @@ sealed interface TorrentPhase {
 }
 
 data class AddTorrentUiState(
-    /** A magnet link, or the name of the `.torrent` file it was read from. */
+    /** The name of the `.torrent` file it was read from (empty until it is known); null for a magnet link. */
     val fromFile: String? = null,
     val magnet: String? = null,
     val name: String = "",
@@ -155,7 +155,7 @@ class AddTorrentViewModel @Inject constructor(
         val magnet = MagnetLinks.find(link)
         _state.value = AddTorrentUiState(
             magnet = magnet,
-            fromFile = if (magnet == null) displayName(link) else null,
+            fromFile = if (magnet == null) "" else null,
             name = magnet?.let { MagnetLinks.displayName(it) ?: MagnetLinks.infoHash(it) }.orEmpty(),
         )
         loading = viewModelScope.launch {
@@ -185,6 +185,11 @@ class AddTorrentViewModel @Inject constructor(
                 }
             } else {
                 try {
+                    // The app the file is from is asked for its name: one that takes its time must not hold the screen up.
+                    launch {
+                        val name = withContext(Dispatchers.IO) { displayName(link) }
+                        _state.update { it.copy(fromFile = name) }
+                    }
                     val bytes = withContext(Dispatchers.IO) {
                         // A .torrent is kilobytes, a few megabytes at most: anything bigger was picked by mistake.
                         context.contentResolver.openInputStream(link.toUri())?.use { input ->
@@ -193,7 +198,7 @@ class AddTorrentViewModel @Inject constructor(
                             read
                         }
                     } ?: throw java.io.IOException("Can't read the file")
-                    ready(inspector.parse(bytes))
+                    ready(withContext(Dispatchers.Default) { inspector.parse(bytes) })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

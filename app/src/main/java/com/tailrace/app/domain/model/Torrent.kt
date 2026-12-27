@@ -104,7 +104,10 @@ object MagnetLinks {
     }
 
     /** The first magnet link in [text], which may hold other words around it. */
-    fun find(text: String): String? = Regex("""(?i)magnet:\?[^\s"'<>]+""").findAll(text).map { it.value }.firstOrNull(::isMagnet)
+    fun find(text: String): String? = inText.findAll(text).map { it.value.trimEnd('\'') }.firstOrNull(::isMagnet)
+
+    // An apostrophe in a name that wasn't encoded is part of the link, one around it is not (as in [Links]).
+    private val inText = Regex("""(?i)(?<=')magnet:\?[^\s"'<>]+|(?<!')magnet:\?[^\s"<>]+""")
 
     /** The name a magnet link suggests (`dn=`), decoded; null when it gives none. */
     fun displayName(magnet: String): String? = magnet.substringAfter('?').split('&')

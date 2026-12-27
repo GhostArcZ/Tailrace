@@ -414,7 +414,7 @@ class DetailsViewModel @AssistedInject constructor(
     /** A link typed or pasted: the file it names is picked when the torrent has one by that name, then it is checked. */
     private fun webLinkChanged(link: String) {
         val files = current?.torrent?.files.orEmpty()
-        val name = runCatching { java.net.URLDecoder.decode(link.trim().substringBefore('?').substringAfterLast('/'), "UTF-8") }.getOrNull()
+        val name = com.tailrace.app.domain.model.Links.decodeSegment(link.trim().substringBefore('?').substringBefore('#').substringAfterLast('/'))
         val named = files.firstOrNull { name != null && it.name.equals(name, ignoreCase = true) }
         // A folder ("…/" or the torrent's own name): all files.
         val root = current?.torrent?.rootFolder
@@ -495,7 +495,7 @@ class DetailsViewModel @AssistedInject constructor(
                 }
                 return outcome.result.resumable
             }
-            val lastSegment = runCatching { java.net.URLDecoder.decode(base.trimEnd('/').substringAfterLast('/'), "UTF-8") }.getOrNull()
+            val lastSegment = com.tailrace.app.domain.model.Links.decodeSegment(base.trimEnd('/').substringAfterLast('/'))
             val check = when {
                 // The folder holding the torrent's: libtorrent's own web seed.
                 works(base + urlSegment(root) + "/" + path) -> WebLinkCheck.Ok(file.sizeBytes, mirror = base, checked = file.name)

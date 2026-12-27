@@ -154,8 +154,8 @@ class DownloadNotifications @Inject constructor(
     fun showFinished(d: DownloadEntity) {
         cancelProgress(d.id)
         val details = openApp(d.id)
-        // "Open" opens the file itself; tapping the notification shows the download. An app to
-        // install opens in Tailrace first, which says where it came from before the installer.
+        // "Open" opens the file itself; tapping the notification shows the download. An app
+        // isn't opened: Tailrace says where it came from and shows it in Files.
         // A torrent of several files: its main file (a folder can't be opened).
         val (path, name, mime) = (if (d.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.get().openable(d) else null)
             ?: Triple(d.finalPath, d.fileName, d.mimeType)
@@ -263,6 +263,11 @@ class DownloadNotifications @Inject constructor(
 
     fun cancelBackupFailed() = manager.cancel(TAG_BACKUP, 0)
 
+    /** The downloads that have a notification in the shade now, also ones an earlier run of the app put there. */
+    fun shownDownloads(): Set<Long> = runCatching {
+        manager.activeNotifications.filter { it.tag in downloadTags }.mapTo(HashSet()) { it.id.toLong() }
+    }.getOrDefault(emptySet())
+
     fun cancelAll(id: Long) {
         manager.cancel(TAG_PROGRESS, id.toInt())
         manager.cancel(TAG_RESULT, id.toInt())
@@ -348,6 +353,7 @@ class DownloadNotifications @Inject constructor(
         const val TAG_RESULT = "result"
         private const val TAG_EXTRACT = "extract"
         private const val TAG_BACKUP = "backup"
+        private val downloadTags = setOf(TAG_PROGRESS, TAG_RESULT, TAG_EXTRACT)
         private const val PROGRESS_MAX = 1000
     }
 }

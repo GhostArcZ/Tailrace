@@ -39,12 +39,12 @@ class FileActionsUi(
     private val snackbar: SnackbarHostState,
     private val apkState: MutableState<PendingApk?> = mutableStateOf(null),
 ) {
-    /** An app to install, waiting for the user to say it is wanted (see [rememberFileActions]). */
-    val apkToConfirm: PendingApk? get() = apkState.value
+    /** An app the user tapped to open, being told about (see [rememberFileActions]). */
+    val apkShown: PendingApk? get() = apkState.value
 
     /**
-     * Opens the file. An app to install asks first, naming the site it came from ([sourceUrl]):
-     * opening it starts the installer, and an app from the web can harm the phone.
+     * Opens the file. An app isn't opened: that would be to install it, which Tailrace doesn't ask
+     * Android's leave for. It is said where it came from ([sourceUrl]), with a way to the phone's own Files app.
      */
     fun open(location: String?, fileName: String, mimeType: String?, sourceUrl: String? = null) {
         if (location != null && FileActions.isApk(fileName, mimeType)) {
@@ -58,10 +58,10 @@ class FileActionsUi(
         report(FileActions.open(context, location, fileName, mimeType))
     }
 
-    fun confirmApk() {
+    fun showApkInFiles() {
         val pending = apkState.value ?: return
         apkState.value = null
-        report(FileActions.open(context, pending.location, pending.fileName, pending.mimeType))
+        openFolder(FileActions.pickedFolderOf(pending.location).orEmpty())
     }
 
     fun dismissApk() {
@@ -73,7 +73,9 @@ class FileActionsUi(
 
     fun openFolder(folder: String) = report(FileActions.openFolder(context, folder))
 
-    fun shareMany(files: List<Triple<String, String, String?>>) = report(FileActions.shareMany(context, files))
+    fun shareMany(files: List<Triple<String, String, String?>>) {
+        scope.launch { report(FileActions.shareMany(context, files)) }
+    }
 
     /** A delete that left the file on the device: say so, with a way to find it. */
     fun reportLeftOnDevice(message: String) {
@@ -92,17 +94,18 @@ class FileActionsUi(
     private fun report(result: FileActions.Result) {
         val message = when (result) {
             FileActions.Result.DONE -> return
-            FileActions.Result.MISSING -> R.string.file_missing
-            FileActions.Result.NO_APP -> R.string.file_no_app
+            FileActions.Result.MISSING -> context.getString(R.string.file_missing)
+            FileActions.Result.NO_APP -> context.getString(R.string.file_no_app)
+            FileActions.Result.TOO_MANY -> context.getString(R.string.share_too_many, FileActions.MAX_SHARED)
         }
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(context.getString(message))
+            snackbar.showSnackbar(message)
         }
     }
 }
 
-/** An app file to install, and the site it came from when known. */
+/** An app file, and the site it came from when known. */
 data class PendingApk(val location: String, val fileName: String, val mimeType: String?, val host: String?)
 
 private val PendingApkSaver = listSaver<PendingApk?, Any?>(
@@ -114,14 +117,14 @@ private val PendingApkSaver = listSaver<PendingApk?, Any?>(
     },
 )
 
-/** File actions for a screen, with the question an app to install asks before it opens. */
+/** File actions for a screen, with what is said of an app instead of opening it. */
 @Composable
 fun rememberFileActions(snackbar: SnackbarHostState): FileActionsUi {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val apkState = rememberSaveable(stateSaver = PendingApkSaver) { mutableStateOf(null) }
     val actions = remember(context, scope, snackbar, apkState) { FileActionsUi(context, scope, snackbar, apkState) }
-    actions.apkToConfirm?.let { pending ->
+    actions.apkShown?.let { pending ->
         AlertDialog(
             onDismissRequest = actions::dismissApk,
             icon = { Icon(painterResource(R.drawable.ic_warning), contentDescription = null) },
@@ -135,7 +138,7 @@ fun rememberFileActions(snackbar: SnackbarHostState): FileActionsUi {
                     },
                 )
             },
-            confirmButton = { TextButton(onClick = actions::confirmApk) { Text(stringResource(R.string.apk_warning_install)) } },
+            confirmButton = { TextButton(onClick = actions::showApkInFiles) { Text(stringResource(R.string.apk_show_in_files)) } },
             dismissButton = { TextButton(onClick = actions::dismissApk) { Text(stringResource(R.string.action_cancel)) } },
         )
     }

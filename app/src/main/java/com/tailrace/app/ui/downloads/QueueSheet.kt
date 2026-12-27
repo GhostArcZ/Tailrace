@@ -5,23 +5,25 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,13 +46,11 @@ import com.tailrace.app.R
 import com.tailrace.app.domain.model.Download
 import com.tailrace.app.ui.components.AdaptiveSheet
 import com.tailrace.app.ui.components.CategoryTile
-import com.tailrace.app.ui.components.GroupedColumn
 import com.tailrace.app.ui.components.GroupedItem
 import com.tailrace.app.ui.components.bytesText
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.groupPosition
-import kotlin.math.roundToInt
 
 /**
  * The downloads waiting to start, in the order they will, to be put in another: a row is dragged
@@ -65,127 +65,114 @@ internal fun QueueSheet(queue: List<Download>, onReorder: (List<Long>) -> Unit, 
 
 @Composable
 internal fun QueueContent(queue: List<Download>, onReorder: (List<Long>) -> Unit) {
-    // Kept here while dragging; a new set of ids from outside resets order and drag state,
-    // while metadata updates (fileName, totalBytes) on the same ids stay fresh.
     val queueIds = queue.map { it.id }
     val byId = remember(queue) { queue.associateBy { it.id } }
-    var orderIds by remember(queueIds) { mutableStateOf(queueIds) }
-    val order = orderIds.mapNotNull { byId[it] }
-    var dragged by remember(queueIds) { mutableStateOf<Long?>(null) }
-    var offset by remember(queueIds) { mutableFloatStateOf(0f) }
-    val stepPx = with(LocalDensity.current) { (RowHeight + Dimens.GroupGap).toPx() }
+    // One for as long as the sheet is open: a drag that began before the queue changed goes on in it.
+    val order = remember { QueueOrder(queueIds) }
+    remember(queueIds) { order.follow(queueIds) }
+    val shown = order.ids.mapNotNull { byId[it] }
+    val list = rememberLazyListState()
+    val gapPx = with(LocalDensity.current) { Dimens.GroupGap.toPx() }
     val haptics = LocalHapticFeedback.current
     val moveUp = stringResource(R.string.queue_move_up)
     val moveDown = stringResource(R.string.queue_move_down)
+    val currentOnReorder by rememberUpdatedState(onReorder)
 
-    fun move(id: Long, by: Int, save: Boolean) {
-        val next = reorderIds(orderIds, id, by) ?: return
-        orderIds = next
-        if (save) onReorder(orderIds)
+    /** The list stays where it is scrolled to when the row at its top changes places (it would follow the row). */
+    fun changing(change: () -> Boolean): Boolean {
+        val changed = change()
+        if (changed) list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        return changed
     }
 
-    Column(
+    fun moveOne(id: Long, by: Int): Boolean {
+        if (changing { order.move(id, by) }) currentOnReorder(order.ids)
+        return true
+    }
+
+    // Only the rows on screen are made: a queue can be hundreds long.
+    LazyColumn(
+        state = list,
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.xxl)
             .testTag(QUEUE_SHEET_TAG),
-        verticalArrangement = Arrangement.spacedBy(Spacing.m),
+        contentPadding = PaddingValues(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.xxl),
+        verticalArrangement = Arrangement.spacedBy(Dimens.GroupGap),
     ) {
-        Column(Modifier.padding(start = Spacing.xs)) {
-            Text(
-                stringResource(R.string.queue_title),
-                style = MaterialTheme.typography.headlineSmallEmphasized,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                stringResource(R.string.queue_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        item(contentType = "title") {
+            Column(Modifier.padding(start = Spacing.xs, bottom = Spacing.m - Dimens.GroupGap)) {
+                Text(
+                    stringResource(R.string.queue_title),
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    stringResource(R.string.queue_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        GroupedColumn {
-            order.forEachIndexed { index, download ->
-                key(download.id) {
-                    val lifted = dragged == download.id
-                    GroupedItem(
-                        position = groupPosition(index, order.size),
-                        selected = lifted,
+        itemsIndexed(shown, key = { _, d -> d.id }, contentType = { _, _ -> "row" }) { index, download ->
+            val lifted = order.dragged == download.id
+            GroupedItem(
+                position = groupPosition(index, shown.size),
+                selected = lifted,
+                modifier = Modifier
+                    .zIndex(if (lifted) 1f else 0f)
+                    .graphicsLayer {
+                        translationY = if (lifted) order.offset else 0f
+                        shadowElevation = if (lifted) 8.dp.toPx() else 0f
+                    }
+                    .semantics(mergeDescendants = true) {
+                        customActions = listOfNotNull(
+                            CustomAccessibilityAction(moveUp) { moveOne(download.id, -1) }.takeIf { index > 0 },
+                            CustomAccessibilityAction(moveDown) { moveOne(download.id, 1) }.takeIf { index < shown.lastIndex },
+                        )
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.heightIn(min = RowHeight).padding(start = Spacing.l, end = Spacing.xs, top = Spacing.s, bottom = Spacing.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.l),
+                ) {
+                    Text(
+                        "${index + 1}",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.widthIn(min = Spacing.xl),
+                    )
+                    CategoryTile(download.category, size = Dimens.CategoryTileSmall)
+                    Column(Modifier.weight(1f)) {
+                        Text(download.fileName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        download.totalBytes?.let {
+                            Text(bytesText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Box(
                         modifier = Modifier
-                            .zIndex(if (lifted) 1f else 0f)
-                            .graphicsLayer {
-                                translationY = if (lifted) offset else 0f
-                                shadowElevation = if (lifted) 8.dp.toPx() else 0f
-                            }
-                            .semantics(mergeDescendants = true) {
-                                customActions = listOfNotNull(
-                                    CustomAccessibilityAction(moveUp) { move(download.id, -1, save = true); true }.takeIf { index > 0 },
-                                    CustomAccessibilityAction(moveDown) { move(download.id, 1, save = true); true }.takeIf { index < order.lastIndex },
+                            .size(Dimens.CategoryTile)
+                            .background(if (lifted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large)
+                            .pointerInput(download.id) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                        order.lift(download.id)
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        // As high as each row is drawn: with large text, higher than [RowHeight].
+                                        val heights = list.layoutInfo.visibleItemsInfo.associate { it.key to it.size + gapPx }
+                                        val moved = changing { order.drag(amount.y) { id -> heights[id] ?: RowHeight.toPx() } }
+                                        if (moved) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    },
+                                    onDragEnd = { order.drop()?.let(currentOnReorder) },
+                                    onDragCancel = { order.putBack() },
                                 )
                             },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            modifier = Modifier.heightIn(min = RowHeight).padding(start = Spacing.l, end = Spacing.xs, top = Spacing.s, bottom = Spacing.s),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.l),
-                        ) {
-                            Text(
-                                "${index + 1}",
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.widthIn(min = Spacing.xl),
-                            )
-                            CategoryTile(download.category, size = Dimens.CategoryTileSmall)
-                            Column(Modifier.weight(1f)) {
-                                Text(download.fileName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                download.totalBytes?.let {
-                                    Text(bytesText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(Dimens.CategoryTile)
-                                    .background(if (lifted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large)
-                                    .pointerInput(download.id) {
-                                        detectDragGestures(
-                                            onDragStart = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                                                dragged = download.id
-                                                offset = 0f
-                                            },
-                                            onDrag = { change, amount ->
-                                                change.consume()
-                                                offset += amount.y
-                                                // Past half a row: it changes places with its neighbour, and the
-                                                // offset is now from its new place.
-                                                val steps = (offset / stepPx).roundToInt()
-                                                if (steps != 0) {
-                                                    val before = orderIds.indexOf(download.id)
-                                                    move(download.id, steps, save = false)
-                                                    val moved = orderIds.indexOf(download.id) - before
-                                                    if (moved != 0) {
-                                                        offset -= moved * stepPx
-                                                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                                    }
-                                                }
-                                            },
-                                            onDragEnd = {
-                                                dragged = null
-                                                offset = 0f
-                                                onReorder(orderIds)
-                                            },
-                                            onDragCancel = {
-                                                dragged = null
-                                                offset = 0f
-                                                orderIds = queueIds
-                                            },
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(painterResource(R.drawable.ic_drag_handle), stringResource(R.string.queue_drag, download.fileName))
-                            }
-                        }
+                        Icon(painterResource(R.drawable.ic_drag_handle), stringResource(R.string.queue_drag, download.fileName))
                     }
                 }
             }
@@ -194,6 +181,77 @@ internal fun QueueContent(queue: List<Download>, onReorder: (List<Long>) -> Unit
 }
 
 private val RowHeight = 72.dp
+
+/** The order the queue shows: the saved one, or where a row being dragged has put things so far. */
+internal class QueueOrder(ids: List<Long>) {
+    var ids by mutableStateOf(ids)
+        private set
+
+    /** The row held now, and how far it is from its place, in pixels. */
+    var dragged by mutableStateOf<Long?>(null)
+        private set
+    var offset by mutableFloatStateOf(0f)
+        private set
+
+    private var before = ids
+
+    /** The queue is [now]: taken as it is, but for a drag, which keeps its order of those still there. */
+    fun follow(now: List<Long>) {
+        if (dragged == null) {
+            ids = now
+            return
+        }
+        ids = ids.filter { it in now } + now.filter { it !in ids }
+        before = now
+        if (dragged !in now) letGo()
+    }
+
+    fun lift(id: Long) {
+        before = ids
+        dragged = id
+        offset = 0f
+    }
+
+    /** The finger moved by [by]; past half of a neighbour ([heightOf] says how high each is), the two change places. */
+    fun drag(by: Float, heightOf: (Long) -> Float): Boolean {
+        val id = dragged ?: return false
+        offset += by
+        var moved = false
+        while (true) {
+            val at = ids.indexOf(id)
+            val step = if (offset > 0) 1 else -1
+            val height = heightOf(ids.getOrNull(at + step) ?: return moved)
+            if (offset * step <= height / 2) return moved
+            move(id, step)
+            offset -= step * height
+            moved = true
+        }
+    }
+
+    /** Let go: the new order to save, or null when nothing changed. */
+    fun drop(): List<Long>? {
+        if (dragged == null) return null
+        letGo()
+        return ids.takeIf { it != before }
+    }
+
+    /** The drag was taken away (a call, another finger): everything is where it was. */
+    fun putBack() {
+        if (dragged == null) return
+        letGo()
+        ids = before
+    }
+
+    private fun letGo() {
+        dragged = null
+        offset = 0f
+    }
+
+    fun move(id: Long, by: Int): Boolean {
+        ids = reorderIds(ids, id, by) ?: return false
+        return true
+    }
+}
 
 internal const val QUEUE_SHEET_TAG = "queueSheet"
 

@@ -502,4 +502,23 @@ class BrowserRelayTest {
             }
         }
     }
+
+    @Test
+    fun aServerThatNeverAnswersIsLetGoOnceThePageIsGone() {
+        java.net.ServerSocket(0).use { silent ->
+            silent.soTimeout = 5_000
+            val way = TestSocks(silent.localPort)
+            try {
+                val at = relay.open(settings.copy(port = way.port))
+                val page = connectTo(at)
+                page.send("GET http://$site/ HTTP/1.1\r\nHost: $site\r\n${signIn(at)}\r\n")
+                val server = silent.accept().apply { soTimeout = 10_000 }
+                server.head()
+                page.close()
+                assertEquals("the connection to it is closed", -1, server.getInputStream().read())
+            } finally {
+                way.close()
+            }
+        }
+    }
 }

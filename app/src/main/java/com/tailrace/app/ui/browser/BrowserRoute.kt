@@ -432,6 +432,22 @@ fun BrowserRoute(
     }
 
     /**
+     * What was to load in [from] was a file: the address box goes back to the page still shown. A tab
+     * with no page yet closes, back to the start screen (later, not from inside its own WebView's call).
+     */
+    fun backToPage(from: BrowserTab, view: WebView) {
+        val page = view.url?.takeIf { view.copyBackForwardList().size > 0 }
+        if (from.url == page) return
+        from.stayedOn(page, view.title)
+        currentPage.set(page)
+        if (page == null) {
+            scope.launch { viewModel.closeTab(from) }
+        } else if (viewModel.current.value === from) {
+            state = state.copy(url = page, loading = false)
+        }
+    }
+
+    /**
      * A file the page asked for that it can't show: to the New download sheet, whose probe finds the
      * name and size. The page it came from is the referrer; for a new window opened only for the
      * file (a download button with `target="_blank"`), that is the page that opened the window.
@@ -478,7 +494,11 @@ fun BrowserRoute(
         } else {
             scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.browser_download_unsupported)) }
         }
-        if (emptyWindow) closeEmptyWindow(from)
+        if (emptyWindow) {
+            closeEmptyWindow(from)
+        } else {
+            backToPage(from, view)
+        }
     }
 
     // One question at a time, whatever a page asks for.
@@ -592,8 +612,17 @@ fun BrowserRoute(
 
     // A hidden page stops its scripts and media; a paused app's page too.
     LifecycleResumeEffect(webView) {
-        webView?.onResume()
-        onPauseOrDispose { webView?.onPause() }
+        val view = webView
+        if (view != null) {
+            view.onResume()
+            viewModel.runTimers(view, true)
+        }
+        onPauseOrDispose {
+            if (view != null) {
+                view.onPause()
+                viewModel.runTimers(view, false)
+            }
+        }
     }
 
     /** Reads the page's videos, title and what its player shows; [then] runs once that is known (or at once with no page). */
@@ -1102,10 +1131,7 @@ fun BrowserRoute(
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                             viewModel.clearProxyAuthAttempt(view)
                             findMatch = null
-                            detector.reset()
-                            pageTab.videoTitleFound(null)
-                            pageTab.pageStarted()
-                            pageTab.addressIs(url, loaded = true)
+                            pageTab.newPage(url)
                             forgetFiles { it.tab === pageTab }
                             // A new page starts at its top, with the bars in view.
                             showNav()

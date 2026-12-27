@@ -11,6 +11,7 @@ import com.tailrace.app.engine.stream.StreamLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -310,6 +311,44 @@ class BrowserTabTest {
         advanceUntilIdle()
         assertEquals("the list's refresh too", listOf(film, film), peeked)
         assertFalse(tab.isFile("https://cdn.example.com/other"))
+        tab.close()
+    }
+
+    @Test
+    fun aNewPageForgetsTheVideosOfTheLastOne() = runTest(StandardTestDispatcher()) {
+        val tab = tabWith(CountingProber(), a)
+        advanceUntilIdle()
+        assertEquals(1, tab.videos.value.size)
+        advanceTimeBy(1_000)
+        tab.newPage("https://example.com/next")
+        assertTrue(tab.videos.value.isEmpty())
+        tab.close()
+    }
+
+    @Test
+    fun aPageWhoseTitleKeepsChangingIsNotedAFewTimesOnly() = runTest(StandardTestDispatcher()) {
+        val tab = tabWith(CountingProber())
+        assertTrue(tab.notesVisit(page, null))
+        assertTrue(tab.notesVisit(page, "Loading"))
+        assertFalse("the same again", tab.notesVisit(page, "Loading"))
+        val noted = (1..100).count { tab.notesVisit(page, "($it) Messages") }
+        assertEquals(2, noted)
+        assertTrue("another page", tab.notesVisit("https://example.com/next", "Next"))
+        tab.newPage(page)
+        assertTrue("the page loaded again", tab.notesVisit(page, "Messages"))
+        tab.close()
+    }
+
+    @Test
+    fun anAddressThatWasAFileGivesWayToThePageStillShown() = runTest(StandardTestDispatcher()) {
+        val tab = tabWith(CountingProber())
+        tab.load("https://example.com/file.zip")
+        tab.stayedOn(page, "Watch")
+        assertEquals(page, tab.url)
+        assertEquals("Watch", tab.title)
+        tab.load("https://example.com/file.zip")
+        tab.stayedOn(null, null)
+        assertEquals(null, tab.url)
         tab.close()
     }
 }

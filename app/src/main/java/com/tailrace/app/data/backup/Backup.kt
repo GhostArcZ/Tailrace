@@ -135,6 +135,7 @@ data class BackupDownload(
     val subtitlePath: String? = null,
     val webSeeds: List<BackupWebSeed> = emptyList(),
     val privateSession: String? = null,
+    val activeMs: Long? = null,
 )
 
 @Serializable
@@ -301,6 +302,7 @@ class BackupManager @Inject constructor(
         subtitleUrl, subtitleLanguage, subtitlePath,
         seeds.map { BackupWebSeed(it.fileIndex, it.url, it.addedAt) },
         privateSession,
+        activeMs,
     )
 
     private fun BackupDownload.toEntity(order: Long, folder: String): DownloadEntity {
@@ -320,6 +322,7 @@ class BackupManager @Inject constructor(
             createdAt = createdAt,
             startedAt = startedAt,
             completedAt = completedAt.takeIf { finished },
+            activeMs = if (finished) activeMs?.coerceAtLeast(0) else 0,
             folder = folder,
             finalPath = finalPath.takeIf { finished },
             hashAlgorithm = hashAlgorithm?.let { enumOr<HashAlgorithm>(it, HashAlgorithm.Default) },

@@ -1,7 +1,9 @@
 package com.tailrace.app.domain.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -122,5 +124,16 @@ class DuplicateCheckTest {
         val first = download(1, "https://a.com/get#tailrace-form=aaa", "report.pdf")
         assertNull(DuplicateCheck.find(listOf(first), "https://a.com/get#tailrace-form=bbb", "other.pdf"))
         assertEquals(DuplicateKind.SAME_LINK, DuplicateCheck.find(listOf(first), "https://a.com/get#tailrace-form=aaa", "other.pdf")?.kind)
+    }
+
+    @Test
+    fun manyLinksAreLookedUpInOneListAsOneIs() {
+        val hash = "0123456789abcdef0123456789abcdef01234567"
+        val all = listOf(download(1, "https://a.example/x.zip#top", "x.zip"), download(2, "magnet:?xt=urn:btih:$hash&dn=A", "A").copy(kind = DownloadKind.TORRENT))
+        val added = DuplicateCheck.Added(all)
+        assertTrue(added.hasLink("https://a.example/x.zip"))
+        assertFalse(added.hasLink("https://a.example/y.zip"))
+        assertTrue(added.hasTorrent(hash.uppercase()))
+        assertFalse(added.hasTorrent(hash.reversed()))
     }
 }

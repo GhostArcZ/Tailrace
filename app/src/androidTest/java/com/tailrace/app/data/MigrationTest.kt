@@ -20,6 +20,7 @@ import com.tailrace.app.data.db.MIGRATION_8_9
 import com.tailrace.app.data.db.MIGRATION_9_10
 import com.tailrace.app.data.db.MIGRATION_10_11
 import com.tailrace.app.data.db.MIGRATION_11_12
+import com.tailrace.app.data.db.MIGRATION_12_13
 import com.tailrace.app.domain.model.DownloadKind
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -82,7 +83,7 @@ class MigrationTest {
     private fun openMigrated(): AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, name)
         .addMigrations(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
+            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
         )
         .build()
 
@@ -251,6 +252,23 @@ class MigrationTest {
             assertNull(dao.get("https://example.com/")?.folder)
             dao.setFolder("https://example.com/", "News")
             assertEquals("News", dao.get("https://example.com/")?.folder)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun version12BecomesVersion13WithoutKnowingHowLongOldDownloadsRan() = runBlocking {
+        createOld(12) { db ->
+            db.execSQL(
+                "INSERT INTO downloads (url, fileName, category, status, connections, createdAt, folder, downloadedBytes, resumable, wifiOnly, " +
+                    "queueOrder, autoVerify, verifyState, browserSession, kind, speedLimit, torrentSequential, torrentFirstLast, uploadedBytes, torrentUploadLimit) " +
+                    "VALUES ('https://example.com/a.zip', 'a.zip', 'ARCHIVE', 'PAUSED', 1, 1, 'Download', 10, 1, 0, 1, 1, 'NONE', 0, 'FILE', 0, 0, 0, 0, 0)",
+            )
+        }
+        val db = openMigrated()
+        try {
+            assertNull(db.downloadDao().all().single().activeMs)
         } finally {
             db.close()
         }

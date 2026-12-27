@@ -1,5 +1,6 @@
 package com.tailrace.app.engine.stream
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -21,6 +22,8 @@ data class DashRepresentation(
     val language: String?,
     val init: StreamPart?,
     val parts: List<StreamPart>,
+    /** For sound, how likely it is the one meant to be heard: 0 the main track, 1 not said, 2 a dub, a commentary or a description. */
+    val soundRank: Int = 1,
 ) {
     val durationSec: Double get() = parts.sumOf { it.durationSec }
 }
@@ -115,10 +118,10 @@ object DashParser {
             return DashManifest(duration, emptyList(), StreamRefusal.UNSUPPORTED)
         }
         val reps = if (perPeriod.size == 1) perPeriod.single() else joinPeriods(perPeriod)
-        val joinedSubs = if (subtitlesPerPeriod.size == 1) subtitlesPerPeriod.single() else joinSubtitlePeriods(subtitlesPerPeriod)
+        val joinedSubs = if (subtitlesPerPeriod.size == 1) subtitlesPerPeriod.single() else joinSubtitlePeriods(subtitlesPerPeriod, durations)
         val manifestLink = baseUrl.substringBefore('#')
         val subtitles = joinedSubs.map { track ->
-            if (track.parts.size == 1 && track.parts.single().offset == null && track.parts.single().length == null) {
+            if (track.parts.size == 1 && track.parts.single().let { it.offset == null && it.length == null && it.skippedSec == 0.0 }) {
                 SubtitleTrack(track.label, track.language, track.parts.single().url, playlist = false)
             } else {
                 SubtitleTrack(track.label, track.language, StreamAddress.withSubtitle(manifestLink, track.id), playlist = true)
@@ -151,22 +154,32 @@ object DashParser {
         return DashSubtitleTrack(id, label, lang, parts)
     }
 
-    /** Joins WebVTT subtitle tracks across multiple periods by language or id. */
-    private fun joinSubtitlePeriods(periods: List<List<DashSubtitleTrack>>): List<DashSubtitleTrack> {
-        val byKey = LinkedHashMap<String, MutableList<DashSubtitleTrack>>()
-        for (period in periods) {
+    /**
+     * Joins WebVTT subtitle tracks across multiple periods by language or id. Their times start over
+     * with each period, which is marked as a break, and a period without the track is counted.
+     */
+    private fun joinSubtitlePeriods(periods: List<List<DashSubtitleTrack>>, durations: List<Double>): List<DashSubtitleTrack> {
+        val byKey = LinkedHashMap<String, MutableList<Pair<Int, DashSubtitleTrack>>>()
+        periods.forEachIndexed { i, period ->
             for (track in period) {
                 val key = track.language?.lowercase() ?: track.id
-                byKey.getOrPut(key) { mutableListOf() }.add(track)
+                byKey.getOrPut(key) { mutableListOf() }.add(i to track)
             }
         }
         return byKey.values.map { chain ->
-            val first = chain.first()
+            val first = chain.first().second
+            // Two alike in one period (captions beside subtitles): one of them, or their lines would double.
+            val each = chain.distinctBy { it.first }
+            var given = 0.0
             DashSubtitleTrack(
                 id = first.id,
                 label = first.label,
                 language = first.language,
-                parts = chain.flatMap { it.parts },
+                parts = each.flatMap { (i, track) ->
+                    val skipped = (durations.take(i).sum() - given).coerceAtLeast(0.0)
+                    given += track.parts.sumOf { it.durationSec }
+                    track.parts.mapIndexed { j, part -> part.copy(discontinuity = j == 0 && i > 0, skippedSec = skipped) }
+                },
             )
         }
     }
@@ -188,7 +201,7 @@ object DashParser {
                 ?: if (rep.kind == TrackKind.VIDEO) {
                     alike.minByOrNull { Math.abs((it.height ?: 0) - (rep.height ?: 0)) * 1_000_000L + Math.abs(it.bandwidth - rep.bandwidth) / 1_000 }
                 } else {
-                    alike.sortedBy { if (it.language == rep.language) 0 else 1 }.minByOrNull { Math.abs(it.bandwidth - rep.bandwidth) }
+                    alike.minWithOrNull(compareBy({ it.language != rep.language }, { Math.abs(it.soundRank - rep.soundRank) }, { Math.abs(it.bandwidth - rep.bandwidth) }))
                 }
         }
         return reference.mapNotNull { rep ->
@@ -247,7 +260,18 @@ object DashParser {
             language = set.getAttribute("lang").ifEmpty { null },
             init = init,
             parts = parts,
+            soundRank = set.soundRank(),
         )
+    }
+
+    /** See [DashRepresentation.soundRank]: from its roles, and from being a description for who can't see the picture. */
+    private fun Element.soundRank(): Int {
+        val roles = children("Role").filter { it.getAttribute("schemeIdUri") == ROLE }.map { it.getAttribute("value").lowercase() }
+        return when {
+            children("Accessibility").isNotEmpty() || roles.any { it in OTHER_SOUND } -> 2
+            "main" in roles -> 0
+            else -> 1
+        }
     }
 
     /** A `frameRate` attribute: a whole number or a fraction ("30000/1001"). */
@@ -308,8 +332,9 @@ object DashParser {
             budget.take(count)
             if (d == null) listOf(0L to periodSec) else List(count.toInt()) { i -> (i * d).toLong() to d / timescale }
         }
+        val from = base.toHttpUrlOrNull()
         val parts = entries.mapIndexedNotNull { i, (time, sec) ->
-            val url = resolve(base, expand(media, id, bandwidth, startNumber + i, time)) ?: return@mapIndexedNotNull null
+            val url = resolve(from, expand(media, id, bandwidth, startNumber + i, time)) ?: return@mapIndexedNotNull null
             StreamPart(url, sec, sequence = startNumber + i, optional = lastMayBeMissing && i == entries.lastIndex)
         }
         return init to parts
@@ -362,12 +387,15 @@ object DashParser {
         val each = lists.attr("duration").toDoubleOrNull()?.takeIf { it > 0 }?.let { it / timescale(lists) }
             // Not said: the period shared out evenly is what the size estimate can go by.
             ?: (periodSec / urls.size.coerceAtLeast(1))
-        val parts = urls.mapIndexedNotNull { i, s -> part(s, "media", "mediaRange", base, lengths?.getOrNull(i) ?: each)?.copy(sequence = i.toLong()) }
+        val from = base.toHttpUrlOrNull()
+        val parts = urls.mapIndexedNotNull { i, s -> part(s, "media", "mediaRange", base, lengths?.getOrNull(i) ?: each, from)?.copy(sequence = i.toLong()) }
         return init to parts
     }
 
-    private fun part(e: Element, urlAttr: String, rangeAttr: String, base: String, seconds: Double): StreamPart? {
-        val url = resolve(base, e.getAttribute(urlAttr).ifEmpty { null }) ?: return null
+    /** [parsedBase] is [base], read already. */
+    private fun part(e: Element, urlAttr: String, rangeAttr: String, base: String, seconds: Double, parsedBase: HttpUrl? = base.toHttpUrlOrNull()): StreamPart? {
+        val reference = e.getAttribute(urlAttr)
+        val url = (if (reference.isBlank()) base else resolve(parsedBase, reference)) ?: return null
         val range = e.getAttribute(rangeAttr).split('-')
         val start = range.getOrNull(0)?.toLongOrNull()
         val end = range.getOrNull(1)?.toLongOrNull()
@@ -376,7 +404,7 @@ object DashParser {
 
     /** `$Number%05d$`, `$Time$`, `$RepresentationID$`, `$Bandwidth$` and `$$`. */
     fun expand(template: String, id: String, bandwidth: Long, number: Long?, time: Long?): String =
-        Regex("""\$\$|\$(RepresentationID|Number|Bandwidth|Time)(%0(\d+)d)?\$""").replace(template) { m ->
+        IDENTIFIER.replace(template) { m ->
             val width = m.groupValues[3].toIntOrNull() ?: 0
             fun pad(v: Long) = v.toString().padStart(width, '0')
             when (m.groupValues[1]) {
@@ -439,8 +467,11 @@ object DashParser {
     private fun resolve(base: String?, reference: String?): String? {
         val b = base ?: return null
         if (reference.isNullOrBlank()) return b
-        return b.toHttpUrlOrNull()?.resolve(reference.trim())?.toString()
+        return resolve(b.toHttpUrlOrNull(), reference)
     }
+
+    /** For the many addresses resolved against one: it is read once. */
+    private fun resolve(base: HttpUrl?, reference: String): String? = base?.resolve(reference.trim())?.toString()
 
     private fun Element.children(name: String): List<Element> {
         val out = mutableListOf<Element>()
@@ -456,6 +487,9 @@ object DashParser {
 
     private fun Element.hasProtection(): Boolean = children("ContentProtection").isNotEmpty()
 
+    /** `$Number%05d$` and the like, in a template of addresses. */
+    private val IDENTIFIER = Regex("""\$\$|\$(RepresentationID|Number|Bandwidth|Time)(%0(\d+)d)?\$""")
+
     /** The ways a manifest lists its files. */
     private val FORMS = listOf("SegmentTemplate", "SegmentList", "SegmentBase")
 
@@ -465,6 +499,8 @@ object DashParser {
     /** A last segment that would hold no more than this part of one is often not there. */
     private const val MAYBE_MISSING = 0.5
 
+    private const val ROLE = "urn:mpeg:dash:role:2011"
+    private val OTHER_SOUND = setOf("alternate", "supplementary", "commentary", "dub", "description", "enhanced-audio-intelligibility", "emergency")
     private const val TRICK_MODE = "http://dashif.org/guidelines/trickmode"
 
     /**

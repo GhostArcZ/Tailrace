@@ -89,6 +89,9 @@ class TorrentTask(
     override var totalBytes: Long? = null
         private set
 
+    /** Not all it wants is here (or how much that is isn't known yet): it takes part in the speed limit. */
+    val wantsMore: Boolean get() = totalBytes?.let { downloadedBytes < it } ?: true
+
     @Volatile
     var uploadBytesPerSecond: Long = 0
         private set
@@ -238,6 +241,7 @@ class TorrentTask(
         var h = session.add(params)
         handle = h
         addedWith(params, d)
+        d = withItsRealHash(params, d)
         // One left from its last run (an alert that came as it stopped) isn't this run's.
         session.takeFileError(h)
         session.takeLocalSeedBans(h)
@@ -247,6 +251,8 @@ class TorrentTask(
         var firstBytes = false
         var lastResume = System.currentTimeMillis()
         var finishedAt: Long? = null
+        // Since when every file has been left out.
+        var idleSince: Long? = null
         var markedSeeding = d.status == DownloadStatus.SEEDING
         // Asked for a check: libtorrent starts it a moment later, and until it is seen to run its
         // "finished" is the one from before the check.
@@ -345,7 +351,19 @@ class TorrentTask(
                     firstBytes = true
                     onFirstBytes()
                 }
-                val doneNow = status.hasMetadata() && status.isFinished && status.totalWanted() > 0
+                // Nothing to fetch: every file asked for is empty (it is finished as it is), or none is asked for.
+                val nothingToFetch = settled && !checking && status.hasMetadata() && status.totalWanted() == 0L
+                val onlyEmptyFiles = nothingToFetch && makeEmptyFiles(d, dir)
+                val doneNow = status.hasMetadata() && (status.isFinished && status.totalWanted() > 0 || onlyEmptyFiles)
+                if (nothingToFetch && !onlyEmptyFiles) {
+                    val since = idleSince ?: System.currentTimeMillis().also { idleSince = it }
+                    // Not at once: files are often unticked and others ticked in turn.
+                    if (System.currentTimeMillis() - since >= NOTHING_WANTED_MS) {
+                        store.update(id) { if (it.status in sharingFrom) it.copy(status = DownloadStatus.PAUSED) else it }
+                    }
+                } else {
+                    idleSince = null
+                }
                 peersAcrossFinish(h, d, status, checking)
                 syncWebSeeds(h, fetchScope, run = status.hasMetadata() && !doneNow && !checking)
                 state = stateOf(h, status, d, checking = checking, checkingNow = checkingNow)
@@ -369,7 +387,7 @@ class TorrentTask(
                     // It shares from the files it wrote (a picked folder's: from its own copy in app storage).
                     val goal = if (finishAfterCheck) SeedGoal.OFF else seedGoal()
                     val ratio = status.allTimeUpload().toFloat() / status.totalWanted().coerceAtLeast(1)
-                    if (goal == SeedGoal.OFF || goal.reached(ratio) || stopSharing.get()) {
+                    if (goal == SeedGoal.OFF || onlyEmptyFiles || goal.reached(ratio) || stopSharing.get()) {
                         // A change that came in during this beat is taken up first: it may want more.
                         if (settingsDirty.get()) continue
                         finished = Finished(planFrom?.first ?: d.torrentFilePriorities)
@@ -403,6 +421,15 @@ class TorrentTask(
                 uploadBytesPerSecond = 0
             }
         }
+    }
+
+    /** Whether all files asked for are empty ones (and at least one is): they are made, if libtorrent hasn't. */
+    private suspend fun makeEmptyFiles(d: DownloadEntity, dir: File): Boolean = withContext(Dispatchers.IO) {
+        val meta = session.storedMeta(id) ?: return@withContext false
+        val wanted = meta.files.filter { d.priorityOf(it.index) != FilePriority.SKIP }
+        if (wanted.isEmpty() || wanted.any { it.sizeBytes > 0 }) return@withContext false
+        wanted.forEach { f -> File(dir, meta.onDisk(f)).run { parentFile?.mkdirs(); createNewFile() } }
+        true
     }
 
     /** Peers it dialed while it wanted something ("host" to port), newest last; a few dozen at most. */
@@ -490,6 +517,14 @@ class TorrentTask(
                 dialedPeers.add(peer)
             }
         while (dialedPeers.size > MAX_DIALED_PEERS) dialedPeers.remove(dialedPeers.first())
+    }
+
+    /** One added by an older version may have been given another hash than its magnet link's (see [TorrentSession.hashOf]). */
+    private suspend fun withItsRealHash(params: AddTorrentParams, d: DownloadEntity): DownloadEntity {
+        val hash = params.torrentInfo?.let { info -> runCatching { TorrentSession.hashOf(info) }.getOrNull() } ?: return d
+        if (hash.equals(d.torrentInfoHash, ignoreCase = true)) return d
+        session.storedMeta(id)?.takeIf { it.infoHash != hash }?.let { session.remember(id, it.copy(infoHash = hash)) }
+        return store.update(id) { it.copy(torrentInfoHash = hash) } ?: d
     }
 
     /** From the saved resume data when there is some (it holds the file list), else the magnet link. */
@@ -853,6 +888,8 @@ class TorrentTask(
         /** How long a check asked for may take to begin before "finished" is believed again. */
         private const val CHECK_START_MS = 5_000L
         private const val POLL_MS = 1_000L
+        /** How long a torrent may run with every file left out before it is paused. */
+        private const val NOTHING_WANTED_MS = 60_000L
         private const val RESUME_EVERY_MS = 60_000L
         private const val TRACKERS_EVERY_MS = 10_000L
         /** How often libtorrent's priorities are checked against the plan. */

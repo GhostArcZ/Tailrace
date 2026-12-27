@@ -318,10 +318,13 @@ class HlsLoader(private val client: OkHttpClient) {
             else -> ""
         }
 
-        /** The sound of a variant when it is a track of its own: the default rendition of its group, else the first. */
+        /**
+         * The sound of a variant when it is a track of its own: the default rendition of its group,
+         * else the first. Null also when that one is in the picture's own file (it has no address).
+         */
         fun audioUrlFor(v: HlsVariant, renditions: List<HlsRendition>): String? {
             val group = v.audioGroup ?: return null
-            val candidates = renditions.filter { it.type.equals("AUDIO", true) && it.groupId == group && it.url != null }
+            val candidates = renditions.filter { it.type.equals("AUDIO", true) && it.groupId == group }
             return (candidates.firstOrNull { it.isDefault } ?: candidates.firstOrNull())?.url
         }
 

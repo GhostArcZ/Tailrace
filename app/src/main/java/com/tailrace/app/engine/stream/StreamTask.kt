@@ -1214,18 +1214,20 @@ class StreamTask(
         val text = try {
             val pieces = if (StreamAddress.isDashSubtitle(url)) {
                 val parts = loader.dashSubtitleParts(url, download.session()) ?: return
-                fetchSubtitleParts(parts) ?: return
+                Subtitles.pieces(parts, fetchSubtitleParts(parts) ?: return)
             } else {
                 val (first, finalUrl) = fetchTextWithRetries(url, maxBytes = Subtitles.MAX_BYTES.toLong()) ?: return
                 val body = first.removePrefix("\uFEFF")
                 if (body.trimStart().startsWith("#EXTM3U")) {
                     val media = HlsParser.parse(body, finalUrl) as? HlsPlaylist.Media ?: return
-                    fetchSubtitleParts(media.parts) ?: return
+                    // Subtitles packed in an MP4 have an init part, and can't be made a text file.
+                    if (media.init != null) return
+                    Subtitles.pieces(media.parts, fetchSubtitleParts(media.parts) ?: return)
                 } else {
-                    listOf(first)
+                    listOf(Subtitles.Piece(first))
                 }
             }
-            Subtitles.join(pieces)
+            Subtitles.join(pieces) ?: return
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

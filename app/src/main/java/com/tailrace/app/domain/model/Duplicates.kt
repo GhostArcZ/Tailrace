@@ -53,6 +53,16 @@ object DuplicateCheck {
 
     private fun placeOf(url: String): String? = url.toHttpUrlOrNull()?.let { "${it.host}${it.encodedPath}" }
 
+    /** The links and torrents among [downloads], made ready once to look many up in. */
+    class Added(downloads: List<Download>) {
+        private val links = downloads.mapNotNullTo(HashSet()) { linkKey(it.url) }
+        private val torrents = downloads.filter { it.isTorrent }.mapNotNullTo(HashSet()) { (it.torrent?.infoHash ?: MagnetLinks.infoHash(it.url))?.lowercase() }
+
+        fun hasLink(url: String): Boolean = linkKey(url)?.let { it in links } == true
+
+        fun hasTorrent(infoHash: String): Boolean = infoHash.lowercase() in torrents
+    }
+
     /** Whether one of [downloads] is the torrent [infoHash] names: added twice, the two would fight over its files. */
     fun hasTorrent(downloads: List<Download>, infoHash: String): Boolean = downloads.any { d ->
         d.isTorrent && (d.torrent?.infoHash ?: MagnetLinks.infoHash(d.url)).equals(infoHash, ignoreCase = true)

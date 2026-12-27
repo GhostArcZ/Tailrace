@@ -117,9 +117,12 @@ class MainActivity : ComponentActivity() {
      * from its icon brings the task back and hands that old intent over again, and a magnet link
      * or a shared link added days ago would open its sheet once more. So the last one handled is
      * kept, with its task: the same link opened again later comes in a new task, or as a new intent.
+     * An app that opens this screen in its own task has it on top of its own ones, in the same task
+     * each time: there it is always a new request.
      */
     private fun firstTimeInThisTask(intent: Intent): Boolean {
         if (intent.action == Intent.ACTION_MAIN && intent.data == null && intent.text() == null && intent.downloadId() == null) return true
+        if (!isTaskRoot) return true
         // What it carries, not its flags: the system adds some when it brings the task back.
         // Only the extras used here are read: another app's may be of a class this one doesn't have.
         val extras = listOf(intent.text(), intent.downloadId())

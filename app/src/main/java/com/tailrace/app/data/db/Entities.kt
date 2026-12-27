@@ -95,6 +95,11 @@ data class DownloadEntity(
     @ColumnInfo(defaultValue = "0") val torrentUploadLimit: Long = 0,
     /** With [browserSession]: started in a private tab, whose cookies are kept apart: which session of private tabs that was. */
     val privateSession: String? = null,
+    /**
+     * How long it has run in all, in milliseconds, without the time it was paused or waited; null for one
+     * from before this was counted.
+     */
+    val activeMs: Long? = 0,
 ) {
     /** [torrentFilePriorities] with [changes] (file index to priority) applied. */
     fun withPriorities(changes: Map<Int, FilePriority>): DownloadEntity {

@@ -25,6 +25,9 @@ class ProxyTester @Inject constructor(
             .proxyAuthenticator(ProxyRouting.proxyAuthenticator { settings })
             .connectTimeout(TIMEOUT_S, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_S, TimeUnit.SECONDS)
+            // One address after the other, on this thread: OkHttp would otherwise connect on threads of its
+            // own, where the sign-in as typed (see below) isn't known.
+            .fastFallback(false)
             .callTimeout(TIMEOUT_S * 2, TimeUnit.SECONDS)
             .build()
         val started = System.nanoTime()

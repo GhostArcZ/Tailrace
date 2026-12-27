@@ -126,6 +126,8 @@ fun NewDownloadSheet(
     browserSession: BrowserSession? = null,
     /** The link was asked to be downloaded already (the copied link's button): starts by itself once it is checked. */
     startWhenReady: Boolean = false,
+    /** Another number each time the sheet is asked for. */
+    asked: Int = 0,
     onDismiss: () -> Unit,
     onStarted: (Long) -> Unit,
     /** The user chose to look at the download this one would repeat. */
@@ -184,7 +186,8 @@ fun NewDownloadSheet(
     // not when the activity is recreated (rotation, folding, font size): the ViewModel still
     // knows this opening by its id and keeps the form. After the process was killed it doesn't,
     // and starts fresh with the settings' defaults.
-    val opening = rememberSaveable { UUID.randomUUID().toString() }
+    // Asked for again ([asked]) while it is open, with the same link too, it starts afresh.
+    val opening = rememberSaveable(asked) { UUID.randomUUID().toString() }
     val activity = androidx.activity.compose.LocalActivity.current
     androidx.compose.runtime.DisposableEffect(viewModel) {
         onDispose { if (activity?.isChangingConfigurations != true) viewModel.close() }
@@ -209,8 +212,8 @@ fun NewDownloadSheet(
                 is NewDownloadEffect.ShowExisting -> onShowExisting(effect.id)
                 is NewDownloadEffect.OpenFile -> {
                     val file = effect.download
-                    // Moved or deleted since, or no app for it: its details say more.
-                    if (FileActions.open(context, file.fileLocation, file.fileName, file.mimeType) != FileActions.Result.DONE) onShowExisting(file.id)
+                    // Moved or deleted since, no app for it, or an app itself (see FileActionsUi): its details say more.
+                    if (FileActions.isApk(file.fileName, file.mimeType) || FileActions.open(context, file.fileLocation, file.fileName, file.mimeType) != FileActions.Result.DONE) onShowExisting(file.id)
                 }
                 is NewDownloadEffect.SeveralLinks -> onSeveralLinks(effect.links, effect.session)
                 is NewDownloadEffect.Torrent -> onTorrent(effect.link)
@@ -423,6 +426,10 @@ fun NewDownloadContent(
                     null
                 },
             )
+            // The server may only have been busy, or the phone without a network for a moment.
+            AnimatedVisibility(visible = state.canRetry) {
+                androidx.compose.material3.FilledTonalButton(onClick = { onEvent(NewDownloadEvent.Retry) }) { Text(stringResource(R.string.action_retry)) }
+            }
             // Paste a copied link, or start from a .torrent file instead of a link.
             AnimatedVisibility(visible = state.link.isEmpty()) {
                 androidx.compose.foundation.layout.FlowRow(

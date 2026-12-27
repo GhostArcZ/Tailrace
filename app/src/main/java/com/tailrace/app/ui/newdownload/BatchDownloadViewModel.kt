@@ -19,6 +19,10 @@ import com.tailrace.app.engine.stream.StreamQuality
 import com.tailrace.app.engine.torrent.TorrentLinks
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -143,6 +147,7 @@ class BatchDownloadViewModel @Inject constructor(
         // A batch that was still starting when its sheet closed isn't this one's.
         while (effectChannel.tryReceive().isSuccess) { }
         session = browserSession
+        added = null
         stopChecks()
         val settings = settingsRepository.settings.first()
         _state.value = BatchUiState(
@@ -168,6 +173,7 @@ class BatchDownloadViewModel @Inject constructor(
     fun recheckFailed() {
         val urls = _state.value.items.filter { it.failed }.map { it.url }
         if (urls.isEmpty()) return
+        added = null
         urls.forEach { url -> update(url) { it.copy(probe = ProbeState.Probing) } }
         checks += viewModelScope.launch {
             val slots = Semaphore(PARALLEL_CHECKS)
@@ -182,10 +188,20 @@ class BatchDownloadViewModel @Inject constructor(
         }
     }
 
-    /** Whether it is one of the downloads now (others of the batch may have started since it opened). */
-    private suspend fun isAdded(url: String, probe: ProbeState): Boolean {
-        val existing = repository.downloads.first()
-        return if (probe is ProbeState.Torrent) DuplicateCheck.hasTorrent(existing, probe.infoHash) else DuplicateCheck.find(existing, url, "") != null
+    /** The downloads there are, ready to look links up in, and when they were read. */
+    private var added: Pair<DuplicateCheck.Added, Long>? = null
+    private val addedMutex = Mutex()
+
+    /**
+     * Whether it is one of the downloads. A hundred links beside a thousand downloads are looked up in
+     * one list made ready off the main thread, and made anew only when it is a little old ([fresh]: now).
+     */
+    private suspend fun isAdded(url: String, probe: ProbeState, fresh: Boolean = false): Boolean {
+        val here = addedMutex.withLock {
+            added?.takeIf { !fresh && System.nanoTime() - it.second < ADDED_FOR_NS }?.first
+                ?: withContext(Dispatchers.Default) { DuplicateCheck.Added(repository.downloads.first()) }.also { added = it to System.nanoTime() }
+        }
+        return if (probe is ProbeState.Torrent) here.hasTorrent(probe.infoHash) else here.hasLink(url)
     }
 
     private fun BatchItem.checkedAs(probe: ProbeState, batch: BatchUiState): BatchItem {
@@ -263,7 +279,7 @@ class BatchDownloadViewModel @Inject constructor(
                 val torrent = item.probe as? ProbeState.Torrent
                 try {
                     // Added in some other way since it was checked: twice, the two would fight over its files.
-                    if (torrent != null && isAdded(item.url, torrent)) {
+                    if (torrent != null && isAdded(item.url, torrent, fresh = true)) {
                         added += item.url
                         continue
                     }
@@ -318,5 +334,6 @@ class BatchDownloadViewModel @Inject constructor(
     private companion object {
         const val TAG = "Tailrace"
         const val PARALLEL_CHECKS = 4
+        const val ADDED_FOR_NS = 5_000_000_000L
     }
 }

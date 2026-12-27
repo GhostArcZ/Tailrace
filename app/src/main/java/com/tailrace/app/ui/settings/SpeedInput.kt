@@ -11,7 +11,7 @@ object SpeedInput {
      * a point, and a leading zero is dropped ("05" is "5") so the default 0 can be typed over.
      */
     fun accept(typed: String): String? {
-        val text = typed.replace(',', '.')
+        val text = plain(typed)
         if (text.any { !it.isDigit() && it != '.' } || text.count { it == '.' } > 1) return null
         val whole = text.substringBefore('.')
         val fraction = if ('.' in text) text.substringAfter('.') else null
@@ -23,7 +23,19 @@ object SpeedInput {
     }
 
     /** The number a text stands for: nothing or a lone point is 0, which means no limit. */
-    fun value(text: String): Double = text.toDoubleOrNull() ?: 0.0
+    fun value(text: String): Double = plain(text).toDoubleOrNull() ?: 0.0
+
+    /** With the digits 0 to 9 and a point, whatever digits and decimal sign the keyboard has (Arabic, Hindi, …). */
+    private fun plain(text: String): String = buildString {
+        for (c in text) {
+            val digit = Character.digit(c, 10)
+            when {
+                digit >= 0 -> append('0' + digit)
+                c == ',' || c == ARABIC_POINT -> append('.')
+                else -> append(c)
+            }
+        }
+    }
 
     /** A saved number as the field shows it: "2", "2.5", never "2.0". */
     fun text(value: Double): String {
@@ -42,6 +54,7 @@ object SpeedInput {
     }
 
     private const val MAX_DECIMALS = 2
+    private const val ARABIC_POINT = '\u066B'
 }
 
 /**
