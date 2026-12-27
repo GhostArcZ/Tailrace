@@ -169,6 +169,8 @@ from the background.
 | `TransferJobService`, a user-initiated data transfer job | Android 14 and later, when the service can't be used |
 | `TransferWorker`, a WorkManager foreground worker | Android 8 to 13, and whenever neither of the others can start |
 
+- When the system stops the app with downloads under way, it starts the service again with the same intent,
+  and they go on. After the user stops the app, they go on when it is opened.
 - Android 15 limits `dataSync` services to six hours a day. When that runs out, or after a restart, the
   service is refused and the job or worker takes over.
 - WorkManager's job ids are confined to 10,000–20,000, so they can't collide with the transfer jobs.
@@ -261,7 +263,8 @@ resets the pieces when it does, so building on what it reports would bring back 
 **Files that are already there.** libtorrent takes any file under a torrent's name for its own and writes
 over it. So a new torrent that would meet some gets a folder of its own, unless the user chooses "Use the
 existing files"; those stay when the download is cancelled. A magnet link's name is known only once
-its file list arrives, so until then it writes nothing.
+its file list arrives, so until then it writes nothing. Android leaves other apps' files out of a folder's
+list, so the torrent's own paths are asked for one by one; files it may not open aren't offered for use.
 
 **Web links.** A torrent's files can also come from ordinary web servers. libtorrent stays the only
 scheduler: `LocalWebServer` listens on the phone's loopback address and is given to libtorrent as a

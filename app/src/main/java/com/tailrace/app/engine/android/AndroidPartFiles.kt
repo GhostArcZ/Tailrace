@@ -34,8 +34,9 @@ import com.tailrace.app.engine.PartHandle
 import com.tailrace.app.engine.Published
 import com.tailrace.app.engine.NameTakenException
 import com.tailrace.app.engine.Publishing
-import com.tailrace.app.engine.holdsFiles
 import com.tailrace.app.engine.TransferException
+import com.tailrace.app.engine.canGoOnFrom
+import com.tailrace.app.engine.meetsFiles
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileDescriptor
@@ -283,9 +284,9 @@ class AndroidPartFiles @Inject constructor(
             fileDir(download.folder).let { if (sub == null) it else File(it, sub) }
         }
 
-    override suspend fun torrentWouldMeet(download: DownloadEntity, root: String): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun torrentWouldMeet(download: DownloadEntity, root: String, paths: List<String>): Boolean = withContext(Dispatchers.IO) {
         val dir = plannedTorrentDir(download)
-        !isTorrentScratch(dir) && holdsFiles(File(dir, root))
+        !isTorrentScratch(dir) && meetsFiles(dir, root, paths) && canGoOnFrom(dir, paths)
     }
 
     override fun lostFolderAccess(download: DownloadEntity): Boolean {

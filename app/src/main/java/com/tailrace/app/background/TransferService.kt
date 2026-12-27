@@ -80,7 +80,10 @@ class TransferService : Service() {
                 job.start()
             }
         }
-        return START_NOT_STICKY
+        // Stopped by the system with downloads under way (short of memory), it is started again with
+        // the same intent and goes on; not after the user stops the app. One allowed no foreground
+        // then hands over to a job or worker, above.
+        return START_REDELIVER_INTENT
     }
 
     /**

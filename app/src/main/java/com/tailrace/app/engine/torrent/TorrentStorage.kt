@@ -81,7 +81,7 @@ internal class TorrentStorage(
             session.noteExisting(id, meta.files.map(meta::onDisk).filter { File(dir, it).isFile })
             return@withContext dir
         }
-        files.torrentDirOfItsOwn(dir, meta.root)
+        files.torrentDirOfItsOwn(dir, meta.root, meta.files.map(meta::onDisk))
     }
 
     /**

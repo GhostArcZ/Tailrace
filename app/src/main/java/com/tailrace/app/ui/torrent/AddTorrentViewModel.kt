@@ -318,6 +318,7 @@ class AddTorrentViewModel @Inject constructor(
                         status = DownloadStatus.QUEUED, kind = DownloadKind.TORRENT,
                     ),
                     meta.root,
+                    meta.files.map(meta::onDisk),
                 )
             }.getOrDefault(false)
             _state.update {
