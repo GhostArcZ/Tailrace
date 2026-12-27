@@ -44,20 +44,20 @@ class FileTileTest {
     /** Beside the list, Details goes from one download to the next: the tile must not keep the first one's picture. */
     @Test
     fun anotherFileGetsItsOwnPicture() {
-        var file by mutableStateOf(thumbnailOf("/a.jpg", FileCategory.IMAGE, 1))
+        var file by mutableStateOf(thumbnailOf(1, "/a.jpg", FileCategory.IMAGE, 1))
         compose.setContent {
             TailraceTheme { CompositionLocalProvider(LocalThumbnails provides thumbnails) { FileTile(FileCategory.IMAGE, file) } }
         }
         compose.waitForIdle()
-        file = thumbnailOf("/b.jpg", FileCategory.IMAGE, 1)
+        file = thumbnailOf(1, "/b.jpg", FileCategory.IMAGE, 1)
         compose.waitForIdle()
         assertEquals(listOf("/a.jpg", "/b.jpg"), asked)
     }
 
     @Test
     fun onlyPhotosAndVideosThatAreThere() {
-        assertNotNull(thumbnailOf("/a.mp4", FileCategory.VIDEO, 1))
-        assertNull(thumbnailOf("/a.pdf", FileCategory.DOCUMENT, 1))
-        assertNull(thumbnailOf(null, FileCategory.IMAGE, 1))
+        assertNotNull(thumbnailOf(1, "/a.mp4", FileCategory.VIDEO, 1))
+        assertNull(thumbnailOf(1, "/a.pdf", FileCategory.DOCUMENT, 1))
+        assertNull(thumbnailOf(1, null, FileCategory.IMAGE, 1))
     }
 }

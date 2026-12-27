@@ -21,6 +21,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE deletedAt IS NULL")
     suspend fun all(): List<DownloadEntity>
 
+    @Query("SELECT id FROM downloads")
+    fun observeIds(): Flow<List<Long>>
+
     /** Distinct destination folders across all rows (including soft-deleted ones in undo window). */
     @Query("SELECT DISTINCT folder FROM downloads")
     suspend fun allFolders(): List<String>

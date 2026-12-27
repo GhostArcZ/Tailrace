@@ -7,7 +7,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.Point
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
+import android.net.Uri
 import androidx.core.net.toUri
 import android.os.Build
 import android.os.CancellationSignal
@@ -38,8 +40,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
 
-/** A finished file to show a picture of. [bytes] tells a file from another saved later under the same name. */
-data class ThumbnailOf(val location: String, val category: FileCategory, val bytes: Long)
+/** A download's finished file to show a picture of. [bytes] tells it from another saved later under the same name. */
+data class ThumbnailOf(val downloadId: Long, val location: String, val category: FileCategory, val bytes: Long) {
+    /** Where it is, when [location] is no document's. */
+    internal fun path(): File = File(if (location.startsWith("file:")) location.toUri().path.orEmpty() else location)
+}
 
 /** Makes the small pictures of finished photos and videos. */
 interface Thumbnails {
@@ -50,16 +55,15 @@ interface Thumbnails {
     suspend fun load(context: Context, file: ThumbnailOf, px: Int): ImageBitmap?
 }
 
-val LocalThumbnails = staticCompositionLocalOf<Thumbnails> { SystemThumbnails }
+val LocalThumbnails = staticCompositionLocalOf<Thumbnails> { systemThumbnails }
+
+private val systemThumbnails = SystemThumbnails()
 
 /**
- * Asks Android for them. For what is in the phone's own storage, that makes the picture outside
- * this app, where a file made to harm whatever opens it can't reach the app, and keeps it for next
- * time. A few stay in memory for scrolling back and forth, two are made at once.
+ * Asks Android for them, two at once. Each is made once and kept on the phone ([KeptThumbnails]); a
+ * few also stay in memory for scrolling back and forth.
  */
-private object SystemThumbnails : Thumbnails {
-    private const val KEEP_BYTES = 8 * 1024 * 1024
-    private const val REMEMBER_FAILED = 200
+internal class SystemThumbnails : Thumbnails {
     private val made = object : LruCache<ThumbnailOf, ImageBitmap>(KEEP_BYTES) {
         override fun sizeOf(key: ThumbnailOf, value: ImageBitmap) = value.width * value.height * 4
     }
@@ -73,13 +77,19 @@ private object SystemThumbnails : Thumbnails {
     override suspend fun load(context: Context, file: ThumbnailOf, px: Int): ImageBitmap? {
         made.get(file)?.let { return it }
         if (failed.get(file) != null) return null
+        val kept = KeptThumbnails(context)
+        // Not in line behind the ones still to be made, which take far longer.
+        withContext(Dispatchers.IO) { kept.read(file, px)?.asImageBitmap() }?.let {
+            made.put(file, it)
+            return it
+        }
         return withContext(dispatcher) {
             val picture = try {
-                suspendCancellableCoroutine<ImageBitmap?> { waiting ->
+                suspendCancellableCoroutine<Bitmap?> { waiting ->
                     // Its row scrolled away: the work for it stops too.
                     val signal = CancellationSignal()
                     waiting.invokeOnCancellation { signal.cancel() }
-                    waiting.resume(make(context.contentResolver, file, px, signal)?.let { ThumbnailUtils.extractThumbnail(it, px, px) }?.asImageBitmap())
+                    waiting.resume(make(context.contentResolver, file, px, signal)?.let { ThumbnailUtils.extractThumbnail(it, px, px) })
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -88,8 +98,13 @@ private object SystemThumbnails : Thumbnails {
                 ensureActive()
                 null
             }
-            if (picture != null) made.put(file, picture) else failed.put(file, true)
-            picture
+            if (picture == null) {
+                failed.put(file, true)
+                return@withContext null
+            }
+            // Without space for it, it is made again next time.
+            runCatching { kept.write(file, px, picture) }
+            picture.asImageBitmap().also { made.put(file, it) }
         }
     }
 
@@ -98,13 +113,18 @@ private object SystemThumbnails : Thumbnails {
         val video = file.category == FileCategory.VIDEO
         if (location.startsWith("content:")) {
             val uri = location.toUri()
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                resolver.loadThumbnail(uri, Size(px, px), signal)
-            } else {
-                DocumentsContract.getDocumentThumbnail(resolver, uri, Point(px, px), signal)
-            }
+            val picture = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    resolver.loadThumbnail(uri, Size(px, px), signal)
+                } else {
+                    DocumentsContract.getDocumentThumbnail(resolver, uri, Point(px, px), signal)
+                }
+            }.getOrNull()
+            signal.throwIfCanceled()
+            // Android's own folders, those picked for downloads among them, have pictures of photos only.
+            return if (picture == null && video) frame(resolver, uri, px) else picture
         }
-        val path = File(if (location.startsWith("file:")) location.toUri().path.orEmpty() else location)
+        val path = file.path()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return fromFile(path, video, px, signal)
         @Suppress("DEPRECATION")
         return if (video) ThumbnailUtils.createVideoThumbnail(path.path, MediaStore.Video.Thumbnails.MINI_KIND) else smallImage(path, px)
@@ -113,6 +133,23 @@ private object SystemThumbnails : Thumbnails {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun fromFile(file: File, video: Boolean, px: Int, signal: CancellationSignal): Bitmap =
         if (video) ThumbnailUtils.createVideoThumbnail(file, Size(px, px), signal) else ThumbnailUtils.createImageThumbnail(file, Size(px, px), signal)
+
+    /** A frame from the middle of a video that can only be read through Android, as [ThumbnailUtils] takes it from a file. */
+    private fun frame(resolver: ContentResolver, video: Uri, px: Int): Bitmap? = resolver.openFileDescriptor(video, "r")?.use { opened ->
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(opened.fileDescriptor)
+            val middleUs = (reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0) * 1000 / 2
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                // It fits the frame into this: twice the size leaves enough of a wide one's height.
+                reader.getScaledFrameAtTime(middleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px * 2, px * 2)
+            } else {
+                reader.getFrameAtTime(middleUs)
+            }
+        } finally {
+            reader.release()
+        }
+    }
 
     /** Android 8 and 9: the photo read at a fraction of its size, turned the way it was taken. */
     private fun smallImage(file: File, px: Int): Bitmap? {
@@ -131,13 +168,18 @@ private object SystemThumbnails : Thumbnails {
         }
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(turn) }, true)
     }
+
+    private companion object {
+        const val KEEP_BYTES = 8 * 1024 * 1024
+        const val REMEMBER_FAILED = 200
+    }
 }
 
 /** The file [this] left behind, when it is a photo or a video that is all there. */
-fun Download.thumbnail(): ThumbnailOf? = if (status.isFinished || isFinishedTorrent) thumbnailOf(fileLocation, category, totalBytes ?: downloadedBytes) else null
+fun Download.thumbnail(): ThumbnailOf? = if (status.isFinished || isFinishedTorrent) thumbnailOf(id, fileLocation, category, totalBytes ?: downloadedBytes) else null
 
-fun thumbnailOf(location: String?, category: FileCategory, bytes: Long): ThumbnailOf? =
-    location?.takeIf { category == FileCategory.VIDEO || category == FileCategory.IMAGE }?.let { ThumbnailOf(it, category, bytes) }
+fun thumbnailOf(downloadId: Long, location: String?, category: FileCategory, bytes: Long): ThumbnailOf? =
+    location?.takeIf { category == FileCategory.VIDEO || category == FileCategory.IMAGE }?.let { ThumbnailOf(downloadId, it, category, bytes) }
 
 /** The file's own picture for a photo or a video, its category's tile for anything else and until there is one. */
 @Composable
