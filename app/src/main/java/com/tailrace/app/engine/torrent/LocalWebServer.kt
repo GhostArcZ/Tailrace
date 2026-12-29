@@ -1,5 +1,6 @@
 package com.tailrace.app.engine.torrent
 
+import com.tailrace.app.data.network.Newcomers
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -42,8 +43,8 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "local-web").apply { isDaemon = true } }
     private var socket: ServerSocket? = null
 
-    /** Connections that haven't asked for a route yet, oldest first: anything on the phone can open one, and each holds a thread. */
-    private val strangers = LinkedHashSet<Socket>()
+    /** Connections that haven't asked for a route yet. */
+    private val strangers = Newcomers(MAX_STRANGERS)
 
     @Volatile
     var port: Int = 0
@@ -63,11 +64,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
                 } catch (e: IOException) {
                     break
                 }
-                val oldest = synchronized(strangers) {
-                    strangers += client
-                    if (strangers.size > MAX_STRANGERS) strangers.first().also { strangers -= it } else null
-                }
-                runCatching { oldest?.close() }
+                strangers.add(client)
                 pool.execute { serve(client) }
             }
         }
@@ -104,7 +101,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
                     val head = readHead(input) ?: break
                     val outcome = answer(head, out) { route ->
                         if (counted == null) {
-                            synchronized(strangers) { strangers -= client }
+                            strangers.remove(client)
                             client.soTimeout = IDLE_MS
                             counted = route
                             route.connections.incrementAndGet()
@@ -119,7 +116,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             // This request's own trouble, never the app's: libtorrent sees it closed and asks again.
             android.util.Log.w("LocalWebServer", "request failed", e)
         } finally {
-            synchronized(strangers) { strangers -= client }
+            strangers.remove(client)
             counted?.connections?.decrementAndGet()
         }
     }

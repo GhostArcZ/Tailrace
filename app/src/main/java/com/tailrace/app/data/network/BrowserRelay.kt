@@ -75,6 +75,9 @@ class BrowserRelay internal constructor(
     private val handshaking: MutableSet<SocketChannel> = ConcurrentHashMap.newKeySet()
     private val pump = NioTunnelPump()
 
+    /** Connections that haven't signed in: more of them than threads would leave the Browser's own waiting behind. */
+    private val newcomers = Newcomers(MAX_NEWCOMERS)
+
     private val threadSeq = AtomicInteger()
     /**
      * Each connection waiting for its request (the WebView opens some ahead of time) or for an
@@ -174,6 +177,7 @@ class BrowserRelay internal constructor(
                 break
             }
             handshaking.add(client)
+            newcomers.add(client)
             try {
                 handshakes.execute {
                     var handedOff = false
@@ -182,11 +186,13 @@ class BrowserRelay internal constructor(
                     } catch (_: Throwable) {
                         // Connection dropped or malformed.
                     } finally {
+                        newcomers.remove(client)
                         handshaking.remove(client)
                         if (!handedOff) runCatching { client.close() }
                     }
                 }
             } catch (_: RejectedExecutionException) {
+                newcomers.remove(client)
                 runCatching { reply(client, "503 Service Unavailable", close = true) }
                 endChannel(client)
             }
@@ -225,6 +231,7 @@ class BrowserRelay internal constructor(
                 continue
             }
 
+            newcomers.remove(client)
             client.socket().soTimeout = 0
             return if (method.equals("CONNECT", ignoreCase = true)) {
                 tunnel(client, target, head.leftover)
@@ -297,7 +304,8 @@ class BrowserRelay internal constructor(
                 return refuse(client, "502 Bad Gateway")
             }
             val code = resp.lines.first().split(' ').getOrNull(1)?.toIntOrNull()
-            if (code != 200) {
+            // Any 2xx is a yes (RFC 9110 §9.3.6).
+            if (code == null || code !in 200..299) {
                 endChannel(remote)
                 val status = when (code) {
                     403 -> "403 Forbidden"
@@ -493,6 +501,9 @@ class BrowserRelay internal constructor(
         /** How often it is looked whether the page still waits for a server that hasn't answered. */
         const val CLIENT_CHECK_MS = 1_000
         const val MAX_HANDSHAKES = 64
+
+        /** More than the WebView keeps open to a proxy (32), and well under [MAX_HANDSHAKES]. */
+        const val MAX_NEWCOMERS = 40
         const val QUEUED_HANDSHAKES = 128
 
         /** How long a connection may sit before its request (the WebView opens some ahead of time). */
