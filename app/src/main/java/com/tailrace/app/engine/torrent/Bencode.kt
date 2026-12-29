@@ -73,8 +73,22 @@ object Bencode {
         return a.size - b.size
     }
 
+    /** Lists and dictionaries within each other: libtorrent reads no torrent deeper than 100. More would run out of stack. */
+    private const val MAX_DEPTH = 200
+
     private class Reader(val bytes: ByteArray) {
         var pos = 0
+        private var depth = 0
+
+        private fun enter() {
+            pos++
+            if (++depth > MAX_DEPTH) throw FormatException("nested too deeply")
+        }
+
+        private fun leave() {
+            pos++
+            depth--
+        }
 
         fun peek(): Int = if (pos < bytes.size) bytes[pos].toInt() and 0xff else throw FormatException("unexpected end")
 
@@ -84,17 +98,17 @@ object Bencode {
                 String(bytes, pos + 1, end - pos - 1, Charsets.US_ASCII).toLongOrNull()?.also { pos = end + 1 } ?: throw FormatException("bad integer")
             }
             'l'.code -> {
-                pos++
+                enter()
                 val list = ArrayList<Any>()
                 while (peek() != 'e'.code) list += value()
-                pos++
+                leave()
                 list
             }
             'd'.code -> {
-                pos++
+                enter()
                 val map = LinkedHashMap<String, Any>()
                 while (peek() != 'e'.code) map[String(string(), Charsets.ISO_8859_1)] = value()
-                pos++
+                leave()
                 map
             }
             in '0'.code..'9'.code -> string()
@@ -199,14 +213,15 @@ internal object PieceLayers {
         val hashes = tree["hashes"] as? ByteArray ?: return null
         if (hashes.isEmpty() || hashes.size % HASH != 0) return null
         val total = 2 * leaves - 1
-        val known = arrayOfNulls<ByteArray>(total)
         val mask = tree["mask"] as? ByteArray
+        // Checked before anything as big as the file says it is gets made.
+        val fits = if (mask == null || mask.isEmpty()) hashes.size / HASH == total else mask.size == (total + 7) / 8
+        if (!fits) return null
+        val known = arrayOfNulls<ByteArray>(total)
         if (mask == null || mask.isEmpty()) {
             // No mask: the whole tree, every node in order.
-            if (hashes.size / HASH != total) return null
             for (i in 0 until total) known[i] = hashes.copyOfRange(i * HASH, (i + 1) * HASH)
         } else {
-            if (mask.size != (total + 7) / 8) return null
             var n = 0
             for (i in 0 until total) {
                 if ((mask[i / 8].toInt() shr (7 - i % 8)) and 1 == 0) continue

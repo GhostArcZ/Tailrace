@@ -4,6 +4,7 @@ import com.tailrace.app.engine.DownloadEngine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class BencodeTest {
@@ -76,6 +77,24 @@ class BencodeTest {
         expected.forEach { (root, hashes) -> assertArrayEquals(hashes as ByteArray, layers[root] as ByteArray) }
         // The info dictionary byte for byte: the same info-hashes (v1 and v2).
         assertArrayEquals(Bencode.rawValues(javaClass.getResourceAsStream("/torrent/hybrid.torrent")!!.readBytes())["info"], Bencode.rawValues(written)["info"])
+    }
+
+    /** Read by a function that calls itself: a file of nothing but "l" would run it out of stack. */
+    @Test
+    fun aFileNestedWithoutEndIsRefused() {
+        val deep = "l".repeat(1_000_000).toByteArray()
+        assertThrows(Bencode.FormatException::class.java) { Bencode.decode(deep) }
+        assertThrows(Bencode.FormatException::class.java) { Bencode.rawValues("d1:a".toByteArray() + deep) }
+        Bencode.decode(("l".repeat(100) + "e".repeat(100)).toByteArray())
+        // Side by side is no nesting.
+        Bencode.decode(("l" + "le".repeat(1_000) + "e").toByteArray())
+    }
+
+    @Test
+    fun aTreeSmallerThanItsFileIsRefusedBeforeItIsRead() {
+        val tree = mapOf("hashes" to ByteArray(32), "mask" to ByteArray(1))
+        assertNull(PieceLayers.layerOf(tree, leaves = 1 shl 29, blocksPerPiece = 4, pieces = 1, root = ByteArray(32)))
+        assertNull(PieceLayers.layerOf(tree - "mask", leaves = 1 shl 29, blocksPerPiece = 4, pieces = 1, root = ByteArray(32)))
     }
 
     @Test
