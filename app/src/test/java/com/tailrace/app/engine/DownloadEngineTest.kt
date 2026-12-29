@@ -255,6 +255,24 @@ class DownloadEngineTest {
     }
 
     @Test
+    fun theClockStopsWithNothingToDoAndStartsAgainForADownload() = runBlocking<Unit> {
+        server.dispatcher = FileServer(ByteArray(400_000), throttleBytes = 20_000)
+        val beats = java.util.concurrent.atomic.AtomicInteger()
+        scope.launch { engine.ticks.collect { beats.incrementAndGet() } }
+        engine.start()
+        delay(6_500)
+        val whenIdle = beats.get()
+        assertTrue("it began: $whenIdle", whenIdle in 1..6)
+        delay(2_500)
+        assertEquals("still beating with nothing to do", whenIdle, beats.get())
+
+        val id = engine.enqueue(entity("a.bin").copy(connections = 1))
+
+        withTimeout(TIMEOUT_MS) { engine.live.first { (it[id]?.downloadedBytes ?: 0) > 0 } }
+        assertTrue(beats.get() > whenIdle)
+    }
+
+    @Test
     fun aLiveStreamFailsWithAReasonAndAFileDownloadIsUnaffected() = runBlocking<Unit> {
         val hls = com.tailrace.app.engine.stream.HlsServer()
         hls.put("/live.m3u8", "#EXTM3U\n#EXTINF:4,\na.ts\n")

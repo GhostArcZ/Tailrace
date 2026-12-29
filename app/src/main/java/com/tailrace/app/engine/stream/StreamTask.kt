@@ -21,6 +21,7 @@ import com.tailrace.app.engine.http.HttpProber
 import com.tailrace.app.engine.http.executeCancellable
 import com.tailrace.app.engine.http.streamSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -502,10 +504,13 @@ class StreamTask(
         coroutineScope {
             // One joiner for all tracks, woken by each part that comes in: joining never waits on the network.
             val arrived = Channel<Unit>(Channel.CONFLATED)
+            val allIn = CompletableDeferred<Unit>()
             val joining = launch {
                 for (signal in arrived) {
                     joiners.forEach { it.drain() }
                     muxLive(dir, joiners)
+                    // Each time costs a few syncs, whatever it joins: small parts that come in quickly are joined by the second.
+                    withTimeoutOrNull(JOIN_PAUSE_MS) { allIn.await() }
                 }
             }
             coroutineScope {
@@ -525,6 +530,7 @@ class StreamTask(
                     }
                 }
             }
+            allIn.complete(Unit)
             arrived.close()
             joining.join()
         }
@@ -1458,6 +1464,9 @@ class StreamTask(
 
         /** Enough of a part to see whether it begins with a tag. */
         private const val TAG_HEADER_BYTES = 10
+
+        /** Between two rounds of joining what has come in. */
+        private const val JOIN_PAUSE_MS = 1_000L
 
         /** Before a piece the server had no room for asks again. */
         private const val NO_ROOM_PAUSE_MS = 250L

@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -169,7 +171,13 @@ class DownloadEngine @Inject constructor(
 
     private val _ticks = MutableSharedFlow<Long>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** Once a second, right after [live] (and [torrentLive]) were brought up to date. */
+    /** Starts the clock again after it stopped, with nothing to do (see [start]). */
+    private val clockNeeded = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * Once a second, right after [live] (and [torrentLive]) were brought up to date, while anything
+     * runs and for [IDLE_BEATS] after a download changed; none while the app only sits there.
+     */
     val ticks: kotlinx.coroutines.flow.SharedFlow<Long> = _ticks
 
     private val _live = MutableStateFlow<Map<Long, LiveStats>>(emptyMap())
@@ -227,6 +235,7 @@ class DownloadEngine @Inject constructor(
             val hours = config.downloadHours.whileClosed(time)
             val hold = combine(powerHold, vpnHold, hours) { p, v, closed -> Triple(p, v, closed) }.distinctUntilChanged()
             val scheduling = store.observeAll()
+                .onEach { clockNeeded.trySend(Unit) }
                 .map { list ->
                     list.map {
                         ScheduleKey(it.id, it.status, it.kind, it.queueOrder, it.wifiOnly, it.scheduledAt, it.speedLimit)
@@ -239,10 +248,18 @@ class DownloadEngine @Inject constructor(
         }
         // One clock for every live figure (speeds, time left, upload, peers, pieces): a tick every
         // second, kept on its beat (the time a tick takes comes off the wait for the next one), so
-        // what is on screen and in the notifications changes once a second, regularly.
+        // what is on screen and in the notifications changes once a second, regularly. With nothing to
+        // do it stops, so an app that only sits there doesn't wake the phone every second; it runs
+        // for a few beats after any row changed, for those that redraw on the beat.
         scope.launch {
             var next = System.nanoTime()
+            var idleBeats = 0
             while (true) {
+                if (idleBeats >= IDLE_BEATS) {
+                    clockNeeded.receive()
+                    idleBeats = 0
+                    next = System.nanoTime()
+                }
                 next += LIVE_INTERVAL_MS * NANOS_PER_MS
                 delay(((next - System.nanoTime()) / NANOS_PER_MS).coerceIn(0, LIVE_INTERVAL_MS))
                 // Fallen behind (the device slept): start the beat again from now.
@@ -253,6 +270,7 @@ class DownloadEngine @Inject constructor(
                 // Beside the clock, which waits for nobody.
                 if (toCount.isNotEmpty()) scope.launch { toCount.forEach { r -> mutex.withLock { if (running[r.id] === r) countTime(r) } } }
                 _ticks.tryEmit(time.nowMs())
+                if (_busy.value) idleBeats = 0 else idleBeats++
             }
         }
     }
@@ -291,6 +309,7 @@ class DownloadEngine @Inject constructor(
         val kinds = if (kind != null) listOf(kind) else NetworkKind.entries
         val counts = kinds.map { k -> k to hostCounts.getOrPut(k) { AtomicInteger() } }
         counts.forEach { (_, count) -> count.incrementAndGet() }
+        clockNeeded.trySend(Unit)
         try {
             reconcileNow()
             // Also until what follows a download is over (an archive unpacks): without a host the app may be stopped in it.
@@ -1079,6 +1098,7 @@ class DownloadEngine @Inject constructor(
             job.cancel()
             return
         }
+        clockNeeded.trySend(Unit)
         job.start()
     }
 
@@ -1333,6 +1353,7 @@ class DownloadEngine @Inject constructor(
         // Started again (a save that failed, retried): any "more" asked for as it last finished is in its row.
         moreAfterFinish.remove(id)
         _busy.value = true
+        clockNeeded.trySend(Unit)
         visible.complete(Unit)
     }
 
@@ -1541,6 +1562,7 @@ class DownloadEngine @Inject constructor(
         }
         finishingNow.update { it + 1 }
         job.invokeOnCompletion { finishingNow.update { it - 1 } }
+        clockNeeded.trySend(Unit)
         job.start()
         return true
     }
@@ -1686,6 +1708,7 @@ class DownloadEngine @Inject constructor(
         /** The scheduler's id for the opening of the download hours: no download's. */
         internal const val HOURS_WAKE_ID = -1L
         private const val LIVE_INTERVAL_MS = 1_000L
+        private const val IDLE_BEATS = 5
 
         /** How often the time a download runs is written down while it does. */
         private const val COUNT_TIME_MS = 30_000L
