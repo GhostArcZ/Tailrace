@@ -9,9 +9,12 @@ import com.tailrace.app.data.db.DownloadEntity
 import com.tailrace.app.data.db.SiteSettingsEntity
 import com.tailrace.app.data.db.WebSeedEntity
 import com.tailrace.app.data.repository.folderName
+import com.tailrace.app.data.repository.historyKey
+import com.tailrace.app.data.repository.pageTitle
 import com.tailrace.app.data.settings.SettingsRepository
 import com.tailrace.app.domain.model.AdBlockServers
 import com.tailrace.app.domain.model.AppSettings
+import com.tailrace.app.domain.model.BrowserSession
 import com.tailrace.app.domain.model.DownloadKind
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.FileCategory
@@ -23,6 +26,7 @@ import com.tailrace.app.domain.model.SpeedUnit
 import com.tailrace.app.domain.model.TimeWindow
 import com.tailrace.app.domain.model.ThemeMode
 import com.tailrace.app.domain.model.VerifyState
+import com.tailrace.app.domain.model.WebSeed
 import com.tailrace.app.engine.DownloadStore
 import com.tailrace.app.engine.Publishing
 import com.tailrace.app.engine.TimeSource
@@ -79,8 +83,8 @@ data class BackupSettings(
     val adBlock: Boolean = false,
     val adBlockServer: String = AdBlockServers.DEFAULT,
     val statsEnabled: Boolean = false,
-    // Null in an older backup: the settings this phone has stay as they are (an import must
-    // never quietly turn "Only over a VPN" off). The proxy isn't kept in backups (its password).
+    // Null in an older backup: the settings this phone has stay as they are. The proxy isn't kept in
+    // backups (its password).
     val torrentVpnOnly: Boolean? = null,
     val seedGoal: String? = null,
     val torrentUploadLimit: Long? = null,
@@ -242,27 +246,31 @@ class BackupManager @Inject constructor(
             val seen = store.observeAll().first().mapTo(HashSet()) { it.url to safeName(it.fileName) }
             var order = store.nextQueueOrder()
             for (b in file.downloads) {
-                if (!seen.add(b.url to safeName(b.fileName))) {
+                if (!b.fitsARow() || !seen.add(b.url to safeName(b.fileName))) {
                     skipped++
                     continue
                 }
                 val newId = store.insert(b.toEntity(order++, usableFolder(b.folder)))
-                b.webSeeds.filter { it.url.toHttpUrlOrNull() != null }.forEach { seed ->
-                    store.addWebSeed(WebSeedEntity(downloadId = newId, fileIndex = seed.fileIndex, url = seed.url, addedAt = seed.addedAt))
-                }
+                store.addWebSeeds(
+                    b.webSeeds.filter { it.fileIndex >= WebSeed.ALL_FILES && historyKey(it.url) != null }
+                        .map { WebSeedEntity(downloadId = newId, fileIndex = it.fileIndex, url = it.url, addedAt = it.addedAt) },
+                )
                 added++
             }
             val marks = db.bookmarkDao()
             val known = marks.observe().first().mapTo(HashSet()) { it.url }
             for (mark in file.bookmarks) {
-                if (known.add(mark.url)) {
-                    marks.upsert(BookmarkEntity(mark.url, mark.title, mark.host, mark.addedAt, folderName(mark.folder)))
+                // A web page, as one bookmarked here is: any other kind of address could do something when it is opened.
+                val page = historyKey(mark.url) ?: continue
+                val host = page.toHttpUrlOrNull()?.host ?: continue
+                if (known.add(page)) {
+                    marks.upsert(BookmarkEntity(page, pageTitle(mark.title, host), host, mark.addedAt, folderName(mark.folder)))
                     addedMarks++
                 }
             }
             val existingSites = marks.observeSites().first().mapTo(HashSet()) { it.host }
             for (site in file.siteSettings) {
-                if (site.host.isNotBlank() && site.host !in existingSites) {
+                if (site.host.length in 1..MAX_HOST && site.host.isNotBlank() && existingSites.add(site.host)) {
                     marks.upsertSite(SiteSettingsEntity(site.host, site.blockPopups, site.allowAds))
                 }
             }
@@ -271,6 +279,13 @@ class BackupManager @Inject constructor(
         settings.restore(file.settings.toSettings(::usableFolder, settings.settings.first()))
         return ImportResult(added, skipped, addedMarks)
     }
+
+    /** Android's database can't read back a row of more than 2 MB: one such would keep the whole list from ever loading. */
+    private fun BackupDownload.fitsARow(): Boolean =
+        listOf(
+            url, fileName, mimeType, folder, finalPath, expectedHash, computedHash, streamVideoUrl, streamAudioUrl, userAgent, referer,
+            torrentInfoHash, torrentFilePriorities, torrentSeedGoal, subtitleUrl, subtitleLanguage, subtitlePath, privateSession,
+        ).sumOf { it?.length ?: 0 } <= MAX_ROW_CHARS
 
     private fun readCapped(input: InputStream, maxBytes: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
@@ -307,6 +322,8 @@ class BackupManager @Inject constructor(
     )
 
     private fun BackupDownload.toEntity(order: Long, folder: String): DownloadEntity {
+        // Only what a request's headers can carry.
+        val session = BrowserSession.of(userAgent, referer)
         val finished = (status == DownloadStatus.COMPLETED.name || status == DownloadStatus.SEEDING.name) && finalPath?.let(::usableLocation) == true
         return DownloadEntity(
             url = url,
@@ -336,8 +353,8 @@ class BackupManager @Inject constructor(
             streamAudioUrl = streamAudioUrl,
             speedLimit = speedLimit.coerceAtLeast(0),
             browserSession = browserSession,
-            userAgent = userAgent,
-            referer = referer,
+            userAgent = session.userAgent,
+            referer = session.referer,
             privateSession = privateSession,
             torrentInfoHash = torrentInfoHash,
             torrentFilePriorities = torrentFilePriorities,
@@ -376,7 +393,8 @@ class BackupManager @Inject constructor(
         statsSince = statsSince,
         adBlock = adBlock,
         adBlockServer = adBlockServer.takeIf(AdBlockServers::isValid) ?: AdBlockServers.DEFAULT,
-        torrentVpnOnly = torrentVpnOnly ?: current.torrentVpnOnly,
+        // Turned on by an import, never off: torrents would connect outside the VPN without a word.
+        torrentVpnOnly = current.torrentVpnOnly || torrentVpnOnly == true,
         seedGoal = seedGoal?.let { enumOr(it, current.seedGoal) } ?: current.seedGoal,
         torrentUploadLimit = torrentUploadLimit?.coerceAtLeast(0) ?: current.torrentUploadLimit,
         torrentRequireEncryption = torrentRequireEncryption ?: current.torrentRequireEncryption,
@@ -400,6 +418,10 @@ class BackupManager @Inject constructor(
 
     private companion object {
         const val MAX_IMPORT_BYTES = 20 * 1024 * 1024
+
+        /** At three bytes a character at most, well within what a row may hold. */
+        const val MAX_ROW_CHARS = 500_000
+        const val MAX_HOST = 253
 
         /** A locked one is written in Base64, a third longer. */
         const val MAX_LOCKED_BYTES = MAX_IMPORT_BYTES / 3 * 4 + 4096

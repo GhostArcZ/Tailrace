@@ -376,7 +376,9 @@ import adds what is missing. The browser history and the proxy are never include
 - With a password, the file is encrypted with AES-256-GCM, using a key from PBKDF2-HMAC-SHA256 (600,000
   rounds). A lost password can't be recovered.
 - Automatic backups keep the newest five, and delete only files they made themselves.
-- An older backup never turns off "Only over a VPN": a setting it doesn't know keeps its current value.
+- An import never turns off "Only over a VPN", and a setting an older backup doesn't know keeps its current value.
+- A backup may come from anywhere: entries too long for a database row, bookmarks that aren't web pages
+  and headers a request can't carry are left out.
 - Android's own backup leaves out the database, torrents' data and the proxy. A restored list would point
   at files the new install doesn't own.
 
