@@ -272,7 +272,7 @@
     <string name="batch_connections_hint">Ein Link, dessen Server kein Fortsetzen kann, bekommt eine Verbindung.</string>
     <string name="batch_quality">Videoqualität</string>
     <string name="batch_quality_best">Beste</string>
-    <string name="batch_quality_hint">Gibt es ein Video nicht in der gewählten, wird die nächstniedrigere gespeichert</string>
+    <string name="batch_quality_hint">Gibt es ein Video nicht in dieser Qualität, wird die nächstniedrigere genommen</string>
     <string name="batch_size_unknown">Größe unbekannt</string>
     <string name="batch_stream">Stream</string>
     <string name="batch_duplicate">Schon in deinen Downloads</string>
@@ -284,9 +284,9 @@
     <string name="queue_move_down">Nach unten</string>
     <string name="queue_start_next">Als Nächstes starten</string>
     <string name="speed_limit_this_title">Tempolimit für diesen Download</string>
-    <string name="speed_limit_this_body">Gilt nur für diesen Download, innerhalb des Tempolimits aus den Einstellungen, falls es an ist. Leer oder 0 heißt: kein eigenes Limit.</string>
+    <string name="speed_limit_this_body">Nur für diesen Download. Das Tempolimit aus den Einstellungen gilt weiterhin. Leer oder 0 heißt: kein eigenes Limit.</string>
     <string name="speed_limit_upload_title">Upload-Limit für diesen Torrent</string>
-    <string name="speed_limit_upload_body">Gilt nur für diesen Torrent, innerhalb des Upload-Limits aus den Einstellungen, falls es an ist. Leer oder 0 heißt: kein eigenes Limit.</string>
+    <string name="speed_limit_upload_body">Nur für diesen Torrent. Das Upload-Limit aus den Einstellungen gilt weiterhin. Leer oder 0 heißt: kein eigenes Limit.</string>
     <string name="speed_limit_this_remove">Kein Limit</string>
     <string name="folder_access_failed">Tailrace kann den Zugriff auf diesen Ordner nicht behalten · wähle einen anderen</string>
     <string name="folder_picker_missing">Dieses Gerät hat keine Ordnerauswahl</string>
@@ -438,7 +438,7 @@
     <string name="link_error_not_found">Der Server hat unter diesem Link keine Datei (HTTP 404).</string>
     <string name="settings_title">Einstellungen</string>
     <string name="settings_default_folder">Standardordner</string>
-    <string name="settings_folder_lost">%1$s · der zuvor gewählte Ordner ist nicht mehr nutzbar</string>
+    <string name="settings_folder_lost">%1$s · der zuvor gewählte Ordner ist nicht mehr verfügbar</string>
     <string name="settings_organize">In Ordner sortieren</string>
     <string name="backup_export">Downloads und Einstellungen exportieren</string>
     <string name="backup_export_body">In eine Datei deiner Wahl: Liste, Lesezeichen und Einstellungen, nicht dein Browserverlauf</string>
@@ -454,22 +454,22 @@
     <string name="notif_backup_failed">Automatische Sicherung fehlgeschlagen</string>
     <string name="notif_backup_failed_body">In den Ordner kann nicht geschrieben werden. Prüfe ihn unter Einstellungen → Deine Daten.</string>
     <string name="backup_password_title">Mit Passwort schützen?</string>
-    <string name="backup_password_body">Ohne das Passwort ist die Sicherung nicht lesbar, auch nicht für dich: Es lässt sich nicht wiederherstellen.</string>
-    <string name="backup_password_auto_body">Für alle Sicherungen ab jetzt; die schon im Ordner liegen, bleiben, wie sie sind. Ohne das Passwort ist eine Sicherung nicht lesbar, auch nicht für dich: Es lässt sich nicht wiederherstellen.</string>
+    <string name="backup_password_body">Ohne dieses Passwort lässt sich die Sicherung nicht öffnen, auch nicht von dir. Ein vergessenes Passwort lässt sich nicht wiederherstellen.</string>
+    <string name="backup_password_auto_body">Gilt für Sicherungen ab jetzt. Die schon im Ordner liegen, ändern sich nicht. Ohne ihr Passwort lässt sich eine Sicherung nicht öffnen, und ein vergessenes Passwort lässt sich nicht wiederherstellen.</string>
     <string name="backup_password">Passwort</string>
     <string name="backup_password_again">Passwort wiederholen</string>
     <plurals name="backup_password_short">
         <item quantity="one">Mindestens %1$d Zeichen</item>
         <item quantity="other">Mindestens %1$d Zeichen</item>
     </plurals>
-    <string name="backup_password_differs">Die beiden stimmen nicht überein</string>
+    <string name="backup_password_differs">Die Passwörter stimmen nicht überein</string>
     <string name="backup_lock">Schützen</string>
     <string name="backup_no_password">Kein Passwort</string>
     <string name="backup_unlock_title">Diese Sicherung ist geschützt</string>
     <string name="backup_unlock_body">Gib das Passwort ein, mit dem sie gespeichert wurde.</string>
     <string name="backup_unlock">Importieren</string>
     <string name="backup_checking">Passwort wird geprüft…</string>
-    <string name="backup_wrong_password">Das ist nicht das richtige Passwort</string>
+    <string name="backup_wrong_password">Falsches Passwort</string>
     <string name="backup_import">Aus einer Sicherung importieren</string>
     <string name="backup_import_body">Fügt die enthaltenen Downloads hinzu und stellt die Einstellungen wieder her</string>
     <string name="backup_exported">Sicherung gespeichert</string>
@@ -498,7 +498,7 @@
     <string name="adblock_server_controld_body">Werbung und Tracker</string>
     <string name="adblock_server_custom">Anderer Server</string>
     <string name="adblock_server_checking">Server wird geprüft…</string>
-    <string name="adblock_server_invalid">Gib eine https://-Adresse ein</string>
+    <string name="adblock_server_invalid">Gib eine Adresse ein, die mit https:// beginnt</string>
     <string name="adblock_server_not_working">Dieser Server hat nicht als DNS-over-HTTPS-Server geantwortet</string>
     <string name="stats_title">Statistik</string>
     <string name="settings_stats_body">Summen, Geschwindigkeiten und Top-Websites aus deinen fertigen Downloads</string>
@@ -552,14 +552,14 @@
     <string name="settings_charging_only">Nur beim Laden</string>
     <string name="settings_charging_only_body">Downloads warten, bis das Handy am Strom hängt</string>
     <string name="settings_min_battery">Pausieren, wenn der Akku unter</string>
-    <string name="settings_min_battery_body">Nicht beim Laden. Sobald geladen wird, geht es von selbst weiter.</string>
+    <string name="settings_min_battery_body">Gilt nicht beim Laden. Downloads gehen weiter, sobald das Handy am Ladegerät ist.</string>
     <string name="settings_min_battery_off">Aus</string>
     <string name="settings_open_when_done">Fertige Dateien öffnen</string>
-    <string name="settings_open_when_done_body">Wenn Tailrace auf dem Bildschirm ist. Eine App wird nicht geöffnet: Sie kann in Dateien angezeigt werden.</string>
+    <string name="settings_open_when_done_body">Solange Tailrace auf dem Bildschirm ist. App-Dateien (APK) werden nicht geöffnet, du kannst sie aber in Dateien anzeigen.</string>
     <string name="settings_extract_zips">ZIP-Archive entpacken</string>
-    <string name="settings_extract_zips_body">In einen Ordner neben dem Archiv, das erhalten bleibt</string>
+    <string name="settings_extract_zips_body">In einen Ordner neben dem Archiv. Das Archiv bleibt erhalten.</string>
     <string name="settings_reset_folder">Zurücksetzen</string>
-    <string name="settings_max_simultaneous">Max. gleichzeitige Downloads</string>
+    <string name="settings_max_simultaneous">Gleichzeitige Downloads</string>
     <string name="settings_speed_limit">Tempolimit</string>
     <string name="settings_speed_limit_off_body">Aus · Downloads nutzen das volle Tempo</string>
     <string name="settings_speed_limit_unset_body">An · gib ein Tempo über 0 ein, um zu begrenzen</string>
@@ -582,7 +582,7 @@
     <string name="settings_speed_format_body">Für alle Geschwindigkeiten und das Tempolimit. 1 MB/s sind 8 Mbps.</string>
     <string name="settings_default_connections">Standard-Verbindungen</string>
     <string name="settings_wifi_only">Standardmäßig nur über WLAN</string>
-    <string name="settings_wifi_only_body">Neue Downloads warten auf ein Netz ohne Datenlimit</string>
+    <string name="settings_wifi_only_body">Neue Downloads warten auf WLAN oder ein anderes Netz ohne Datenlimit</string>
     <string name="settings_auto_verify">Automatisch prüfen</string>
     <string name="settings_auto_verify_body">Hash prüfen, sobald ein Download fertig ist</string>
     <string name="settings_wallpaper_colors">Hintergrundfarben verwenden</string>
@@ -604,7 +604,6 @@
     <string name="theme_dark">Dunkel</string>
     <string name="browser_title">Browser</string>
     <string name="browser_search_hint">Suchen oder Link eingeben</string>
-    <string name="browser_address">Suchen oder Adresse eingeben</string>
     <string name="browser_close_tab">Tab schließen</string>
     <string name="browser_new_tab">Neuer Tab</string>
     <string name="browser_new_private_tab">Neuer privater Tab</string>
@@ -648,7 +647,6 @@
     <string name="browser_copy_link">Seitenlink kopieren</string>
     <string name="browser_page_progress">Seite wird geladen</string>
     <string name="browser_history">Verlauf</string>
-    <string name="browser_clear_data">Daten löschen</string>
     <string name="browser_history_no_match">Keine besuchte Website passt</string>
     <string name="browser_history_remove">%1$s aus dem Verlauf entfernen</string>
     <string name="browser_clear_title">Browserdaten löschen</string>
@@ -698,7 +696,7 @@
     <string name="browser_folder_new">Neuer Ordner</string>
     <string name="browser_folder_name">Name</string>
     <string name="browser_folder_rename">Ordner umbenennen</string>
-    <string name="browser_folder_joins">Es gibt schon einen Ordner mit diesem Namen: Aus beiden wird einer.</string>
+    <string name="browser_folder_joins">Ein Ordner mit diesem Namen ist schon vorhanden. Die beiden werden zusammengeführt.</string>
     <string name="browser_folder_remove">Ordner entfernen, Lesezeichen behalten</string>
     <string name="browser_folder_open">Geöffnet</string>
     <string name="browser_folder_closed">Geschlossen</string>
@@ -713,12 +711,12 @@
     <string name="browser_find_close">Suche schließen</string>
     <string name="browser_desktop_site">Desktopwebsite</string>
     <string name="browser_site_settings">Website-Einstellungen</string>
-    <string name="browser_block_popups">Neue Fenster blockieren</string>
-    <string name="browser_block_popups_body">Links, die ein neues Fenster öffnen, bleiben auf dieser Website zu</string>
+    <string name="browser_block_popups">Pop-ups blockieren</string>
+    <string name="browser_block_popups_body">Diese Website kann keine neuen Fenster öffnen</string>
     <string name="browser_clear_site">Daten dieser Website löschen</string>
     <string name="browser_site_cleared">Cookies und Daten dieser Website sind gelöscht</string>
     <string name="browser_site_done">Fertig</string>
-    <string name="browser_popup_blocked">Ein neues Fenster von %1$s wurde blockiert</string>
+    <string name="browser_popup_blocked">Ein Pop-up von %1$s wurde blockiert</string>
     <string name="browser_popup_allow">Erlauben</string>
     <string name="browser_app_link">Dieser Button öffnet eine andere App.</string>
     <string name="browser_app_none">Keine App auf diesem Gerät kann das öffnen.</string>
@@ -759,7 +757,7 @@
     <string name="torrent_swarm_count">%1$d (von %2$d)</string>
     <string name="torrent_peer_sources">Peers finden</string>
     <string name="torrent_source_dht">Ohne Tracker gefundene Peers (verteilte Hashtabelle)</string>
-    <string name="torrent_source_pex">Von anderen Peers genannte Peers (Peer Exchange)</string>
+    <string name="torrent_source_pex">Über andere Peers gefundene Peers (Peer Exchange)</string>
     <string name="torrent_source_lsd">Peers in diesem Netzwerk (lokale Suche)</string>
     <string name="torrent_source_on">An</string>
     <string name="torrent_source_off">Aus</string>
@@ -877,7 +875,7 @@
     <string name="proxy_failed">Verbindung über den Proxy nicht möglich</string>
     <string name="proxy_save">Speichern</string>
     <string name="proxy_invalid_server">Gib einen Servernamen oder eine Adresse ein</string>
-    <string name="proxy_invalid_port">1 bis 65535</string>
+    <string name="proxy_invalid_port">Gib einen Port von 1 bis 65535 ein</string>
     <string name="proxy_torrents_http">Über einen HTTP-Proxy erreichen Torrents Peers nur per TCP: kein DHT.</string>
     <string name="proxy_for_torrent_peers">Proxy für Peer-Verbindungen nutzen</string>
     <string name="proxy_for_torrent_peers_body">Schickt auch den Peer-Verkehr durch den Proxy. Ist es aus, nutzen nur Tracker den Proxy und Peers verbinden sich direkt.</string>
@@ -976,7 +974,7 @@
     <string name="web_seed_problem_size">Die Datei auf dem Server hat eine andere Größe</string>
     <string name="web_seed_problem_ranges">Der Server sendet nur die ganze Datei, keine Teile davon</string>
     <string name="web_seed_problem_unreachable">Der Link funktioniert nicht</string>
-    <string name="web_seed_problem_bad_data">Seine Teile passten nicht zum Torrent: andere Datei</string>
+    <string name="web_seed_problem_bad_data">Was er gesendet hat, passt nicht zum Torrent: Es ist eine andere Datei</string>
     <string name="web_seed_problem_proxy">Nicht genutzt, solange Peers über einen Proxy laufen</string>
     <string name="web_seed_add_title">Weblink hinzufügen</string>
     <string name="web_seed_add_body">Ein Link zu einer Datei dieses Torrents auf einem Webserver oder zu einem Ordner mit allen. Seine Teile werden neben denen der Peers geholt, so geht der Download schneller.</string>
@@ -998,7 +996,7 @@
     <string name="browser_connection_insecure">Verbindung ist nicht sicher</string>
     <string name="browser_connection_secure_body">Was du hier sendest, etwa Passwörter, kann unterwegs niemand lesen.</string>
     <string name="browser_connection_insecure_body">Andere im Netzwerk können lesen oder ändern, was du hier sendest. Gib keine Passwörter ein.</string>
-    <string name="browser_connection_accepted_body">Das Zertifikat stimmt nicht, und du hast dich entschieden fortzufahren. Gib hier keine Passwörter ein.</string>
+    <string name="browser_connection_accepted_body">Das Zertifikat dieser Website ist ungültig, und du hast dich entschieden fortzufahren. Gib hier keine Passwörter ein.</string>
     <string name="browser_ssl_title">Verbindung ist nicht sicher</string>
     <string name="browser_ssl_body">Das Zertifikat für %1$s konnte nicht geprüft werden (%2$s). Deine Verbindung wird vielleicht abgefangen.</string>
     <string name="browser_ssl_go_back">Zurück</string>
@@ -1021,7 +1019,7 @@
     <string name="proxy_wrong_login">Der Proxy hat Benutzername oder Passwort nicht akzeptiert</string>
     <string name="ssl_expired">es ist abgelaufen</string>
     <string name="ssl_other_site">es gehört zu einer anderen Website</string>
-    <string name="ssl_untrusted">der Aussteller ist dem Handy nicht bekannt</string>
+    <string name="ssl_untrusted">dieses Handy vertraut dem Aussteller nicht</string>
     <string name="ssl_not_yet_valid">es ist noch nicht gültig</string>
     <string name="ssl_invalid_date">sein Datum ist falsch</string>
     <string name="ssl_invalid">es ist ungültig</string>
@@ -1143,7 +1141,7 @@
         <item quantity="other">%1$d Downloads für später geplant</item>
     </plurals>
     <string name="settings_video_quality">Videoqualität zu Beginn</string>
-    <string name="settings_video_quality_body">Womit „Neuer Download“ bei einem Video einer Seite beginnt. Gibt es sie nicht, dann die nächstniedrigere.</string>
+    <string name="settings_video_quality_body">Ist zuerst ausgewählt, wenn du ein Video von einer Seite herunterlädst. Gibt es sie nicht, ist es die nächstniedrigere.</string>
     <string name="video_quality_playing">Wie im Player</string>
     <string name="video_quality_best">Die beste verfügbare</string>
     <string name="video_quality_up_to">Bis %1$s</string>

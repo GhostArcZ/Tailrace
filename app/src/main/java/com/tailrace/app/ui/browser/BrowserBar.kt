@@ -203,7 +203,7 @@ private fun AddressBox(
     // The typing session keeps the Go action it started with: it must call the screen's latest
     // (a new tab shown since would otherwise get its address put in the tab shown before).
     val onSubmit by rememberUpdatedState(actions.onSubmit)
-    val addressLabel = stringResource(R.string.browser_address)
+    val addressLabel = stringResource(R.string.browser_search_hint)
     val shownAddress = remember(state.url) { state.url?.let(BrowserAddress::inBar).orEmpty() }
 
     // The box names the page until it is edited; then it holds the whole link, selected.

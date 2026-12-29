@@ -315,7 +315,7 @@ class BrowserTabsTest {
         compose.runOnUiThread { second = vm.newTab() }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("2 tabs open").assertExists()
-        val box = compose.onNodeWithContentDescription("Search or enter address")
+        val box = compose.onNodeWithContentDescription("Search or type a link")
         box.performClick()
         box.performTextInput("127.0.0.1:9/typed")
         box.performImeAction()

@@ -61,7 +61,7 @@
     <string name="duplicate_done_title">Already downloaded</string>
     <string name="duplicate_done_body">%1$s is already in your downloads. Replace it, or keep both?</string>
     <string name="duplicate_pending_title">Already in your downloads</string>
-    <string name="duplicate_pending_body">%1$s was added from this link and hasn\'t finished yet.</string>
+    <string name="duplicate_pending_body">%1$s was added from this link and hasn’t finished yet.</string>
     <string name="duplicate_name_title">Same file name</string>
     <string name="duplicate_name_body">You already have a download named %1$s from another link. Keeping both saves the new one with a number added.</string>
     <string name="duplicate_show">Show</string>
@@ -106,8 +106,8 @@
     <string name="error_folder_not_allowed">Can’t write in this folder · allow writing into any folder in Settings → Torrents</string>
     <string name="error_hash_mismatch">Checksum mismatch</string>
     <string name="error_stream_live">Live stream · it has no end to download</string>
-    <string name="error_stream_protected">Protected video · it can\'t be saved</string>
-    <string name="error_stream_unsupported">This video format can\'t be saved</string>
+    <string name="error_stream_protected">Protected video · it can’t be saved</string>
+    <string name="error_stream_unsupported">This video format can’t be saved</string>
     <string name="error_unknown">Download failed</string>
     <string name="action_pause_item">Pause %1$s</string>
     <string name="action_resume_item">Resume %1$s</string>
@@ -284,12 +284,12 @@
         <item quantity="one">Check %1$d link again</item>
         <item quantity="other">Check %1$d links again</item>
     </plurals>
-    <string name="batch_not_added">Couldn\'t be added to your downloads</string>
+    <string name="batch_not_added">Couldn’t be added to your downloads</string>
     <string name="batch_done">Done</string>
-    <string name="batch_connections_hint">A link whose server can\'t resume gets one connection.</string>
+    <string name="batch_connections_hint">A link whose server can’t resume gets one connection.</string>
     <string name="batch_quality">Video quality</string>
     <string name="batch_quality_best">Best</string>
-    <string name="batch_quality_hint">A video that doesn\'t come in the one you pick is saved in the next one down</string>
+    <string name="batch_quality_hint">If a video isn’t available in this quality, the next lower one is used</string>
     <string name="batch_size_unknown">Size unknown</string>
     <string name="batch_stream">Stream</string>
     <string name="batch_duplicate">Already in your downloads</string>
@@ -301,9 +301,9 @@
     <string name="queue_move_down">Move down</string>
     <string name="queue_start_next">Start next</string>
     <string name="speed_limit_this_title">Speed limit for this download</string>
-    <string name="speed_limit_this_body">Applies to this download only, under the speed limit in Settings when that is on. Empty or 0 means no limit of its own.</string>
+    <string name="speed_limit_this_body">For this download only. The speed limit in Settings still applies. Empty or 0 means no limit of its own.</string>
     <string name="speed_limit_upload_title">Upload limit for this torrent</string>
-    <string name="speed_limit_upload_body">Applies to this torrent only, under the upload limit in Settings when that is on. Empty or 0 means no limit of its own.</string>
+    <string name="speed_limit_upload_body">For this torrent only. The upload limit in Settings still applies. Empty or 0 means no limit of its own.</string>
     <string name="speed_limit_this_remove">No limit</string>
     <string name="folder_access_failed">Tailrace can’t keep access to that folder · pick another one</string>
     <string name="folder_picker_missing">This device has no folder picker</string>
@@ -370,7 +370,7 @@
     <string name="compute">Compute</string>
     <string name="copied">Copied</string>
     <string name="close">Close</string>
-    <string name="files_hash_unavailable">This file isn’t available on this device anymore.</string>
+    <string name="files_hash_unavailable">This file is no longer on this device.</string>
     <string name="saved_to">Saved to</string>
     <string name="started">Started</string>
     <string name="finished">Finished</string>
@@ -452,9 +452,9 @@
     <string name="exact_alarm_body">Allow Tailrace to use alarms so scheduled downloads start at the time you pick. Without it, Android may start them a little late.</string>
     <string name="exact_alarm_allow">Allow</string>
     <string name="link_error_access">The link expired or needs you to sign in (HTTP %1$d).</string>
-    <string name="link_error_stream_live">This is a live stream. It has no end, so it can\'t be saved.</string>
-    <string name="link_error_stream_protected">This video is copy-protected and can\'t be saved.</string>
-    <string name="link_error_stream_unsupported">This kind of stream can\'t be saved.</string>
+    <string name="link_error_stream_live">This is a live stream. It has no end, so it can’t be saved.</string>
+    <string name="link_error_stream_protected">This video is copy-protected and can’t be saved.</string>
+    <string name="link_error_stream_unsupported">This kind of stream can’t be saved.</string>
     <string name="source_link_help_stream">A streaming video: its pieces are downloaded and joined into one file. If it stops working, add it again from the page.</string>
     <string name="preview_stream">Streaming video</string>
     <string name="preview_stream_audio">Streaming audio</string>
@@ -465,7 +465,7 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_default_folder">Default folder</string>
-    <string name="settings_folder_lost">%1$s · the folder chosen before can’t be used any more</string>
+    <string name="settings_folder_lost">%1$s · the folder you chose before is no longer available</string>
     <string name="settings_organize">Sort into folders</string>
     <string name="backup_export">Export downloads and settings</string>
     <string name="backup_export_body">To a file you choose: the list, bookmarks and settings, not your browsing history</string>
@@ -481,22 +481,22 @@
     <string name="notif_backup_failed">Automatic backup failed</string>
     <string name="notif_backup_failed_body">The folder can’t be written to. Check it in Settings → Your data.</string>
     <string name="backup_password_title">Lock with a password?</string>
-    <string name="backup_password_body">Without the password the backup can’t be read, by you either: there is no way to get it back.</string>
-    <string name="backup_password_auto_body">For the backups made from now on; the ones already in the folder stay as they are. Without the password a backup can’t be read, by you either: there is no way to get it back.</string>
+    <string name="backup_password_body">The backup can’t be opened without this password, not even by you. A forgotten password can’t be recovered.</string>
+    <string name="backup_password_auto_body">Used for backups made from now on. The ones already in the folder don’t change. A backup can’t be opened without its password, and a forgotten password can’t be recovered.</string>
     <string name="backup_password">Password</string>
     <string name="backup_password_again">Password again</string>
     <plurals name="backup_password_short">
         <item quantity="one">At least %1$d character</item>
         <item quantity="other">At least %1$d characters</item>
     </plurals>
-    <string name="backup_password_differs">The two aren’t the same</string>
-    <string name="backup_lock">Lock it</string>
+    <string name="backup_password_differs">The passwords don’t match</string>
+    <string name="backup_lock">Lock</string>
     <string name="backup_no_password">No password</string>
     <string name="backup_unlock_title">This backup is locked</string>
     <string name="backup_unlock_body">Enter the password it was saved with.</string>
     <string name="backup_unlock">Import</string>
     <string name="backup_checking">Checking the password…</string>
-    <string name="backup_wrong_password">That isn’t its password</string>
+    <string name="backup_wrong_password">Wrong password</string>
     <string name="backup_import">Import from a backup</string>
     <string name="backup_import_body">Adds the downloads it lists and restores its settings</string>
     <string name="backup_exported">Backup saved</string>
@@ -530,7 +530,7 @@
     <string name="adblock_server_custom">Another server</string>
     <string name="adblock_server_custom_hint" translatable="false">https://dns.example.com/dns-query</string>
     <string name="adblock_server_checking">Checking the server…</string>
-    <string name="adblock_server_invalid">Give an https:// address</string>
+    <string name="adblock_server_invalid">Enter an address that starts with https://</string>
     <string name="adblock_server_not_working">That server didn’t answer as a DNS over HTTPS server</string>
     <string name="stats_title">Statistics</string>
     <string name="settings_stats_body">Totals, speeds and top sites, worked out from your finished downloads</string>
@@ -584,14 +584,14 @@
     <string name="settings_charging_only">Only while charging</string>
     <string name="settings_charging_only_body">Downloads wait until the phone is plugged in</string>
     <string name="settings_min_battery">Pause when the battery is below</string>
-    <string name="settings_min_battery_body">Not while charging. They go on by themselves once it charges.</string>
+    <string name="settings_min_battery_body">Doesn’t apply while charging. Downloads continue once the phone is plugged in.</string>
     <string name="settings_min_battery_off">Off</string>
     <string name="settings_open_when_done">Open finished files</string>
-    <string name="settings_open_when_done_body">When Tailrace is on screen. An app isn’t opened: it can be shown in Files.</string>
+    <string name="settings_open_when_done_body">While Tailrace is on screen. App files (APK) aren’t opened, but you can show them in Files.</string>
     <string name="settings_extract_zips">Extract ZIP archives</string>
-    <string name="settings_extract_zips_body">Into a folder beside the archive, which stays</string>
+    <string name="settings_extract_zips_body">Into a folder next to the archive. The archive is kept.</string>
     <string name="settings_reset_folder">Reset</string>
-    <string name="settings_max_simultaneous">Max simultaneous downloads</string>
+    <string name="settings_max_simultaneous">Downloads at once</string>
     <string name="settings_speed_limit">Speed limit</string>
     <string name="settings_speed_limit_off_body">Off · downloads use all the speed they can get</string>
     <string name="settings_speed_limit_unset_body">On · type a speed above 0 to limit</string>
@@ -620,7 +620,7 @@
     <string name="speed_format_bits" translatable="false">Mbps</string>
     <string name="settings_default_connections">Default connections</string>
     <string name="settings_wifi_only">Wi-Fi only by default</string>
-    <string name="settings_wifi_only_body">New downloads wait for an unmetered network</string>
+    <string name="settings_wifi_only_body">New downloads wait for Wi-Fi or another network without a data limit</string>
     <string name="settings_auto_verify">Verify automatically</string>
     <string name="settings_auto_verify_body">Check the hash as soon as a download finishes</string>
     <string name="settings_wallpaper_colors">Use wallpaper colors</string>
@@ -646,13 +646,12 @@
     <!-- Browser -->
     <string name="browser_title">Browser</string>
     <string name="browser_search_hint">Search or type a link</string>
-    <string name="browser_address">Search or enter address</string>
     <string name="browser_close_tab">Close tab</string>
     <string name="browser_new_tab">New tab</string>
     <string name="browser_new_private_tab">New private tab</string>
     <string name="browser_private">Private</string>
     <string name="browser_private_title">Private tab</string>
-    <string name="browser_private_body">Pages opened here aren\'t kept in the history. Cookies and site data are cleared when you close the last private tab. Downloads and bookmarks stay.</string>
+    <string name="browser_private_body">Pages opened here aren’t kept in the history. Cookies and site data are cleared when you close the last private tab. Downloads and bookmarks stay.</string>
     <string name="browser_private_unsupported">Private tabs need a newer Android System WebView. Update it in the Play Store.</string>
     <string name="browser_tabs_close_private">Close private tabs</string>
     <string name="browser_link_private_tab">Open in private tab</string>
@@ -690,7 +689,6 @@
     <string name="browser_copy_link">Copy page link</string>
     <string name="browser_page_progress">Page loading</string>
     <string name="browser_history">History</string>
-    <string name="browser_clear_data">Clear data</string>
     <string name="browser_history_no_match">No visited site matches</string>
     <string name="browser_history_remove">Remove %1$s from history</string>
     <string name="browser_clear_title">Clear browsing data</string>
@@ -712,12 +710,12 @@
     <string name="browser_image_download">Download image</string>
     <string name="browser_image_copy">Copy image link</string>
     <string name="browser_torrent_fetching">Getting the torrent file…</string>
-    <string name="browser_download_unsupported">The page didn\'t hand over this file. Try its download button again.</string>
+    <string name="browser_download_unsupported">The page didn’t hand over this file. Try its download button again.</string>
     <string name="browser_file_title">Save this file?</string>
     <string name="browser_file_from">Made by %1$s</string>
     <string name="browser_file_saving">Saving %1$s…</string>
     <string name="browser_file_saved">Saved %1$s</string>
-    <string name="browser_file_failed">Couldn\'t save %1$s</string>
+    <string name="browser_file_failed">Couldn’t save %1$s</string>
     <string name="browser_video_playing">Playing</string>
     <string name="browser_page_crashed">The page stopped working and was loaded again.</string>
     <string name="browser_page_crashed_closed">The page keeps stopping, so it was closed.</string>
@@ -740,7 +738,7 @@
     <string name="browser_folder_new">New folder</string>
     <string name="browser_folder_name">Name</string>
     <string name="browser_folder_rename">Rename folder</string>
-    <string name="browser_folder_joins">There is a folder with this name: the two become one.</string>
+    <string name="browser_folder_joins">A folder with this name already exists. The two will be merged.</string>
     <string name="browser_folder_remove">Remove folder, keep bookmarks</string>
     <string name="browser_folder_open">Open</string>
     <string name="browser_folder_closed">Closed</string>
@@ -752,15 +750,15 @@
     <string name="browser_find">Find in page</string>
     <string name="browser_find_next">Next match</string>
     <string name="browser_find_previous">Previous match</string>
-    <string name="browser_find_close">Close find</string>
+    <string name="browser_find_close">Close search</string>
     <string name="browser_desktop_site">Desktop site</string>
     <string name="browser_site_settings">Site settings</string>
-    <string name="browser_block_popups">Block new windows</string>
-    <string name="browser_block_popups_body">Links that open in a new window stay closed on this site</string>
-    <string name="browser_clear_site">Clear this site\'s data</string>
-    <string name="browser_site_cleared">This site\'s cookies and data are cleared</string>
+    <string name="browser_block_popups">Block pop-ups</string>
+    <string name="browser_block_popups_body">This site can’t open new windows</string>
+    <string name="browser_clear_site">Clear this site’s data</string>
+    <string name="browser_site_cleared">This site’s cookies and data are cleared</string>
     <string name="browser_site_done">Done</string>
-    <string name="browser_popup_blocked">A new window from %1$s was blocked</string>
+    <string name="browser_popup_blocked">Blocked a pop-up from %1$s</string>
     <string name="browser_popup_allow">Allow</string>
     <string name="browser_app_link">This button opens another app.</string>
     <string name="browser_app_none">No app on this phone can open it.</string>
@@ -804,7 +802,7 @@
     <string name="torrent_swarm_count">%1$d (of %2$d)</string>
     <string name="torrent_peer_sources">Finding peers</string>
     <string name="torrent_source_dht">Peers found without a tracker (distributed hash table)</string>
-    <string name="torrent_source_pex">Peers told by other peers (peer exchange)</string>
+    <string name="torrent_source_pex">Peers found through other peers (peer exchange)</string>
     <string name="torrent_source_lsd">Peers on this network (local discovery)</string>
     <string name="torrent_source_on">On</string>
     <string name="torrent_source_off">Off</string>
@@ -915,8 +913,8 @@
     <string name="proxy_server_hint" translatable="false">proxy.example.com</string>
     <string name="proxy_port">Port</string>
     <string name="proxy_auth">Sign in</string>
-    <string name="proxy_auth_body">The proxy asks for a user name and password</string>
-    <string name="proxy_user">User name</string>
+    <string name="proxy_auth_body">The proxy asks for a username and password</string>
+    <string name="proxy_user">Username</string>
     <string name="proxy_password">Password</string>
     <string name="proxy_use_for">Use for</string>
     <string name="proxy_for_downloads">Downloads</string>
@@ -927,8 +925,8 @@
     <string name="proxy_works">Works · answered in %1$d ms</string>
     <string name="proxy_failed">Couldn’t connect through the proxy</string>
     <string name="proxy_save">Save</string>
-    <string name="proxy_invalid_server">Type a server name or address</string>
-    <string name="proxy_invalid_port">1 to 65535</string>
+    <string name="proxy_invalid_server">Enter a server name or address</string>
+    <string name="proxy_invalid_port">Enter a port from 1 to 65535</string>
     <string name="proxy_torrents_http">Through an HTTP proxy, torrents reach peers over TCP only: no DHT.</string>
     <string name="proxy_for_torrent_peers">Use proxy for peer connections</string>
     <string name="proxy_for_torrent_peers_body">Send peer traffic through the proxy too. When off, only trackers use the proxy and peers connect directly.</string>
@@ -1027,10 +1025,10 @@
     <string name="web_seed_waiting_busy">Server busy · trying again shortly</string>
     <string name="web_seed_waiting_error">No answer · trying again shortly</string>
     <string name="web_seed_retry">Try %1$s again</string>
-    <string name="web_seed_problem_size">The file on the server is another size</string>
+    <string name="web_seed_problem_size">The file on the server has a different size</string>
     <string name="web_seed_problem_ranges">The server only sends the whole file, not parts of it</string>
     <string name="web_seed_problem_unreachable">The link doesn’t work</string>
-    <string name="web_seed_problem_bad_data">Its pieces didn’t match the torrent: another file</string>
+    <string name="web_seed_problem_bad_data">What it sent didn’t match the torrent: it’s a different file</string>
     <string name="web_seed_problem_proxy">Not used while torrent peers go through a proxy</string>
     <string name="web_seed_add_title">Add web link</string>
     <string name="web_seed_add_body">A link to one of this torrent’s files on a web server, or to a folder with all of them. Its pieces are fetched alongside the peers, so the torrent downloads faster.</string>
@@ -1059,7 +1057,7 @@
     <string name="browser_connection_insecure">Connection is not secure</string>
     <string name="browser_connection_secure_body">What you send here, such as passwords, can’t be read on the way.</string>
     <string name="browser_connection_insecure_body">Others on the network can read or change what you send here. Don’t enter passwords.</string>
-    <string name="browser_connection_accepted_body">Its certificate is wrong, and you chose to go on. Don’t enter passwords here.</string>
+    <string name="browser_connection_accepted_body">This site’s certificate isn’t valid, and you chose to continue. Don’t enter passwords here.</string>
     <string name="browser_ssl_title">Connection is not secure</string>
     <string name="browser_ssl_body">The certificate for %1$s could not be verified (%2$s). Your connection might be intercepted.</string>
     <string name="browser_ssl_go_back">Go back</string>
@@ -1081,11 +1079,11 @@
     <string name="settings_language_system">Same as the phone</string>
     <string name="stats_site_torrents">Torrents</string>
     <string name="browser_find_count">%1$d of %2$d</string>
-    <string name="proxy_wrong_login">The proxy didn’t accept the user name or password</string>
+    <string name="proxy_wrong_login">The proxy didn’t accept the username or password</string>
     <!-- Why a certificate is refused; goes into the brackets of browser_ssl_body. -->
     <string name="ssl_expired">it has expired</string>
     <string name="ssl_other_site">it belongs to another site</string>
-    <string name="ssl_untrusted">nobody the phone trusts issued it</string>
+    <string name="ssl_untrusted">this phone doesn’t trust its issuer</string>
     <string name="ssl_not_yet_valid">it isn’t valid yet</string>
     <string name="ssl_invalid_date">its date is wrong</string>
     <string name="ssl_invalid">it isn’t valid</string>
@@ -1144,7 +1142,7 @@
     <string name="details_check">Check the file</string>
     <string name="details_check_none">No checksum added</string>
     <string name="details_check_added">%1$s checksum added</string>
-    <string name="details_check_done">%1$s worked out</string>
+    <string name="details_check_done">%1$s computed</string>
     <string name="details_started">Started: %1$s</string>
 
     <!-- The browser’s first page -->
@@ -1207,7 +1205,7 @@
         <item quantity="other">%1$d downloads set for later</item>
     </plurals>
     <string name="settings_video_quality">Video quality to start with</string>
-    <string name="settings_video_quality_body">What New download starts on for a video of a page. One that doesn’t come in it starts on the next one down.</string>
+    <string name="settings_video_quality_body">Selected first when you download a video from a page. If it isn’t available, the next lower quality is.</string>
     <string name="video_quality_playing">Same as the player</string>
     <string name="video_quality_best">Best there is</string>
     <string name="video_quality_up_to">Up to %1$s</string>
@@ -1217,7 +1215,7 @@
     <string name="suggest_open">Open this address</string>
     <string name="suggest_copied">Go to the copied link</string>
     <string name="suggest_copied_body">From the clipboard</string>
-    <string name="suggest_copied_none">What you copied holds no link</string>
+    <string name="suggest_copied_none">There’s no link in what you copied</string>
     <string name="browser_menu_videos">Videos on this page</string>
     <plurals name="browser_menu_videos_found">
         <item quantity="one">%1$d found</item>

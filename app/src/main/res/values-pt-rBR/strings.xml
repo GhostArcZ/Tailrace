@@ -298,7 +298,7 @@
     <string name="batch_connections_hint">Um link cujo servidor não permite retomar usa uma só conexão.</string>
     <string name="batch_quality">Qualidade do vídeo</string>
     <string name="batch_quality_best">A melhor</string>
-    <string name="batch_quality_hint">Um vídeo que não tem a qualidade escolhida é salvo na próxima abaixo</string>
+    <string name="batch_quality_hint">Se um vídeo não estiver disponível nesta qualidade, a próxima abaixo é usada</string>
     <string name="batch_size_unknown">Tamanho desconhecido</string>
     <string name="batch_stream">Streaming</string>
     <string name="batch_duplicate">Já está nos seus downloads</string>
@@ -310,9 +310,9 @@
     <string name="queue_move_down">Mover para baixo</string>
     <string name="queue_start_next">Começar em seguida</string>
     <string name="speed_limit_this_title">Limite de velocidade deste download</string>
-    <string name="speed_limit_this_body">Vale só para este download, dentro do limite de velocidade das Configurações quando ele está ativado. Vazio ou 0 significa sem limite próprio.</string>
+    <string name="speed_limit_this_body">Só para este download. O limite de velocidade das Configurações continua valendo. Vazio ou 0 significa sem limite próprio.</string>
     <string name="speed_limit_upload_title">Limite de envio deste torrent</string>
-    <string name="speed_limit_upload_body">Vale só para este torrent, dentro do limite de envio das Configurações quando ele está ativado. Vazio ou 0 significa sem limite próprio.</string>
+    <string name="speed_limit_upload_body">Só para este torrent. O limite de envio das Configurações continua valendo. Vazio ou 0 significa sem limite próprio.</string>
     <string name="speed_limit_this_remove">Sem limite</string>
     <string name="folder_access_failed">O Tailrace não consegue manter o acesso a essa pasta · escolha outra</string>
     <string name="folder_picker_missing">Este dispositivo não tem seletor de pastas</string>
@@ -472,7 +472,7 @@
     <string name="link_error_not_found">O servidor não tem arquivo neste link (HTTP 404).</string>
     <string name="settings_title">Configurações</string>
     <string name="settings_default_folder">Pasta padrão</string>
-    <string name="settings_folder_lost">%1$s · a pasta escolhida antes não pode mais ser usada</string>
+    <string name="settings_folder_lost">%1$s · a pasta escolhida antes não está mais disponível</string>
     <string name="settings_organize">Organizar em pastas</string>
     <string name="backup_export">Exportar downloads e configurações</string>
     <string name="backup_export_body">Para um arquivo que você escolher: a lista, os favoritos e as configurações, não o histórico de navegação</string>
@@ -488,8 +488,8 @@
     <string name="notif_backup_failed">O backup automático falhou</string>
     <string name="notif_backup_failed_body">Não é possível gravar na pasta. Verifique-a em Configurações → Seus dados.</string>
     <string name="backup_password_title">Proteger com senha?</string>
-    <string name="backup_password_body">Sem a senha o backup não pode ser lido, nem por você: não há como recuperá-la.</string>
-    <string name="backup_password_auto_body">Para os backups feitos a partir de agora; os que já estão na pasta ficam como estão. Sem a senha um backup não pode ser lido, nem por você: não há como recuperá-la.</string>
+    <string name="backup_password_body">O backup não pode ser aberto sem esta senha, nem por você. Uma senha esquecida não pode ser recuperada.</string>
+    <string name="backup_password_auto_body">Usada nos backups feitos a partir de agora. Os que já estão na pasta não mudam. Um backup não pode ser aberto sem a senha dele, e uma senha esquecida não pode ser recuperada.</string>
     <string name="backup_password">Senha</string>
     <string name="backup_password_again">Repita a senha</string>
     <plurals name="backup_password_short">
@@ -497,14 +497,14 @@
         <item quantity="many">Pelo menos %1$d caracteres</item>
         <item quantity="other">Pelo menos %1$d caracteres</item>
     </plurals>
-    <string name="backup_password_differs">As duas não são iguais</string>
+    <string name="backup_password_differs">As senhas não coincidem</string>
     <string name="backup_lock">Proteger</string>
     <string name="backup_no_password">Sem senha</string>
     <string name="backup_unlock_title">Este backup está protegido</string>
     <string name="backup_unlock_body">Digite a senha usada ao salvá-lo.</string>
     <string name="backup_unlock">Importar</string>
     <string name="backup_checking">Verificando a senha…</string>
-    <string name="backup_wrong_password">Essa não é a senha dele</string>
+    <string name="backup_wrong_password">Senha incorreta</string>
     <string name="backup_import">Importar de um backup</string>
     <string name="backup_import_body">Adiciona os downloads que ele contém e restaura as configurações</string>
     <string name="backup_exported">Backup salvo</string>
@@ -535,7 +535,7 @@
     <string name="adblock_server_controld_body">Anúncios e rastreadores</string>
     <string name="adblock_server_custom">Outro servidor</string>
     <string name="adblock_server_checking">Verificando o servidor…</string>
-    <string name="adblock_server_invalid">Digite um endereço https://</string>
+    <string name="adblock_server_invalid">Digite um endereço que comece com https://</string>
     <string name="adblock_server_not_working">Esse servidor não respondeu como um servidor DNS over HTTPS</string>
     <string name="stats_title">Estatísticas</string>
     <string name="settings_stats_body">Totais, velocidades e principais sites, calculados a partir dos downloads concluídos</string>
@@ -592,14 +592,14 @@
     <string name="settings_charging_only">Somente ao carregar</string>
     <string name="settings_charging_only_body">Os downloads esperam até o telefone ser ligado na tomada</string>
     <string name="settings_min_battery">Pausar quando a bateria estiver abaixo de</string>
-    <string name="settings_min_battery_body">Não enquanto carrega. Eles continuam sozinhos quando começar a carregar.</string>
+    <string name="settings_min_battery_body">Não vale durante o carregamento. Os downloads continuam quando o telefone é conectado.</string>
     <string name="settings_min_battery_off">Não</string>
     <string name="settings_open_when_done">Abrir arquivos concluídos</string>
-    <string name="settings_open_when_done_body">Quando o Tailrace está na tela. Um app não é aberto: ele pode ser mostrado em Arquivos.</string>
+    <string name="settings_open_when_done_body">Enquanto o Tailrace está na tela. Arquivos de apps (APK) não são abertos, mas você pode mostrá-los em Arquivos.</string>
     <string name="settings_extract_zips">Extrair arquivos ZIP</string>
-    <string name="settings_extract_zips_body">Em uma pasta ao lado do arquivo compactado, que é mantido</string>
+    <string name="settings_extract_zips_body">Em uma pasta ao lado do arquivo ZIP, que é mantido.</string>
     <string name="settings_reset_folder">Redefinir</string>
-    <string name="settings_max_simultaneous">Máximo de downloads simultâneos</string>
+    <string name="settings_max_simultaneous">Downloads simultâneos</string>
     <string name="settings_speed_limit">Limite de velocidade</string>
     <string name="settings_speed_limit_off_body">Desativado · os downloads usam toda a velocidade que conseguirem</string>
     <string name="settings_speed_limit_unset_body">Ativado · digite uma velocidade acima de 0 para limitar</string>
@@ -622,7 +622,7 @@
     <string name="settings_speed_format_body">Para todas as velocidades e o limite de velocidade. 1 MB/s são 8 Mbps.</string>
     <string name="settings_default_connections">Conexões padrão</string>
     <string name="settings_wifi_only">Somente Wi-Fi por padrão</string>
-    <string name="settings_wifi_only_body">Novos downloads esperam uma rede sem limite de dados</string>
+    <string name="settings_wifi_only_body">Novos downloads esperam o Wi-Fi ou outra rede sem limite de dados</string>
     <string name="settings_auto_verify">Verificar automaticamente</string>
     <string name="settings_auto_verify_body">Conferir o hash assim que um download termina</string>
     <string name="settings_wallpaper_colors">Usar as cores do papel de parede</string>
@@ -644,7 +644,6 @@
     <string name="theme_dark">Escuro</string>
     <string name="browser_title">Navegador</string>
     <string name="browser_search_hint">Pesquise ou digite um link</string>
-    <string name="browser_address">Pesquise ou digite um endereço</string>
     <string name="browser_close_tab">Fechar guia</string>
     <string name="browser_new_tab">Nova guia</string>
     <string name="browser_new_private_tab">Nova guia privada</string>
@@ -692,7 +691,6 @@
     <string name="browser_copy_link">Copiar link da página</string>
     <string name="browser_page_progress">Carregando página</string>
     <string name="browser_history">Histórico</string>
-    <string name="browser_clear_data">Limpar dados</string>
     <string name="browser_history_no_match">Nenhum site visitado corresponde</string>
     <string name="browser_history_remove">Remover %1$s do histórico</string>
     <string name="browser_clear_title">Limpar dados de navegação</string>
@@ -742,7 +740,7 @@
     <string name="browser_folder_new">Nova pasta</string>
     <string name="browser_folder_name">Nome</string>
     <string name="browser_folder_rename">Renomear pasta</string>
-    <string name="browser_folder_joins">Já existe uma pasta com este nome: as duas viram uma só.</string>
+    <string name="browser_folder_joins">Já existe uma pasta com este nome. As duas serão combinadas.</string>
     <string name="browser_folder_remove">Remover pasta, manter favoritos</string>
     <string name="browser_folder_open">Aberta</string>
     <string name="browser_folder_closed">Fechada</string>
@@ -758,12 +756,12 @@
     <string name="browser_find_close">Fechar busca</string>
     <string name="browser_desktop_site">Versão para computador</string>
     <string name="browser_site_settings">Configurações do site</string>
-    <string name="browser_block_popups">Bloquear novas janelas</string>
-    <string name="browser_block_popups_body">Links que abrem uma nova janela ficam fechados neste site</string>
+    <string name="browser_block_popups">Bloquear pop-ups</string>
+    <string name="browser_block_popups_body">Este site não pode abrir novas janelas</string>
     <string name="browser_clear_site">Limpar os dados deste site</string>
     <string name="browser_site_cleared">Os cookies e dados deste site foram apagados</string>
     <string name="browser_site_done">Concluído</string>
-    <string name="browser_popup_blocked">Uma nova janela de %1$s foi bloqueada</string>
+    <string name="browser_popup_blocked">Um pop-up de %1$s foi bloqueado</string>
     <string name="browser_popup_allow">Permitir</string>
     <string name="browser_app_link">Este botão abre outro app.</string>
     <string name="browser_app_none">Nenhum app neste telefone consegue abrir isso.</string>
@@ -805,7 +803,7 @@
     <string name="torrent_swarm_count">%1$d (de %2$d)</string>
     <string name="torrent_peer_sources">Busca de pares</string>
     <string name="torrent_source_dht">Pares encontrados sem tracker (tabela hash distribuída)</string>
-    <string name="torrent_source_pex">Pares informados por outros pares (troca de pares)</string>
+    <string name="torrent_source_pex">Pares encontrados por outros pares (troca de pares)</string>
     <string name="torrent_source_lsd">Pares nesta rede (descoberta local)</string>
     <string name="torrent_source_on">Ativado</string>
     <string name="torrent_source_off">Desativado</string>
@@ -926,7 +924,7 @@
     <string name="proxy_failed">Não foi possível conectar pelo proxy</string>
     <string name="proxy_save">Salvar</string>
     <string name="proxy_invalid_server">Digite um nome ou endereço de servidor</string>
-    <string name="proxy_invalid_port">De 1 a 65535</string>
+    <string name="proxy_invalid_port">Digite uma porta de 1 a 65535</string>
     <string name="proxy_torrents_http">Por um proxy HTTP, os torrents alcançam os pares só por TCP: sem DHT.</string>
     <string name="proxy_for_torrent_peers">Usar o proxy para os pares</string>
     <string name="proxy_for_torrent_peers_body">Envia também o tráfego dos pares pelo proxy. Quando desativado, só os trackers usam o proxy e os pares se conectam diretamente.</string>
@@ -1031,7 +1029,7 @@
     <string name="web_seed_problem_size">O arquivo no servidor tem outro tamanho</string>
     <string name="web_seed_problem_ranges">O servidor só envia o arquivo inteiro, não partes dele</string>
     <string name="web_seed_problem_unreachable">O link não funciona</string>
-    <string name="web_seed_problem_bad_data">As partes não conferem com o torrent: é outro arquivo</string>
+    <string name="web_seed_problem_bad_data">O que ele enviou não confere com o torrent: é outro arquivo</string>
     <string name="web_seed_problem_proxy">Não usada enquanto os pares passam por um proxy</string>
     <string name="web_seed_add_title">Adicionar link web</string>
     <string name="web_seed_add_body">Um link para um dos arquivos deste torrent em um servidor web, ou para uma pasta com todos. As partes chegam junto com as dos pares, então o torrent baixa mais rápido.</string>
@@ -1053,7 +1051,7 @@
     <string name="browser_connection_insecure">A conexão não é segura</string>
     <string name="browser_connection_secure_body">Ninguém consegue ler no caminho o que você envia aqui, como senhas.</string>
     <string name="browser_connection_insecure_body">Outras pessoas na rede podem ler ou alterar o que você envia aqui. Não digite senhas.</string>
-    <string name="browser_connection_accepted_body">O certificado está errado e você escolheu continuar. Não digite senhas aqui.</string>
+    <string name="browser_connection_accepted_body">O certificado deste site não é válido e você escolheu continuar. Não digite senhas aqui.</string>
     <string name="browser_ssl_title">A conexão não é segura</string>
     <string name="browser_ssl_body">Não foi possível verificar o certificado de %1$s (%2$s). Sua conexão pode estar sendo interceptada.</string>
     <string name="browser_ssl_go_back">Voltar</string>
@@ -1077,7 +1075,7 @@
     <string name="proxy_wrong_login">O proxy não aceitou o nome de usuário ou a senha</string>
     <string name="ssl_expired">ele expirou</string>
     <string name="ssl_other_site">ele pertence a outro site</string>
-    <string name="ssl_untrusted">o emissor não é confiável para o telefone</string>
+    <string name="ssl_untrusted">o telefone não confia no emissor</string>
     <string name="ssl_not_yet_valid">ele ainda não é válido</string>
     <string name="ssl_invalid_date">a data dele está errada</string>
     <string name="ssl_invalid">ele não é válido</string>
@@ -1204,7 +1202,7 @@
         <item quantity="many">%1$d de downloads agendados</item>
     </plurals>
     <string name="settings_video_quality">Qualidade de vídeo inicial</string>
-    <string name="settings_video_quality_body">Com qual o Novo download começa para um vídeo de uma página. Se não houver, com a próxima abaixo.</string>
+    <string name="settings_video_quality_body">Vem selecionada ao baixar um vídeo de uma página. Se não estiver disponível, vem a próxima abaixo.</string>
     <string name="video_quality_playing">A mesma do player</string>
     <string name="video_quality_best">A melhor disponível</string>
     <string name="video_quality_up_to">Até %1$s</string>

@@ -63,13 +63,13 @@ class BackupSettingsTest {
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[0].performTextReplacement("short")
         fields[1].performTextReplacement("short")
-        compose.onNodeWithText("Lock it").assertIsNotEnabled()
+        compose.onNodeWithText("Lock").assertIsNotEnabled()
         fields[0].performTextReplacement("correct horse")
         fields[1].performTextReplacement("correct horsf")
-        compose.onNodeWithText("The two aren’t the same").assertExists()
-        compose.onNodeWithText("Lock it").assertIsNotEnabled()
+        compose.onNodeWithText("The passwords don’t match").assertExists()
+        compose.onNodeWithText("Lock").assertIsNotEnabled()
         fields[1].performTextReplacement("correct horse")
-        compose.onNodeWithText("Lock it").assertIsEnabled().performClick()
+        compose.onNodeWithText("Lock").assertIsEnabled().performClick()
         compose.onNodeWithText("No password").performClick()
         assertEquals(listOf("correct horse", null), chosen)
     }
@@ -81,6 +81,6 @@ class BackupSettingsTest {
         compose.onNodeWithText("Import").assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).performTextReplacement("nope")
         compose.onNodeWithText("Import").performClick()
-        compose.onNodeWithText("That isn’t its password").assertExists()
+        compose.onNodeWithText("Wrong password").assertExists()
     }
 }

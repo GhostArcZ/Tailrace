@@ -242,7 +242,7 @@ internal fun historyByDay(entries: List<HistoryEntry>, today: LocalDate, zone: Z
 private fun ClearDataButton(onClick: () -> Unit) {
     TextButton(onClick = onClick) {
         Icon(painterResource(R.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(Dimens.IconSmall))
-        Text(stringResource(R.string.browser_clear_data), modifier = Modifier.padding(start = Spacing.s))
+        Text(stringResource(R.string.browser_clear_title), modifier = Modifier.padding(start = Spacing.s))
     }
 }
 
