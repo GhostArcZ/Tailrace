@@ -620,6 +620,10 @@
         <item quantity="one">%1$d Tab geschlossen</item>
         <item quantity="other">%1$d Tabs geschlossen</item>
     </plurals>
+    <plurals name="browser_private_closed">
+        <item quantity="one">%1$d privater Tab geschlossen</item>
+        <item quantity="other">%1$d private Tabs geschlossen</item>
+    </plurals>
     <plurals name="browser_tabs_button">
         <item quantity="one">%1$d Tab offen</item>
         <item quantity="other">%1$d Tabs offen</item>
@@ -675,6 +679,10 @@
     <string name="browser_video_playing">Läuft gerade</string>
     <string name="browser_page_crashed">Die Seite ist abgestürzt und wurde neu geladen.</string>
     <string name="browser_page_crashed_closed">Die Seite stürzt immer wieder ab und wurde deshalb geschlossen.</string>
+    <string name="browser_failed_title">Diese Seite lässt sich nicht öffnen</string>
+    <string name="browser_failed_not_found">Unter %1$s wurde keine Website gefunden. Prüfe die Adresse und deine Verbindung.</string>
+    <string name="browser_failed_no_answer">%1$s antwortet nicht. Prüfe deine Verbindung und versuche es noch einmal.</string>
+    <string name="browser_failed_other">Beim Öffnen von %1$s ist etwas schiefgegangen. Versuche es gleich noch einmal.</string>
     <string name="browser_download_started">Download gestartet</string>
     <string name="browser_download_view">Ansehen</string>
     <string name="browser_video_one">Video herunterladen</string>
@@ -988,6 +996,9 @@
     <string name="browser_share_page">Teilen</string>
     <string name="browser_connection_secure">Verbindung ist sicher</string>
     <string name="browser_connection_insecure">Verbindung ist nicht sicher</string>
+    <string name="browser_connection_secure_body">Was du hier sendest, etwa Passwörter, kann unterwegs niemand lesen.</string>
+    <string name="browser_connection_insecure_body">Andere im Netzwerk können lesen oder ändern, was du hier sendest. Gib keine Passwörter ein.</string>
+    <string name="browser_connection_accepted_body">Das Zertifikat stimmt nicht, und du hast dich entschieden fortzufahren. Gib hier keine Passwörter ein.</string>
     <string name="browser_ssl_title">Verbindung ist nicht sicher</string>
     <string name="browser_ssl_body">Das Zertifikat für %1$s konnte nicht geprüft werden (%2$s). Deine Verbindung wird vielleicht abgefangen.</string>
     <string name="browser_ssl_go_back">Zurück</string>

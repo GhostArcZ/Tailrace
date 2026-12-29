@@ -82,8 +82,8 @@ import com.tailrace.app.ui.theme.Spacing
 
 /**
  * The open tabs, as cards with a picture of each page (taken when it was last left), the shown
- * one outlined. A tap shows a tab; its cross, or swiping the card sideways, closes it; the bar opens
- * a new tab or closes them all. The floating navigation stays below, as on the other main screens.
+ * one outlined, private ones in the colours of their own. A tap shows a tab; its cross, or swiping the
+ * card sideways, closes it; the bar opens a new tab or a private one, its menu closes them all. The floating navigation stays below, as on the other main screens.
  *
  * [onPicturePlaced] says where each card's picture is in the window, for the page to zoom into it
  * and out of it ([hiddenId]'s picture is left out meanwhile: the zooming one stands in for it).
@@ -126,19 +126,12 @@ fun TabSwitcher(
             IconButton(onClick = onNewTab) {
                 Icon(painterResource(R.drawable.ic_add), contentDescription = stringResource(R.string.browser_new_tab))
             }
+            PrivateButton(active = false, onClick = onNewPrivateTab)
             Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.action_more))
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.browser_new_private_tab)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_private), contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onNewPrivateTab()
-                        },
-                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.browser_reopen_tab)) },
                         enabled = canReopen,
@@ -208,15 +201,18 @@ fun TabSwitcher(
                 DisposableEffect(tab.id) {
                     onDispose { onPictureDisposed(tab.id) }
                 }
-                TabCard(
-                    tab = tab,
-                    current = tab.id == currentId,
-                    onSelect = { onSelect(tab.id) },
-                    onClose = { onClose(tab.id) },
-                    pictureHidden = tab.id == hiddenId,
-                    onPicturePlaced = { onPicturePlaced(tab.id, it) },
-                    modifier = Modifier.animateItem(),
-                )
+                val card = Modifier.animateItem()
+                PrivateTheme(tab.private) {
+                    TabCard(
+                        tab = tab,
+                        current = tab.id == currentId,
+                        onSelect = { onSelect(tab.id) },
+                        onClose = { onClose(tab.id) },
+                        pictureHidden = tab.id == hiddenId,
+                        onPicturePlaced = { onPicturePlaced(tab.id, it) },
+                        modifier = card,
+                    )
+                }
             }
         }
     }

@@ -662,6 +662,10 @@
         <item quantity="one">%1$d tab closed</item>
         <item quantity="other">%1$d tabs closed</item>
     </plurals>
+    <plurals name="browser_private_closed">
+        <item quantity="one">%1$d private tab closed</item>
+        <item quantity="other">%1$d private tabs closed</item>
+    </plurals>
     <plurals name="browser_tabs_button">
         <item quantity="one">%1$d tab open</item>
         <item quantity="other">%1$d tabs open</item>
@@ -717,6 +721,10 @@
     <string name="browser_video_playing">Playing</string>
     <string name="browser_page_crashed">The page stopped working and was loaded again.</string>
     <string name="browser_page_crashed_closed">The page keeps stopping, so it was closed.</string>
+    <string name="browser_failed_title">Can’t open this page</string>
+    <string name="browser_failed_not_found">No site was found at %1$s. Check the address and your connection.</string>
+    <string name="browser_failed_no_answer">%1$s didn’t answer. Check your connection, then try again.</string>
+    <string name="browser_failed_other">Something went wrong while opening %1$s. Try again in a moment.</string>
     <string name="browser_download_started">Download started</string>
     <string name="browser_download_view">View</string>
     <string name="browser_video_one">Download video</string>
@@ -1049,6 +1057,9 @@
     <string name="browser_share_page">Share</string>
     <string name="browser_connection_secure">Connection is secure</string>
     <string name="browser_connection_insecure">Connection is not secure</string>
+    <string name="browser_connection_secure_body">What you send here, such as passwords, can’t be read on the way.</string>
+    <string name="browser_connection_insecure_body">Others on the network can read or change what you send here. Don’t enter passwords.</string>
+    <string name="browser_connection_accepted_body">Its certificate is wrong, and you chose to go on. Don’t enter passwords here.</string>
     <string name="browser_ssl_title">Connection is not secure</string>
     <string name="browser_ssl_body">The certificate for %1$s could not be verified (%2$s). Your connection might be intercepted.</string>
     <string name="browser_ssl_go_back">Go back</string>

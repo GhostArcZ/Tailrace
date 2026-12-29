@@ -661,6 +661,11 @@
         <item quantity="many">%1$d onglets fermés</item>
         <item quantity="other">%1$d onglets fermés</item>
     </plurals>
+    <plurals name="browser_private_closed">
+        <item quantity="one">%1$d onglet privé fermé</item>
+        <item quantity="many">%1$d onglets privés fermés</item>
+        <item quantity="other">%1$d onglets privés fermés</item>
+    </plurals>
     <plurals name="browser_tabs_button">
         <item quantity="one">%1$d onglet ouvert</item>
         <item quantity="many">%1$d onglets ouverts</item>
@@ -718,6 +723,10 @@
     <string name="browser_video_playing">En lecture</string>
     <string name="browser_page_crashed">La page a cessé de fonctionner et a été rechargée.</string>
     <string name="browser_page_crashed_closed">La page s’arrête sans cesse : elle a été fermée.</string>
+    <string name="browser_failed_title">Impossible d’ouvrir cette page</string>
+    <string name="browser_failed_not_found">Aucun site trouvé à l’adresse %1$s. Vérifiez l’adresse et votre connexion.</string>
+    <string name="browser_failed_no_answer">%1$s n’a pas répondu. Vérifiez votre connexion, puis réessayez.</string>
+    <string name="browser_failed_other">Un problème est survenu à l’ouverture de %1$s. Réessayez dans un instant.</string>
     <string name="browser_download_started">Téléchargement démarré</string>
     <string name="browser_download_view">Voir</string>
     <string name="browser_video_one">Télécharger la vidéo</string>
@@ -1042,6 +1051,9 @@
     <string name="browser_share_page">Partager</string>
     <string name="browser_connection_secure">La connexion est sécurisée</string>
     <string name="browser_connection_insecure">La connexion n’est pas sécurisée</string>
+    <string name="browser_connection_secure_body">Personne ne peut lire en chemin ce que vous envoyez ici, comme vos mots de passe.</string>
+    <string name="browser_connection_insecure_body">D’autres personnes sur le réseau peuvent lire ou modifier ce que vous envoyez ici. Ne saisissez pas de mot de passe.</string>
+    <string name="browser_connection_accepted_body">Son certificat est incorrect et vous avez choisi de continuer. Ne saisissez pas de mot de passe ici.</string>
     <string name="browser_ssl_title">La connexion n’est pas sécurisée</string>
     <string name="browser_ssl_body">Le certificat de %1$s n’a pas pu être vérifié (%2$s). Votre connexion est peut-être interceptée.</string>
     <string name="browser_ssl_go_back">Revenir</string>

@@ -218,10 +218,11 @@ private fun LinkAction(@DrawableRes icon: Int, label: String, onClick: () -> Uni
     }
 }
 
-/** One site's choices: its new windows, its ad-block exception, and its data. */
+/** One site's connection, and its choices: its new windows, its ad-block exception, and its data. */
 @Composable
 internal fun SiteSettingsDialog(
     site: String,
+    connection: Connection?,
     popupsBlocked: Boolean,
     onPopupsBlocked: (Boolean) -> Unit,
     adsAllowed: Boolean = false,
@@ -238,6 +239,7 @@ internal fun SiteSettingsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(Spacing.s),
             ) {
+                if (connection != null) ConnectionRow(connection)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -281,6 +283,32 @@ internal fun SiteSettingsDialog(
     )
 }
 
+/** Whether what goes to the site and back can be read on the way, and what that means. */
+@Composable
+private fun ConnectionRow(connection: Connection) {
+    val secure = connection == Connection.SECURE
+    val body = when (connection) {
+        Connection.SECURE -> R.string.browser_connection_secure_body
+        Connection.INSECURE -> R.string.browser_connection_insecure_body
+        Connection.ACCEPTED -> R.string.browser_connection_accepted_body
+    }
+    Row(Modifier.fillMaxWidth().padding(bottom = Spacing.s), horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
+        Icon(
+            painterResource(if (secure) R.drawable.ic_shield_lock else R.drawable.ic_warning),
+            contentDescription = null,
+            tint = if (secure) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(if (secure) R.string.browser_connection_secure else R.string.browser_connection_insecure),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(stringResource(body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 /** Warns when a site's TLS certificate fails validation. Cancels by default. */
 @Composable
 internal fun SslErrorDialog(
@@ -318,6 +346,8 @@ internal fun HttpAuthDialog(
     realm: String?,
     onSignIn: (username: String, password: String) -> Unit,
     onCancel: () -> Unit,
+    /** What is typed goes to the site encrypted; said when it doesn't. */
+    secure: Boolean = true,
 ) {
     val user = rememberTextFieldState()
     val pass = rememberTextFieldState()
@@ -335,6 +365,7 @@ internal fun HttpAuthDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (!secure) ConnectionRow(Connection.INSECURE)
                 LabeledField(
                     state = user,
                     label = stringResource(R.string.browser_auth_username),

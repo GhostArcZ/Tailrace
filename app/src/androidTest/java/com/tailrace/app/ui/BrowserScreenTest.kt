@@ -70,7 +70,7 @@ class BrowserScreenTest {
         compose.onNodeWithText("Mirror downloads").assertExists()
         compose.onNodeWithText("example.com/files").assertExists()
         compose.onNodeWithTag("page").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Close tab").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Reload page").assertDoesNotExist()
     }
 
     @Test
@@ -113,14 +113,26 @@ class BrowserScreenTest {
     }
 
     @Test
-    fun anOpenPageShowsItsBarAndTheCloseButtonClosesTheTab() {
+    fun anOpenPageShowsItsBarAndItsMenuClosesTheTab() {
         var closed = 0
         show(BrowserUiState(url = "https://www.example.com/files"), BrowserActions(onClose = { closed++ }))
         compose.onNodeWithTag("page").assertExists()
         compose.onNodeWithText("example.com/files").assertExists()
         compose.onNodeWithText("History").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Close tab").performClick()
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Close tab").performClick()
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun aNewPrivateTabIsOneTapAwayWithAndWithoutAPage() {
+        var opened = 0
+        var state by mutableStateOf(BrowserUiState())
+        compose.setContent { PreviewTheme { BrowserScreen(state, BrowserActions(onNewPrivateTab = { opened++ })) { Box(it) } } }
+        compose.onNodeWithContentDescription("New private tab").performClick()
+        state = BrowserUiState(url = "https://www.example.com/files")
+        compose.onNodeWithContentDescription("New private tab").performClick()
+        assertEquals(2, opened)
     }
 
     @Test

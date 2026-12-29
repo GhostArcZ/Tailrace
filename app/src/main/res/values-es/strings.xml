@@ -660,6 +660,11 @@
         <item quantity="many">%1$d pestañas cerradas</item>
         <item quantity="other">%1$d pestañas cerradas</item>
     </plurals>
+    <plurals name="browser_private_closed">
+        <item quantity="one">%1$d pestaña privada cerrada</item>
+        <item quantity="many">%1$d pestañas privadas cerradas</item>
+        <item quantity="other">%1$d pestañas privadas cerradas</item>
+    </plurals>
     <plurals name="browser_tabs_button">
         <item quantity="one">%1$d pestaña abierta</item>
         <item quantity="many">%1$d pestañas abiertas</item>
@@ -717,6 +722,10 @@
     <string name="browser_video_playing">Reproduciendo</string>
     <string name="browser_page_crashed">La página dejó de funcionar y se volvió a cargar.</string>
     <string name="browser_page_crashed_closed">La página deja de funcionar una y otra vez, así que se cerró.</string>
+    <string name="browser_failed_title">No se puede abrir esta página</string>
+    <string name="browser_failed_not_found">No se encontró ningún sitio en %1$s. Revisa la dirección y tu conexión.</string>
+    <string name="browser_failed_no_answer">%1$s no respondió. Revisa tu conexión y vuelve a intentarlo.</string>
+    <string name="browser_failed_other">Algo salió mal al abrir %1$s. Vuelve a intentarlo en un momento.</string>
     <string name="browser_download_started">Descarga iniciada</string>
     <string name="browser_download_view">Ver</string>
     <string name="browser_video_one">Descargar vídeo</string>
@@ -1041,6 +1050,9 @@
     <string name="browser_share_page">Compartir</string>
     <string name="browser_connection_secure">La conexión es segura</string>
     <string name="browser_connection_insecure">La conexión no es segura</string>
+    <string name="browser_connection_secure_body">Nadie puede leer por el camino lo que envías aquí, como las contraseñas.</string>
+    <string name="browser_connection_insecure_body">Otras personas de la red pueden leer o cambiar lo que envías aquí. No escribas contraseñas.</string>
+    <string name="browser_connection_accepted_body">Su certificado no es correcto y elegiste continuar. No escribas contraseñas aquí.</string>
     <string name="browser_ssl_title">La conexión no es segura</string>
     <string name="browser_ssl_body">No se pudo verificar el certificado de %1$s (%2$s). Alguien podría estar interceptando tu conexión.</string>
     <string name="browser_ssl_go_back">Volver</string>

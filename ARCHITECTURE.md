@@ -328,11 +328,23 @@ older ones save their state and are rebuilt when shown. All WebViews share one r
 can crash or be ended for memory: each tab then drops its view and loads again, rather than taking the
 app down with it. A WebView is made with the activity's context, because password managers rely on it.
 
+**The screen.** `BrowserRoute` puts the parts together: `BrowserControls` does what the bar, the menus and
+the switcher ask for, `PageState` holds what is shown of a page, `PageLinks` takes the links that are no
+page (files, magnet links, other apps), `PageVideoButton` is the round button and `SwitcherState` the tab
+switcher. Every WebView's client is a `TabClient`, so a page's requests go through `PageRequests` (proxy, ad
+blocker, videos) whether it is on screen, a new window or waiting.
+
+**Questions a page asks.** A wrong certificate and a site's sign-in go through `PagePrompts`: only the tab on
+screen may ask, only for the site of its page, and a question goes away with its tab, so it never stands
+over another site's page. The address box shows no name or password from an address, and keeps the end of a
+long host in view.
+
 **Out of sight.** Pages' timers stop while the Browser isn't on screen, unless a page is handing over a
 file. They stop for all WebViews together; Android has no way to stop them for one.
 
 **Private tabs** use a WebView profile of their own. Its cookies and storage are cleared when the last
-one closes, and nothing is written to the history.
+one closes, and nothing is written to the history. They have colours of their own
+(`PrivateTheme`), whatever the app's theme.
 
 **Downloads that need a sign-in.** A download from a page keeps the user agent and the referrer. Cookies
 are never stored with it: they are read from the WebView for each request, and only for that host.

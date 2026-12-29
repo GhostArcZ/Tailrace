@@ -780,6 +780,14 @@
         <item quantity="many">تم إغلاق %1$d علامة تبويب</item>
         <item quantity="other">تم إغلاق %1$d علامة تبويب</item>
     </plurals>
+    <plurals name="browser_private_closed">
+        <item quantity="zero">تم إغلاق %1$d علامة تبويب خاصة</item>
+        <item quantity="one">تم إغلاق علامة تبويب خاصة واحدة</item>
+        <item quantity="two">تم إغلاق علامتي تبويب خاصتين</item>
+        <item quantity="few">تم إغلاق %1$d علامات تبويب خاصة</item>
+        <item quantity="many">تم إغلاق %1$d علامة تبويب خاصة</item>
+        <item quantity="other">تم إغلاق %1$d علامة تبويب خاصة</item>
+    </plurals>
     <plurals name="browser_tabs_button">
         <item quantity="zero">%1$d علامة تبويب مفتوحة</item>
         <item quantity="one">علامة تبويب واحدة مفتوحة</item>
@@ -843,6 +851,10 @@
     <string name="browser_video_playing">قيد التشغيل</string>
     <string name="browser_page_crashed">توقفت الصفحة عن العمل وأُعيد تحميلها.</string>
     <string name="browser_page_crashed_closed">تتوقف الصفحة عن العمل باستمرار، لذا أُغلقت.</string>
+    <string name="browser_failed_title">تعذّر فتح هذه الصفحة</string>
+    <string name="browser_failed_not_found">لم يُعثر على موقع باسم %1$s. تحقّق من العنوان ومن اتصالك.</string>
+    <string name="browser_failed_no_answer">لم يستجب %1$s. تحقّق من اتصالك، ثم حاول مجددًا.</string>
+    <string name="browser_failed_other">حدث خطأ أثناء فتح %1$s. حاول مجددًا بعد قليل.</string>
     <string name="browser_download_started">بدأ التنزيل</string>
     <string name="browser_download_view">عرض</string>
     <string name="browser_video_one">تنزيل الفيديو</string>
@@ -1200,6 +1212,9 @@
     <string name="browser_share_page">مشاركة</string>
     <string name="browser_connection_secure">الاتصال آمن</string>
     <string name="browser_connection_insecure">الاتصال غير آمن</string>
+    <string name="browser_connection_secure_body">لا يمكن لأحد قراءة ما ترسله هنا في الطريق، مثل كلمات المرور.</string>
+    <string name="browser_connection_insecure_body">يمكن لآخرين على الشبكة قراءة ما ترسله هنا أو تغييره. لا تُدخل كلمات مرور.</string>
+    <string name="browser_connection_accepted_body">شهادة هذا الموقع غير صحيحة، وقد اخترت المتابعة. لا تُدخل كلمات مرور هنا.</string>
     <string name="browser_ssl_title">الاتصال غير آمن</string>
     <string name="browser_ssl_body">تعذّر التحقق من شهادة %1$s ‏(%2$s). قد يكون اتصالك معترَضًا.</string>
     <string name="browser_ssl_go_back">رجوع</string>

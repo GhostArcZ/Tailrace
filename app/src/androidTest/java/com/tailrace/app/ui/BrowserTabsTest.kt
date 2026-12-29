@@ -1,5 +1,6 @@
 package com.tailrace.app.ui
 
+import androidx.compose.ui.test.hasContentDescription
 import android.os.Build
 import android.os.Process
 import android.webkit.RenderProcessGoneDetail
@@ -321,8 +322,8 @@ class BrowserTabsTest {
         compose.waitForIdle()
         assertEquals("http://127.0.0.1:9/typed", second.url)
         assertEquals(2, vm.tabs.value.size)
-        // The page is shown (its bar has the close button), not the start screen.
-        compose.onNodeWithContentDescription("Close tab").assertExists()
+        // The page is shown (its bar loads it again, or stops it), not the start screen.
+        compose.onNode(hasContentDescription("Reload page") or hasContentDescription("Stop loading")).assertExists()
     }
 
     @Test
