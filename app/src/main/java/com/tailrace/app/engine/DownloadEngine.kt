@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -424,10 +425,7 @@ class DownloadEngine @Inject constructor(
                 store.update(id) { it.copy(partLocation = location) }
                 files.openPart(location).use { part ->
                     part.setLength(0)
-                    source.inputStream().channel.use { from ->
-                        var at = 0L
-                        while (at < from.size()) at += part.channel.transferFrom(from, at, from.size() - at).also { if (it <= 0) throw IOException("Couldn't copy the file") }
-                    }
+                    source.inputStream().channel.use { from -> part.channel.appendAll(from, at = 0) { ensureActive() } }
                     part.channel.force(false)
                 }
             }
@@ -1321,16 +1319,21 @@ class DownloadEngine @Inject constructor(
                 onConnecting = onConnecting,
             )
         }
-        // The job is in place before the task is visible to pause, cancel or reconcile.
-        r.job = scope.launch(start = CoroutineStart.LAZY) {
-            val result = runCatching { r.task.run() }
+        // The job is in place before the task is visible to pause, cancel or reconcile. Atomic: stopped
+        // before its first line ran, it still says that it ended; otherwise it would count as running for good.
+        val visible = CompletableDeferred<Unit>()
+        r.job = scope.launch(start = CoroutineStart.ATOMIC) {
+            val result = runCatching {
+                visible.await()
+                r.task.run()
+            }
             withContext(NonCancellable) { onTaskEnded(r, result) }
         }
         running[id] = r
         // Started again (a save that failed, retried): any "more" asked for as it last finished is in its row.
         moreAfterFinish.remove(id)
         _busy.value = true
-        r.job.start()
+        visible.complete(Unit)
     }
 
     /**

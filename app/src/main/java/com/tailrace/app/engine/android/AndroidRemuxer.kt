@@ -544,9 +544,10 @@ class AndroidRemuxer internal constructor(
     private fun copySamples(writer: SampleWriter, sources: List<Source>, check: () -> Unit) {
         // Streams often start at a large timestamp (10 s into a transport stream): start at zero.
         val base = sources.filter { it.hasSample }.minOfOrNull { it.extractor.sampleTime + it.shift } ?: 0L
+        // What the files say of their biggest sample is theirs to make up; the buffer grows for one that really is.
         val capacity = sources.flatMap { it.formats }.maxOf { f ->
             if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
-        }.coerceAtLeast(MIN_SAMPLE_BYTES)
+        }.coerceIn(MIN_SAMPLE_BYTES, MAX_FIRST_BUFFER_BYTES)
         val readers = sources.map { SourceReader(it, sampleBufferBytes ?: capacity, knowsSampleSize) }
         // Picture and sound in files of their own are read side by side: finding the next sample
         // is most of the work, and neither has to wait for the other. One file has one reader anyway.
@@ -849,6 +850,7 @@ class AndroidRemuxer internal constructor(
         const val SMALL_INPUT_BYTES = 1L shl 20
 
         const val MIN_SAMPLE_BYTES = 1 shl 20
+        const val MAX_FIRST_BUFFER_BYTES = 8 shl 20
 
         /** The rotations an MP4 can say. */
         val QUARTER_TURNS = setOf(0, 90, 180, 270)

@@ -31,6 +31,12 @@ class HlsServer(private val content: MutableMap<String, ByteArray> = HashMap()) 
     /** On: any request for a range is refused with this, a plain one is served. */
     @Volatile var refuseRanges: Int? = null
 
+    /** How far a range starts after the one asked for: a server that answers with other bytes. */
+    @Volatile var rangesOffBy = 0
+
+    /** Paths whose bytes come a few at a time. */
+    val trickling = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** The bytes sent as bodies, by path. */
     val sent = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -92,7 +98,7 @@ class HlsServer(private val content: MutableMap<String, ByteArray> = HashMap()) 
         refuseRanges?.let { if (range != null) return MockResponse.Builder().code(it).build() }
         if (range != null && ranges) {
             val (a, b) = range.removePrefix("bytes=").split('-')
-            val start = a.toInt()
+            val start = a.toInt() + rangesOffBy
             val end = if (b.isEmpty()) body.size - 1 else minOf(b.toInt(), body.size - 1)
             sent.merge(path, end + 1L - start, Long::plus)
             return MockResponse.Builder().code(206)
@@ -101,6 +107,7 @@ class HlsServer(private val content: MutableMap<String, ByteArray> = HashMap()) 
         }
         sent.merge(path, body.size.toLong(), Long::plus)
         return MockResponse.Builder().code(200).headersDelay(slow[path] ?: delayMs, java.util.concurrent.TimeUnit.MILLISECONDS).body(Buffer().write(body))
+            .apply { if (path in trickling) throttleBody(5, 10, java.util.concurrent.TimeUnit.MILLISECONDS) }
             .apply { if (path in cut) onResponseBody(mockwebserver3.SocketEffect.CloseSocket()) }
             .build()
     }

@@ -256,6 +256,39 @@ class StreamTaskTest {
     }
 
     @Test
+    fun encryptedSubtitlesThatComeAFewBytesAtATimeAreDecrypted() = runBlocking {
+        hls.mount("/ts", "ts", listOf("media.m3u8", "seg0.ts", "seg1.ts", "seg2.ts"))
+        val key = ByteArray(16) { it.toByte() }
+        val enc = Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(ByteArray(16)))
+            doFinal("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n".toByteArray())
+        }
+        hls.put("/subs/key", key)
+        hls.put("/subs/a.vtt", enc)
+        hls.trickling += "/subs/a.vtt"
+        hls.put("/subs/en.m3u8", "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:4,\na.vtt\n#EXT-X-ENDLIST\n")
+        val id = newStream("/ts/media.m3u8")
+        store.update(id) { it.copy(subtitleUrl = url("/subs/en.m3u8"), subtitleLanguage = "en") }
+
+        task(id, RecordingRemuxer()).run()
+
+        val saved = File(files.streamDir(id), StreamTask.SUBTITLES_FILE).readText()
+        assertTrue(saved, saved.startsWith("WEBVTT") && saved.trimEnd().endsWith("00:01.000\nHello"))
+    }
+
+    @Test
+    fun otherBytesThanTheRangeAskedForAreNotJoined() = runBlocking {
+        hls.put("/r/all.ts", ByteArray(3000) { (it % 251).toByte() })
+        hls.put("/r/media.m3u8", "#EXTM3U\n#EXTINF:2,\n#EXT-X-BYTERANGE:1000@0\nall.ts\n#EXTINF:2,\n#EXT-X-BYTERANGE:1000\nall.ts\n#EXT-X-ENDLIST\n")
+        hls.rangesOffBy = 188
+        val id = newStream("/r/media.m3u8")
+
+        val failure = runCatching { task(id, RecordingRemuxer()).run() }.exceptionOrNull()
+
+        assertEquals(DownloadError.SERVER_ERROR, (failure as TransferException).error)
+    }
+
+    @Test
     fun separateVideoAndAudioAreTwoInputs() = runBlocking {
         hls.mount("/sp", "split", listOf("video.m3u8", "audio.m3u8", "video_seg0.ts", "video_seg1.ts", "video_seg2.ts", "audio_seg0.ts", "audio_seg1.ts", "audio_seg2.ts", "audio_seg3.ts"))
         val id = newStream("/sp/video.m3u8", audio = "/sp/audio.m3u8")

@@ -1,6 +1,7 @@
 package com.tailrace.app.engine.stream
 
 import com.tailrace.app.domain.model.BrowserSession
+import com.tailrace.app.engine.http.HttpHeaders
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -350,7 +351,7 @@ class HlsLoader(private val client: OkHttpClient) {
             val pick = names.lastOrNull { n -> n.lowercase() !in genericNames && !n.all { it.isDigit() } && n.length > 1 }
                 ?: parsed?.host
                 ?: "video"
-            val base = pick.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "video" }
+            val base = HttpHeaders.sanitizeFileName(pick.replace('/', '_').replace('\\', '_')).ifEmpty { "video" }
             return base + if (audioOnly) ".m4a" else ".mp4"
         }
     }

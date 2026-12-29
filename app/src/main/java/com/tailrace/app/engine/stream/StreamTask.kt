@@ -14,6 +14,7 @@ import com.tailrace.app.engine.RetryPolicy
 import com.tailrace.app.engine.RateLimit
 import com.tailrace.app.engine.TransferException
 import com.tailrace.app.engine.TransferTask
+import com.tailrace.app.engine.appendAll
 import com.tailrace.app.engine.http.HttpHeaders
 import com.tailrace.app.engine.http.HttpProber
 import com.tailrace.app.engine.http.executeCancellable
@@ -754,6 +755,13 @@ class StreamTask(
                 throw RetryPolicy.forStatus(code, HttpHeaders.retryAfterOf(response))
                     ?: TransferException(DownloadError.UNKNOWN, retryable = false, message = "HTTP $code")
             }
+            // Another piece than the one asked for would be joined in its place, and nothing would say so.
+            if (code == 206 && offset != null) {
+                val sent = HttpHeaders.parseContentRange(response.header(HttpProber.CONTENT_RANGE))
+                if (sent != null && sent.start != offset) {
+                    throw TransferException(DownloadError.SERVER_ERROR, retryable = true, message = "Asked for byte $offset on, got ${sent.start} on")
+                }
+            }
             // Pieces of two files would join into neither.
             val fileLength = if (code == 206) response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() else response.header("Content-Length")?.toLongOrNull()
             if (part.fileLength != null && fileLength != null && fileLength != part.fileLength) {
@@ -1195,18 +1203,9 @@ class StreamTask(
         try {
             part.setLength(0)
             var position = 0L
+            val context = currentCoroutineContext()
             for (file in sources) {
-                FileInputStream(file).channel.use { source ->
-                    val size = source.size()
-                    var copied = 0L
-                    while (copied < size) {
-                        currentCoroutineContext().ensureActive()
-                        val n = part.channel.transferFrom(source, position + copied, min(COPY_STEP, size - copied))
-                        if (n <= 0) throw IOException("Couldn't copy ${file.name}")
-                        copied += n
-                    }
-                    position += size
-                }
+                FileInputStream(file).channel.use { source -> position += part.channel.appendAll(source, position) { context.ensureActive() } }
             }
             part.channel.force(false)
         } catch (e: IOException) {
@@ -1346,12 +1345,12 @@ class StreamTask(
                 val want = minOf(buf.size.toLong(), left).toInt()
                 val n = stream.read(buf, 0, want)
                 if (n < 0) break
-                val plain = cipher?.update(buf, 0, n)
-                val data = plain ?: buf
-                val count = plain?.size ?: n
+                left -= n
+                // Null for less than a block: it comes with the bytes after it.
+                val data = if (cipher == null) buf else cipher.update(buf, 0, n) ?: continue
+                val count = if (cipher == null) n else data.size
                 if (out.size() + count > cap) return@execute null
                 out.write(data, 0, count)
-                left -= n
             }
             if (cipher != null) {
                 val tail = cipher.doFinal()
@@ -1442,9 +1441,6 @@ class StreamTask(
 
         /** The MP4 while it is made during the download. */
         const val LIVE_FILE = "combined.live"
-
-        /** How much is copied between two looks at whether the task was stopped. */
-        private const val COPY_STEP = 8L shl 20
 
         /** Room to spare in app storage beyond the joined tracks' size before the MP4 is made there. */
         private const val MUX_HEADROOM_BYTES = 64L shl 20
