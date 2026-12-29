@@ -157,7 +157,7 @@ class DownloadNotifications @Inject constructor(
         // "Open" opens the file itself; tapping the notification shows the download. An app
         // isn't opened: Tailrace says where it came from and shows it in Files.
         // A torrent of several files: its main file (a folder can't be opened).
-        val (path, name, mime) = (if (d.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.get().openable(d) else null)
+        val (path, name, mime) = (if (d.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.get().records.openable(d) else null)
             ?: Triple(d.finalPath, d.fileName, d.mimeType)
         val openFile = path?.takeUnless { FileActions.isApk(name, mime) }?.let { FileActions.viewIntent(context, it, name, mime) }
             ?.let { PendingIntent.getActivity(context, d.id.toInt(), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }

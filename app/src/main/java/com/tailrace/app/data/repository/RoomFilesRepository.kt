@@ -26,7 +26,7 @@ class RoomFilesRepository @Inject constructor(
 
     override val recentFiles: Flow<List<StoredFile>> = completed.map { list ->
         list.map {
-            val openable = if (it.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.openable(it) else null
+            val openable = if (it.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.records.openable(it) else null
             StoredFile(
                 downloadId = it.id,
                 name = it.fileName,

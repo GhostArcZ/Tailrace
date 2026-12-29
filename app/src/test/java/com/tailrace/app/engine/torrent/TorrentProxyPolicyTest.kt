@@ -18,7 +18,7 @@ class TorrentProxyPolicyTest {
         assertFalse(p.proxyPeers)
         assertFalse(p.proxyTrackers)
         assertTrue(p.enableUtp && p.enableUpnp && p.enableNatPmp && p.enableLsd && p.enableDht)
-        assertEquals(TorrentSession.PeerSources(dht = true, pex = true, lsd = true), p.peerSources)
+        assertEquals(PeerSources(dht = true, pex = true, lsd = true), p.peerSources)
         assertFalse(p.blocksLocalLinks)
     }
 
@@ -48,7 +48,7 @@ class TorrentProxyPolicyTest {
         assertFalse(p.enableUtp)
         assertFalse(p.enableUpnp || p.enableNatPmp || p.enableLsd)
         assertTrue("DHT goes over SOCKS5's UDP", p.enableDht)
-        assertEquals(TorrentSession.PeerSources(dht = true, pex = true, lsd = false), p.peerSources)
+        assertEquals(PeerSources(dht = true, pex = true, lsd = false), p.peerSources)
         assertTrue(p.blocksLocalLinks)
     }
 

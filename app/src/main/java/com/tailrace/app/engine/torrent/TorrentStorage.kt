@@ -28,9 +28,9 @@ internal class TorrentStorage(
      * files once they are whole again, so the picked folder doesn't get a second copy.
      */
     private var replaces: String?
-        get() = session.replacedCopyFile(id).takeIf { it.isFile }?.readText()?.takeIf { it.isNotBlank() }
+        get() = session.records.replacedCopyFile(id).takeIf { it.isFile }?.readText()?.takeIf { it.isNotBlank() }
         set(value) {
-            val file = session.replacedCopyFile(id)
+            val file = session.records.replacedCopyFile(id)
             if (value == null) file.delete() else file.writeAtomically(value.toByteArray())
         }
 
@@ -45,7 +45,7 @@ internal class TorrentStorage(
         val copy = d.finalPath?.takeIf { it.startsWith("content://") } ?: return d
         // Finished, whatever is noted of it: the app may have been stopped before that was taken back.
         files.torrentCopyStored(id)
-        val meta = session.storedMeta(id) ?: return d
+        val meta = session.records.storedMeta(id) ?: return d
         // Its files must each be there and writable by path: ones made through the folder picker
         // belong to Android's storage app (Tailrace may read them, not change them), and Android
         // even leaves another app's media out of a folder's listing, so each is opened by its name.
@@ -78,10 +78,10 @@ internal class TorrentStorage(
      * then what is there is noted, so that Cancel leaves it.
      */
     suspend fun startingDir(dir: File): File = withContext(Dispatchers.IO) {
-        val meta = session.storedMeta(id) ?: return@withContext dir
+        val meta = session.records.storedMeta(id) ?: return@withContext dir
         if (files.isTorrentScratch(dir)) return@withContext dir
-        if (session.usesExisting(id)) {
-            session.noteExisting(id, meta.files.map(meta::onDisk).filter { File(dir, it).isFile })
+        if (session.records.usesExisting(id)) {
+            session.records.noteExisting(id, meta.files.map(meta::onDisk).filter { File(dir, it).isFile })
             return@withContext dir
         }
         files.torrentDirOfItsOwn(dir, meta.root, meta.files.map(meta::onDisk))
@@ -129,7 +129,7 @@ internal class TorrentStorage(
         val content = finalPath(h, d)?.let(::File) ?: return d
         // Written in place: announced each time it is finished (a file fetched again after a check too).
         if (!content.startsWith(scratch)) {
-            val meta = session.storedMeta(id)
+            val meta = session.records.storedMeta(id)
             meta?.files?.filter { d.priorityOf(it.index) != FilePriority.SKIP }
                 ?.map { meta.locationIn(content.absolutePath, it) }
                 ?.let(files::announceFiles)

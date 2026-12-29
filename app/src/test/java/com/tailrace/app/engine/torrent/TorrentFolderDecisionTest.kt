@@ -52,16 +52,16 @@ class TorrentFolderDecisionTest {
 
     @Test
     fun `a folder not decided on is remembered until it is, or the download is removed`() {
-        assertFalse(session().isFolderUndecided(7))
-        session().setFolderUndecided(7, true)
-        assertTrue(session().isFolderUndecided(7))
-        assertFalse("another download", session().isFolderUndecided(8))
-        session().setFolderUndecided(7, false)
-        assertFalse(session().isFolderUndecided(7))
+        assertFalse(session().records.isFolderUndecided(7))
+        session().records.setFolderUndecided(7, true)
+        assertTrue(session().records.isFolderUndecided(7))
+        assertFalse("another download", session().records.isFolderUndecided(8))
+        session().records.setFolderUndecided(7, false)
+        assertFalse(session().records.isFolderUndecided(7))
 
-        session().setFolderUndecided(7, true)
+        session().records.setFolderUndecided(7, true)
         session().discard(7)
-        assertFalse(session().isFolderUndecided(7))
+        assertFalse(session().records.isFolderUndecided(7))
     }
 
     @Test
@@ -73,7 +73,7 @@ class TorrentFolderDecisionTest {
             name = "Show", infoHash = "ab".repeat(20), files = listOf(TorrentFile(0, "a.mkv", 10), TorrentFile(1, "b.mkv", 10)),
             pieceSize = 16_384, pieceCount = 1, trackers = 0, magnet = "magnet:?xt=urn:btih:" + "ab".repeat(20), bytes = ByteArray(0),
         )
-        session().remember(7, meta)
+        session().records.remember(7, meta)
 
         val own = TorrentStorage(7, FakeDownloadStore(), session(), TempPartFiles(temp.root)).startingDir(dir)
         assertEquals(File(dir, "Show (1)"), own)

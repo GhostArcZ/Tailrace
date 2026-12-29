@@ -86,7 +86,7 @@ class RoomDownloadRepository @Inject constructor(
                         if (torrent) torrentLive[d.id] else null,
                         if (torrent) goal else null,
                         if (torrent) seeds[d.id] else null,
-                        if (torrent) torrents.storedMeta(d.id) else null,
+                        if (torrent) torrents.records.storedMeta(d.id) else null,
                     )
                     sources to { d.toDomain(live[d.id], hashProgress = hashing[d.id], torrent = torrentOf(d, torrentLive[d.id], goal, seeds[d.id].orEmpty())) }
                 }
@@ -122,7 +122,7 @@ class RoomDownloadRepository @Inject constructor(
             val files = live.files.map { f -> d.priorityOf(f.index).let { p -> if (p == f.priority) f else f.copy(priority = p) } }
             return live.copy(files = files, seedGoal = goal, firstLastFirst = d.torrentFirstLast, sequential = d.torrentSequential)
         }
-        val meta = torrents.storedMeta(d.id)
+        val meta = torrents.records.storedMeta(d.id)
         val whole = d.status == DownloadStatus.COMPLETED || d.status == DownloadStatus.SEEDING
         // Where its files are (in place, or copied to a picked folder); not while only in app storage.
         val root = d.finalPath?.takeUnless { !it.startsWith("content://") && java.io.File(it).startsWith(files.torrentScratch(d.id)) }

@@ -125,7 +125,7 @@ class TorrentTask(
     fun live(): com.tailrace.app.domain.model.TorrentLive? {
         val h = handle?.takeIf { it.isValid } ?: return null
         val status = runCatching { h.status() }.getOrNull() ?: return null
-        val facts = fileFacts ?: session.liveFromResume(id)?.also { fileFacts = it }
+        val facts = fileFacts ?: session.records.liveFromResume(id)?.also { fileFacts = it }
         val private = runCatching { h.torrentFile()?.isPrivate }.getOrNull() ?: facts?.isPrivate ?: false
         val sources = session.peerSources
         return com.tailrace.app.domain.model.TorrentLive(
@@ -228,7 +228,7 @@ class TorrentTask(
         // Decided before its folder: the copy may be checked where it is, or in app storage.
         if (restoreFirst) d = storage.restoreCopy(d) { state = TorrentState(infoHash = d.torrentInfoHash.orEmpty(), checking = 0f) }
         d = storage.moveIntoFolder(d)
-        val firstStart = d.partLocation == null && d.finalPath == null || session.isFolderUndecided(id)
+        val firstStart = d.partLocation == null && d.finalPath == null || session.records.isFolderUndecided(id)
         var dir = files.torrentDir(d)
         // Decided before libtorrent sees the folder: files there under its name aren't its own.
         if (firstStart) dir = storage.startingDir(dir)
@@ -240,11 +240,11 @@ class TorrentTask(
         val params = paramsFor(d, dir)
         val info = params.torrentInfo
         if (info == null) {
-            session.setFolderUndecided(id, true)
-        } else if (session.isFolderUndecided(id)) {
+            session.records.setFolderUndecided(id, true)
+        } else if (session.records.isFolderUndecided(id)) {
             // Stopped just as its file list came: its name and size weren't taken from it, its folder was above.
             d = metadataArrived(info, d)
-            session.setFolderUndecided(id, false)
+            session.records.setFolderUndecided(id, false)
         }
         var h = session.add(params)
         handle = h
@@ -324,13 +324,13 @@ class TorrentTask(
                     // Its name is known only now. Nothing was written so far (see [paramsFor]).
                     val own = storage.startingDir(dir)
                     if (own == dir) {
-                        session.setFolderUndecided(id, false)
+                        session.records.setFolderUndecided(id, false)
                         withContext(Dispatchers.IO) { h.unsetFlags(TorrentSession.TorrentFlagsUploadMode) }
                     } else {
                         session.remove(h)
                         dir = own
                         d = store.update(id) { it.copy(partLocation = own.absolutePath) } ?: d
-                        session.setFolderUndecided(id, false)
+                        session.records.setFolderUndecided(id, false)
                         val again = paramsFor(d, dir)
                         h = session.add(again)
                         handle = h
@@ -436,7 +436,7 @@ class TorrentTask(
 
     /** Whether all files asked for are empty ones (and at least one is): they are made, if libtorrent hasn't. */
     private suspend fun makeEmptyFiles(d: DownloadEntity, dir: File): Boolean = withContext(Dispatchers.IO) {
-        val meta = session.storedMeta(id) ?: return@withContext false
+        val meta = session.records.storedMeta(id) ?: return@withContext false
         val wanted = meta.files.filter { d.priorityOf(it.index) != FilePriority.SKIP }
         if (wanted.isEmpty() || wanted.any { it.sizeBytes > 0 }) return@withContext false
         wanted.forEach { f -> File(dir, meta.onDisk(f)).run { parentFile?.mkdirs(); createNewFile() } }
@@ -511,7 +511,7 @@ class TorrentTask(
 
     /** The peers its saved resume data and its magnet link hold ("host" to port), not the local link seed. */
     private fun knownPeers(link: String): List<Pair<String, Int>> {
-        val saved = runCatching { session.resumeFile(id).takeIf { it.isFile }?.readBytes()?.let(session::readResume) }.getOrNull()
+        val saved = runCatching { session.records.resumeFile(id).takeIf { it.isFile }?.readBytes()?.let(TorrentReader::readResume) }.getOrNull()
         val magnet = runCatching { AddTorrentParams.parseMagnetUri(link) }.getOrNull()
         // Copied out at once: the endpoints point into libtorrent's own memory.
         return listOfNotNull(saved, magnet)
@@ -530,17 +530,17 @@ class TorrentTask(
         while (dialedPeers.size > MAX_DIALED_PEERS) dialedPeers.remove(dialedPeers.first())
     }
 
-    /** One added by an older version may have been given another hash than its magnet link's (see [TorrentSession.hashOf]). */
+    /** One added by an older version may have been given another hash than its magnet link's (see [TorrentReader.hashOf]). */
     private suspend fun withItsRealHash(params: AddTorrentParams, d: DownloadEntity): DownloadEntity {
-        val hash = params.torrentInfo?.let { info -> runCatching { TorrentSession.hashOf(info) }.getOrNull() } ?: return d
+        val hash = params.torrentInfo?.let { info -> runCatching { TorrentReader.hashOf(info) }.getOrNull() } ?: return d
         if (hash.equals(d.torrentInfoHash, ignoreCase = true)) return d
-        session.storedMeta(id)?.takeIf { it.infoHash != hash }?.let { session.remember(id, it.copy(infoHash = hash)) }
+        session.records.storedMeta(id)?.takeIf { it.infoHash != hash }?.let { session.records.remember(id, it.copy(infoHash = hash)) }
         return store.update(id) { it.copy(torrentInfoHash = hash) } ?: d
     }
 
     /** From the saved resume data when there is some (it holds the file list), else the magnet link. */
     private fun paramsFor(d: DownloadEntity, dir: File): AddTorrentParams {
-        val saved = session.resumeFile(id).takeIf { it.isFile }?.readBytes()?.let(session::readResume)
+        val saved = session.records.resumeFile(id).takeIf { it.isFile }?.readBytes()?.let(TorrentReader::readResume)
         val params = saved ?: try {
             AddTorrentParams.parseMagnetUri(d.url)
         } catch (e: Exception) {
@@ -699,8 +699,8 @@ class TorrentTask(
 
     /** A magnet link's file list came: the download takes the torrent's name, size and kind. */
     private suspend fun metadataArrived(info: TorrentInfo, d: DownloadEntity): DownloadEntity {
-        val meta = TorrentSession.metaOf(info, AddTorrentParams().apply { setTorrentInfo(info) })
-        session.remember(id, meta)
+        val meta = TorrentReader.metaOf(info, AddTorrentParams().apply { setTorrentInfo(info) })
+        session.records.remember(id, meta)
         val main = meta.files.maxByOrNull { it.sizeBytes }
         return store.update(id) {
             it.copy(
@@ -717,7 +717,7 @@ class TorrentTask(
         val bytes = session.resumeData(h) ?: return
         // Removed meanwhile: nothing of it may come back.
         if (store.get(id) == null) return
-        withContext(Dispatchers.IO) { session.saveResume(id, bytes) }
+        withContext(Dispatchers.IO) { session.records.saveResume(id, bytes) }
         // What is on disk now, for the list while the torrent is stopped (and what it has sent).
         val status = runCatching { h.status() }.getOrNull()
         store.update(id) {
@@ -787,7 +787,7 @@ class TorrentTask(
             if (magnet == null && status.hasMetadata()) magnet = runCatching { shareableMagnet(h.makeMagnetUri()) }.getOrNull()
         }
         val info = if (status.hasMetadata()) h.torrentFile() else null
-        val meta = info?.let { session.cachedMeta(id) { TorrentSession.metaOf(it, AddTorrentParams().apply { setTorrentInfo(it) }) } }
+        val meta = info?.let { session.records.cachedMeta(id) { TorrentReader.metaOf(it, AddTorrentParams().apply { setTorrentInfo(it) }) } }
         val progress = if (meta != null) runCatching { h.fileProgress(TorrentHandle.PIECE_GRANULARITY) }.getOrNull() else null
         // A whole file opens where it is: where libtorrent writes it (also while the rest still
         // downloads), or where it was copied to; not while it is only in app storage.

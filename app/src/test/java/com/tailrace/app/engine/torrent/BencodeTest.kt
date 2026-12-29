@@ -1,6 +1,5 @@
 package com.tailrace.app.engine.torrent
 
-import com.tailrace.app.engine.DownloadEngine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -41,14 +40,14 @@ class BencodeTest {
 
     @Test
     fun peersAndTrackersInMagnetLinks() {
-        assertEquals("203.0.113.5" to 6881, DownloadEngine.parsePeer(" 203.0.113.5:6881 "))
-        assertEquals("2001:db8::1" to 51413, DownloadEngine.parsePeer("[2001:db8::1]:51413"))
-        assertNull(DownloadEngine.parsePeer("203.0.113.5"))
-        assertNull(DownloadEngine.parsePeer("203.0.113.5:0"))
-        assertNull(DownloadEngine.parsePeer("2001:db8::1:6881"))
+        assertEquals("203.0.113.5" to 6881, parsePeer(" 203.0.113.5:6881 "))
+        assertEquals("2001:db8::1" to 51413, parsePeer("[2001:db8::1]:51413"))
+        assertNull(parsePeer("203.0.113.5"))
+        assertNull(parsePeer("203.0.113.5:0"))
+        assertNull(parsePeer("2001:db8::1:6881"))
         val magnet = "magnet:?xt=urn:btih:abc&dn=x&tr=udp%3A%2F%2Ft1%3A1337%2Fannounce&tr=https://t2/announce"
-        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=https://t2/announce", DownloadEngine.withoutTracker(magnet, "udp://t1:1337/announce"))
-        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=udp%3A%2F%2Ft1%3A1337%2Fannounce", DownloadEngine.withoutTracker(magnet, "https://t2/announce"))
+        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=https://t2/announce", withoutTracker(magnet, "udp://t1:1337/announce"))
+        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=udp%3A%2F%2Ft1%3A1337%2Fannounce", withoutTracker(magnet, "https://t2/announce"))
     }
 
     @Test
