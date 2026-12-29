@@ -515,6 +515,7 @@
     <string name="files_empty_body">تظهر التنزيلات المكتملة هنا.</string>
     <string name="files_no_results">لا توجد ملفات تطابق «%1$s».</string>
     <string name="files_none_in_category">لا توجد تنزيلات في هذه الفئة بعد.</string>
+    <string name="files_show_all">عرض الكل</string>
     <string name="channel_progress">التنزيلات الجارية</string>
     <string name="channel_progress_body">التقدم، مع الإيقاف المؤقت والإلغاء</string>
     <string name="channel_finished">التنزيلات المكتملة</string>

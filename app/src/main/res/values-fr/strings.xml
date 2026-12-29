@@ -426,6 +426,7 @@
     <string name="files_empty_body">Les téléchargements terminés apparaissent ici.</string>
     <string name="files_no_results">Aucun fichier ne correspond à « %1$s ».</string>
     <string name="files_none_in_category">Aucun téléchargement dans cette catégorie.</string>
+    <string name="files_show_all">Tout afficher</string>
     <string name="channel_progress">Téléchargements en cours</string>
     <string name="channel_progress_body">Progression, avec Pause et Annuler</string>
     <string name="channel_finished">Téléchargements terminés</string>

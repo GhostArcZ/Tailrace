@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -34,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -55,7 +57,6 @@ import com.tailrace.app.data.sample.SampleData
 import com.tailrace.app.domain.model.FileCategory
 import com.tailrace.app.domain.model.SortOrder
 import com.tailrace.app.domain.model.StorageSummary
-import com.tailrace.app.domain.model.StoredFile
 import com.tailrace.app.ui.components.AppLoadingIndicator
 import com.tailrace.app.ui.components.DeleteDownloadDialog
 import com.tailrace.app.ui.components.DeleteSelectedDialog
@@ -68,12 +69,15 @@ import com.tailrace.app.ui.components.SectionHeader
 import com.tailrace.app.ui.components.SelectionBar
 import com.tailrace.app.ui.components.ShowMainNavAtTop
 import com.tailrace.app.ui.components.SortMenuButton
+import com.tailrace.app.ui.components.pluralLabelRes
 import com.tailrace.app.ui.components.rememberBatchDeleteHandler
 import com.tailrace.app.ui.components.rememberConsentLauncher
 import com.tailrace.app.ui.components.rememberFileActions
+import com.tailrace.app.ui.components.showNow
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.groupPosition
+import kotlinx.coroutines.launch
 
 @Composable
 fun FilesRoute(
@@ -85,7 +89,9 @@ fun FilesRoute(
     val hashDialog by viewModel.hashDialog.collectAsStateWithLifecycle()
     val files = rememberFileActions(snackbarHostState)
     val resources = LocalResources.current
-    var confirmDelete by remember { mutableStateOf<StoredFile?>(null) }
+    // By its id: the question is still there after a rotation, and gone with the file.
+    var confirmDelete by rememberSaveable { mutableStateOf<Long?>(null) }
+    val scope = rememberCoroutineScope()
     var confirmDeleteSelected by rememberSaveable { mutableStateOf(false) }
     val onBatchDelete = rememberBatchDeleteHandler(snackbarHostState, files, viewModel::consentGiven)
 
@@ -103,7 +109,8 @@ fun FilesRoute(
                     files.reportLeftOnDevice(resources.getString(R.string.file_left_single, effect.name))
                 } else {
                     val message = if (effect.fileKept) R.string.removed_download else R.string.file_deleted
-                    snackbarHostState.showSnackbar(resources.getString(message, effect.name))
+                    // Not waited for: what comes next (Android's question about another file) can't wait until it is gone.
+                    scope.launch { snackbarHostState.showNow(resources.getString(message, effect.name)) }
                 }
                 is FilesEffect.RequestConsent -> askConsent(effect.request)
                 is FilesEffect.BatchDelete -> onBatchDelete(effect.effect)
@@ -118,7 +125,7 @@ fun FilesRoute(
             onOpen = { files.open(it.uri, it.name, it.mimeType) },
             onShare = { files.share(it.uri, it.name, it.mimeType) },
             onComputeHash = viewModel::openHashDialog,
-            onDelete = { confirmDelete = it },
+            onDelete = { confirmDelete = it.downloadId },
             onSelect = viewModel::startSelection,
             onToggleSelected = viewModel::toggleSelected,
         ),
@@ -129,8 +136,11 @@ fun FilesRoute(
         onDeleteSelected = { confirmDeleteSelected = true },
         onShareSelected = {
             (state as? FilesUiState.Ready)?.let { ready ->
-                val checked = ready.selection.orEmpty()
-                files.shareMany(ready.recent.filter { it.downloadId in checked }.mapNotNull { f -> f.uri?.let { Triple(it, f.name, f.mimeType) } })
+                val chosen = ready.recent.filter { it.downloadId in ready.selection.orEmpty() }
+                viewModel.exitSelection()
+                // One file goes out as one: some apps take a single file only when it is sent as such.
+                chosen.singleOrNull()?.let { files.share(it.uri, it.name, it.mimeType) }
+                    ?: files.shareMany(chosen.mapNotNull { f -> f.uri?.let { Triple(it, f.name, f.mimeType) } })
             }
         },
     )
@@ -161,7 +171,7 @@ fun FilesRoute(
             onDismiss = viewModel::dismissHashDialog,
         )
     }
-    confirmDelete?.let { file ->
+    confirmDelete?.let { id -> ready?.searchResults?.firstOrNull { it.downloadId == id } }?.let { file ->
         DeleteDownloadDialog(
             fileName = file.name,
             savedFile = true,
@@ -269,7 +279,11 @@ fun FilesScreen(
                         item(key = "categories") { CategoryGrid(state.categories, state.selectedCategory, onToggleCategory, enabled = !selecting) }
                         item(key = "recent-title") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f)) { SectionHeader(stringResource(R.string.recent)) }
+                                // The list says what it is of: with a category picked, that, and how to have them all back.
+                                Box(Modifier.weight(1f)) { SectionHeader(stringResource(state.selectedCategory?.pluralLabelRes() ?: R.string.recent)) }
+                                state.selectedCategory?.let { category ->
+                                    TextButton(onClick = { onToggleCategory(category) }, enabled = !selecting) { Text(stringResource(R.string.files_show_all)) }
+                                }
                                 SortMenuButton(
                                     selected = state.sort,
                                     onSelect = onSortChange,
@@ -292,7 +306,7 @@ fun FilesScreen(
                                 )
                             }
                         }
-                        itemsIndexed(state.recent, key = { _, file -> file.downloadId }) { index, file ->
+                        itemsIndexed(state.recent, key = { _, file -> file.downloadId }, contentType = { _, _ -> "file" }) { index, file ->
                             RecentFileRow(
                                 file = file,
                                 position = groupPosition(index, state.recent.size),

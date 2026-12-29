@@ -395,6 +395,7 @@
     <string name="files_empty_body">Fertige Downloads erscheinen hier.</string>
     <string name="files_no_results">Keine Dateien passen zu „%1$s“.</string>
     <string name="files_none_in_category">Noch keine Downloads in dieser Kategorie.</string>
+    <string name="files_show_all">Alle anzeigen</string>
     <string name="channel_progress">Laufende Downloads</string>
     <string name="channel_progress_body">Fortschritt, mit „Pausieren“ und „Abbrechen“</string>
     <string name="channel_finished">Fertige Downloads</string>

@@ -425,6 +425,7 @@
     <string name="files_empty_body">Las descargas terminadas aparecen aquí.</string>
     <string name="files_no_results">Ningún archivo coincide con «%1$s».</string>
     <string name="files_none_in_category">Aún no hay descargas en esta categoría.</string>
+    <string name="files_show_all">Mostrar todos</string>
     <string name="channel_progress">Descargas en curso</string>
     <string name="channel_progress_body">Progreso, con Pausar y Cancelar</string>
     <string name="channel_finished">Descargas terminadas</string>

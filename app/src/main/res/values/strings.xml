@@ -416,6 +416,7 @@
     <string name="files_empty_body">Finished downloads show up here.</string>
     <string name="files_no_results">No files match “%1$s”.</string>
     <string name="files_none_in_category">No downloads in this category yet.</string>
+    <string name="files_show_all">Show all</string>
 
     <!-- Notifications -->
     <string name="channel_progress">Downloads in progress</string>

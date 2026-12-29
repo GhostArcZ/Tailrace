@@ -118,7 +118,7 @@ internal fun FilesSearch(
             ),
             verticalArrangement = Arrangement.spacedBy(Dimens.GroupGap),
         ) {
-            itemsIndexed(shown) { index, file ->
+            itemsIndexed(shown, key = { _, file -> file.downloadId }, contentType = { _, _ -> "file" }) { index, file ->
                 RecentFileRow(file = file, position = groupPosition(index, shown.size), actions = rowActions)
             }
         }

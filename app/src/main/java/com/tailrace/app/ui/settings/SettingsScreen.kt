@@ -45,7 +45,9 @@ import com.tailrace.app.ui.components.PreviewTheme
 import com.tailrace.app.ui.components.ScreenPreviews
 import com.tailrace.app.ui.components.copyText
 import com.tailrace.app.ui.components.rememberFolderPicker
+import com.tailrace.app.ui.components.showNow
 import com.tailrace.app.ui.theme.Spacing
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
@@ -60,7 +62,7 @@ fun SettingsRoute(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(viewModel) { viewModel.messages.collect { snackbarHostState.showSnackbar(it) } }
+    LaunchedEffect(viewModel) { viewModel.messages.collectLatest { snackbarHostState.showNow(it) } }
     var exportAsked by rememberSaveable { mutableStateOf(false) }
     // Kept if the app is stopped while the file is picked, unlike the password itself.
     var exportLocked by rememberSaveable { mutableStateOf(false) }

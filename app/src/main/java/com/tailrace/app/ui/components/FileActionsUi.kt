@@ -80,12 +80,7 @@ class FileActionsUi(
     /** A delete that left the file on the device: say so, with a way to find it. */
     fun reportLeftOnDevice(message: String) {
         scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            val result = snackbar.showSnackbar(
-                message = message,
-                actionLabel = context.getString(R.string.action_show_files),
-                duration = SnackbarDuration.Long,
-            )
+            val result = snackbar.showNow(message, context.getString(R.string.action_show_files), SnackbarDuration.Long)
             // The system's Downloads view, where the user may delete it themselves.
             if (result == SnackbarResult.ActionPerformed) openFolder("")
         }
@@ -98,10 +93,7 @@ class FileActionsUi(
             FileActions.Result.NO_APP -> context.getString(R.string.file_no_app)
             FileActions.Result.TOO_MANY -> context.getString(R.string.share_too_many, FileActions.MAX_SHARED)
         }
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(message)
-        }
+        scope.launch { snackbar.showNow(message) }
     }
 }
 

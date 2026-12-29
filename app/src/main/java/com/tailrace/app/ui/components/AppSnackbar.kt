@@ -16,6 +16,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +42,18 @@ import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.ShapeTokens
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.util.Formatters
+
+/** Shows [visuals] in place of the message on screen: a line of them would tell of things long done. */
+suspend fun SnackbarHostState.showNow(visuals: SnackbarVisuals): SnackbarResult {
+    currentSnackbarData?.dismiss()
+    return showSnackbar(visuals)
+}
+
+/** [showNow] for a few words, and [actionLabel] when there is something to do about it. */
+suspend fun SnackbarHostState.showNow(message: String, actionLabel: String? = null, duration: SnackbarDuration = SnackbarDuration.Short): SnackbarResult {
+    currentSnackbarData?.dismiss()
+    return showSnackbar(message, actionLabel, duration = duration)
+}
 
 /** "Download started", which goes on to show how far the download [id] is. */
 class StartedVisuals(val id: Long, override val message: String, override val actionLabel: String) : SnackbarVisuals {

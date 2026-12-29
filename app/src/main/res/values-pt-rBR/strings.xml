@@ -426,6 +426,7 @@
     <string name="files_empty_body">Os downloads concluídos aparecem aqui.</string>
     <string name="files_no_results">Nenhum arquivo corresponde a “%1$s”.</string>
     <string name="files_none_in_category">Nenhum download nesta categoria ainda.</string>
+    <string name="files_show_all">Mostrar todos</string>
     <string name="channel_progress">Downloads em andamento</string>
     <string name="channel_progress_body">Progresso, com Pausar e Cancelar</string>
     <string name="channel_finished">Downloads concluídos</string>
