@@ -241,6 +241,7 @@ class SessionCookiesTest {
         val session = BrowserSession.of("Mozilla/5.0 (Linux; Android 15) Chrome/130", "https://example.com/page?x=1#frag")
         assertEquals("Mozilla/5.0 (Linux; Android 15) Chrome/130", session.userAgent)
         assertEquals("https://example.com/page?x=1", session.referer)
+        assertEquals("https://example.com/page", BrowserSession.of(null, "https://me:secret@example.com/page").referer)
         assertNull(BrowserSession.of("agent éè", null).userAgent)
         assertNull(BrowserSession.of("  ", null).userAgent)
         assertNull(BrowserSession.of(null, "not a url").referer)

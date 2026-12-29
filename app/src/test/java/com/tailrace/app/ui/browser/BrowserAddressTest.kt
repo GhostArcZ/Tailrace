@@ -75,6 +75,33 @@ class BrowserAddressTest {
     }
 
     @Test
+    fun `nothing before or in the host passes for another site`() {
+        assertEquals("other.example/login", BrowserAddress.display("https://bank.example@other.example/login"))
+        assertEquals("other.example/login", BrowserAddress.inBar("https://bank.example:secret@other.example/login"))
+        // An "@" after the host is only part of the address.
+        assertEquals("example.com/@someone", BrowserAddress.display("https://example.com/@someone"))
+        // Letters of another alphabet that look the same.
+        assertEquals("xn--80ak6aa92e.com", BrowserAddress.display("https://\u0430\u0440\u0440\u04cf\u0435.com/"))
+        // A backslash ends the host, as it does for the page's engine.
+        assertEquals("other.example/@bank.example", BrowserAddress.display("https://other.example\\@bank.example"))
+        assertEquals(false, BrowserAddress.display("https://other.example/\u202Emoc.knab").any { it == '\u202E' })
+        assertEquals("example.com/A", BrowserAddress.display("HTTPS://example.com/A"))
+    }
+
+    @Test
+    fun `the host is told from the rest`() {
+        assertEquals("example.com".length, BrowserAddress.hostLength("example.com/a/b"))
+        assertEquals("example.com".length, BrowserAddress.hostLength("example.com?a=b"))
+        assertEquals("example.com:8080".length, BrowserAddress.hostLength("example.com:8080"))
+    }
+
+    @Test
+    fun `a name and password are left out`() {
+        assertEquals("https://example.com/a?b=c", BrowserAddress.withoutLogin("https://me:secret@example.com/a?b=c"))
+        assertEquals("https://example.com/@me", BrowserAddress.withoutLogin("https://example.com/@me"))
+    }
+
+    @Test
     fun `search respects chosen search engine`() {
         assertEquals("https://duckduckgo.com/?q=linux", BrowserAddress.resolve("linux", com.tailrace.app.domain.model.SearchEngine.DUCKDUCKGO))
         assertEquals("https://www.google.com/search?q=linux", BrowserAddress.resolve("linux", com.tailrace.app.domain.model.SearchEngine.GOOGLE))
