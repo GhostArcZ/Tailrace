@@ -3,6 +3,7 @@ package com.tailrace.app.engine.android
 import android.webkit.CookieManager
 import com.tailrace.app.engine.http.SessionCookies
 import okhttp3.HttpUrl
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The Browser tab's cookie store. Read at each request, never copied into the app's database.
@@ -16,6 +17,9 @@ class WebViewCookies(private val privateBrowsing: PrivateBrowsing) : SessionCook
             null
         }
     }
+
+    /** When the cookies were last written to disk, in nanotime. */
+    private val flushedAt = AtomicLong(NEVER)
 
     override fun headerFor(url: HttpUrl, privateSession: String?): String? = try {
         if (privateSession != null) privateBrowsing.cookieHeader(url, privateSession) else manager?.getCookie(url.toString())
@@ -33,10 +37,19 @@ class WebViewCookies(private val privateBrowsing: PrivateBrowsing) : SessionCook
         val manager = manager ?: return
         try {
             setCookieHeaders.forEach { manager.setCookie(url.toString(), it) }
-            manager.flush()
+            // Written to disk at once, but not for each of a stream's hundreds of parts: the WebView
+            // writes what is left out here itself, within half a minute.
+            val now = System.nanoTime()
+            val last = flushedAt.get()
+            if ((last == NEVER || now - last > FLUSH_EVERY_NANOS) && flushedAt.compareAndSet(last, now)) manager.flush()
         } catch (e: RuntimeException) {
             // The page's session is the WebView's: not being able to renew it only means the
             // browser keeps the older cookie.
         }
+    }
+
+    private companion object {
+        const val NEVER = Long.MIN_VALUE
+        const val FLUSH_EVERY_NANOS = 10_000_000_000L
     }
 }

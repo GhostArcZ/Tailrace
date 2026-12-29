@@ -1,5 +1,6 @@
 package com.tailrace.app.engine
 
+import com.tailrace.app.engine.http.HttpHeaders
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -48,7 +49,7 @@ object ZipExtractor {
                     val entry = zip.nextEntry ?: break
                     checkCancelled()
                     if (entry.isDirectory) continue
-                    val path = safePath(entry.name) ?: throw Refused("An entry leaves the folder: ${entry.name}")
+                    val path = safePath(entry.name) ?: throw Refused("An entry leaves the folder: ${entry.name.take(MAX_NAME_SHOWN)}")
                     if (++files > maxEntries) throw Refused("More than $maxEntries files")
                     target.file(path).use { out ->
                         while (true) {
@@ -69,19 +70,26 @@ object ZipExtractor {
         return Result(files, bytes)
     }
 
-    /** The entry's folders and name, or null when it would land outside the folder. */
+    /** The entry's folders and name, or null when it would land outside the folder, or so deep in it that no folder goes that far. */
     fun safePath(name: String): List<String>? {
-        if (name.startsWith("/") || name.startsWith("\\") || Regex("^[A-Za-z]:[\\\\/]").containsMatchIn(name)) return null
+        if (name.startsWith("/") || name.startsWith("\\") || DRIVE.containsMatchIn(name)) return null
         val parts = name.split('/', '\\').filter { it.isNotEmpty() && it != "." }
-        if (parts.isEmpty() || parts.any { it == ".." }) return null
-        return parts.map { part -> part.map { c -> if (c.code < 0x20 || c in "<>:\"|?*") '_' else c }.joinToString("") }
+        if (parts.size !in 1..MAX_DEPTH) return null
+        // Looked at as they will be written: what is taken out of a name must not leave "..".
+        val cleaned = parts.map(HttpHeaders::cleaned)
+        return cleaned.takeUnless { all -> all.any { it.isEmpty() || it == "." || it == ".." } }
     }
 
     /** The folder an archive is unpacked into: its name without ".zip". */
     fun folderName(archiveName: String): String =
         (if (archiveName.endsWith(".zip", ignoreCase = true)) archiveName.dropLast(4) else archiveName).ifBlank { "archive" }
 
+    private val DRIVE = Regex("^[A-Za-z]:[\\\\/]")
     private const val BUFFER_BYTES = 64 * 1024
+
+    /** Folders inside one another: they are made one by calling for the other, and a name can hold thousands. */
+    private const val MAX_DEPTH = 64
+    private const val MAX_NAME_SHOWN = 200
     private const val MAX_ENTRIES = 20_000
 }
 

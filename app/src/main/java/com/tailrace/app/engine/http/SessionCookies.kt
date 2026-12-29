@@ -23,7 +23,8 @@ interface SessionCookies {
  * Adds the browser's cookies to requests made for a browser download (those tagged with a
  * [BrowserSession], see [session]). A network interceptor: it runs for every hop of a redirect,
  * so each host gets only the cookies the browser would send it, and a header set by hand on the
- * first request is never carried to another site.
+ * first request is never carried to another site. The page's address, set by hand too, isn't either:
+ * a server the link leads on to is told only which site it was, as a browser tells it.
  */
 class SessionCookieInterceptor(private val cookies: SessionCookies) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -35,15 +36,27 @@ class SessionCookieInterceptor(private val cookies: SessionCookies) : Intercepto
         // A page may keep any text in a cookie and the WebView hands it back as it is: sent as UTF-8,
         // as Chrome sends it. OkHttp's checked header() throws on it, which failed every request
         // of the site (and crashed the Browser tab while it read a stream's playlist).
-        val withCookies = if (header == null) {
-            request
-        } else {
-            request.newBuilder().headers(request.headers.newBuilder().removeAll(COOKIE).addUnsafeNonAscii(COOKIE, header).build()).build()
+        val headers = request.headers.newBuilder()
+        if (header != null) headers.removeAll(COOKIE).addUnsafeNonAscii(COOKIE, header)
+        val referer = request.header(REFERER)
+        if (referer != null && request.url.host != chain.call().request().url.host) {
+            headers.removeAll(REFERER)
+            refererElsewhere(referer, request.url)?.let { headers.add(REFERER, it) }
         }
-        val response = chain.proceed(withCookies)
+        val response = chain.proceed(request.newBuilder().headers(headers.build()).build())
         val set = response.headers(SET_COOKIE)
         if (set.isNotEmpty()) cookies.store(request.url, set, session.privateSession)
         return response
+    }
+
+    /** What a server on the way learns of the page: its address on the page's own site, only the site elsewhere, nothing without encryption. */
+    private fun refererElsewhere(referer: String, url: HttpUrl): String? {
+        val page = referer.toHttpUrlOrNull() ?: return null
+        return when {
+            page.origin == url.origin -> referer
+            page.isHttps && !url.isHttps -> null
+            else -> page.origin + "/"
+        }
     }
 
     private fun isControl(c: Char) = (c < ' ' && c != '\t') || c == '\u007f'
@@ -51,8 +64,13 @@ class SessionCookieInterceptor(private val cookies: SessionCookies) : Intercepto
     private companion object {
         const val COOKIE = "Cookie"
         const val SET_COOKIE = "Set-Cookie"
+        const val REFERER = "Referer"
     }
 }
+
+/** The site an address is on, as an `Origin` header names it: `https://example.com:8443`. */
+internal val HttpUrl.origin: String
+    get() = "$scheme://" + (if (':' in host) "[$host]" else host) + if (port == HttpUrl.defaultPort(scheme)) "" else ":$port"
 
 /**
  * [session], plus the page's `Origin`, for a stream's manifests, keys and pieces: a page's player
@@ -61,8 +79,7 @@ class SessionCookieInterceptor(private val cookies: SessionCookies) : Intercepto
 fun Request.Builder.streamSession(session: BrowserSession?): Request.Builder {
     session(session)
     val page = session?.referer?.toHttpUrlOrNull() ?: return this
-    val port = if (page.port == okhttp3.HttpUrl.defaultPort(page.scheme)) "" else ":${page.port}"
-    return header("Origin", "${page.scheme}://${page.host}$port")
+    return header("Origin", page.origin)
 }
 
 /** Gives a request the browser's user agent and referrer, and marks it for the cookie interceptor. */

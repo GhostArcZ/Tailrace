@@ -56,6 +56,21 @@ class ResumeMathTest {
         assertNull(HttpHeaders.parseContentRange("bytes 100-199/*")?.total)
         assertNull(HttpHeaders.parseContentRange("items 1-2/3"))
         assertEquals(1000L, HttpHeaders.parseUnsatisfiedTotal("bytes */1000"))
+        // More than any number holds: as good as no answer, not a crash.
+        assertNull(HttpHeaders.parseContentRange("bytes 99999999999999999999-99999999999999999999/5"))
+        assertNull(HttpHeaders.parseContentRange("bytes 0-0/99999999999999999999")?.total)
+    }
+
+    @Test
+    fun aLengthThatIsNoLengthIsNone() {
+        fun length(value: String) = HttpHeaders.contentLengthOf(
+            okhttp3.Response.Builder().request(okhttp3.Request.Builder().url("https://example.com/").build()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("").header("Content-Length", value).build(),
+        )
+        assertEquals(12L, length("12"))
+        assertEquals(0L, length("0"))
+        assertNull(length("-5"))
+        assertNull(length("99999999999999999999"))
     }
 
     @Test
@@ -63,6 +78,9 @@ class ResumeMathTest {
         assertEquals("\"abc\"", HttpHeaders.ifRangeValidator("\"abc\"", "Mon"))
         assertEquals("Mon", HttpHeaders.ifRangeValidator("W/\"abc\"", "Mon"))
         assertNull(HttpHeaders.ifRangeValidator(null, null))
+        // Read from an answer, but refused in a request: every resume would fail on it.
+        assertEquals("Mon", HttpHeaders.ifRangeValidator("\"é\"", "Mon"))
+        assertNull(HttpHeaders.ifRangeValidator("\"é\"", null))
     }
 
     @Test
@@ -73,6 +91,15 @@ class ResumeMathTest {
         assertEquals("passwd", HttpHeaders.fileNameFromContentDisposition("attachment; filename=\"../../etc/passwd\""))
         assertEquals("a_b.txt", HttpHeaders.fileNameFromContentDisposition("attachment; filename=\"a:b.txt\""))
         assertNull(HttpHeaders.fileNameFromContentDisposition("attachment"))
+    }
+
+    @Test
+    fun aNameReadsAsWhatItIs() {
+        // Shown as "photo_kpa.jpg" with the mark that turns the text after it around.
+        assertEquals("photo_gpj.apk", HttpHeaders.sanitizeFileName("photo_\u202egpj.apk"))
+        assertEquals("ab.pdf", HttpHeaders.sanitizeFileName("a\u2067b\u2069.pdf"))
+        // The marks a right-to-left name is written with stay.
+        assertEquals("\u200fتقرير.pdf", HttpHeaders.sanitizeFileName("\u200fتقرير.pdf"))
     }
 }
 

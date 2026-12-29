@@ -121,6 +121,26 @@ class SessionCookiesTest {
         assertFalse("a hop must not see another site's cookie", first.headers["Cookie"] == second.headers["Cookie"])
     }
 
+    @Test
+    fun aRedirectToAnotherServerIsToldTheSiteNotThePage() {
+        val other = server.url("/final").newBuilder().host(if (server.hostName == "localhost") "127.0.0.1" else "localhost").build()
+        respond { request ->
+            when (request.url.encodedPath) {
+                "/start" -> MockResponse.Builder().code(302).addHeader("Location", "/next").build()
+                "/next" -> MockResponse.Builder().code(302).addHeader("Location", other.toString()).build()
+                else -> MockResponse.Builder().build()
+            }
+        }
+        fun refererSeen(page: String): List<String?> {
+            client(FakeCookies(emptyMap())).newCall(Request.Builder().url(server.url("/start")).session(BrowserSession(null, page)).build()).execute().close()
+            return List(3) { server.takeRequest().headers["Referer"] }
+        }
+
+        assertEquals(listOf("http://a.example:81/mail?id=7", "http://a.example:81/mail?id=7", "http://a.example:81/"), refererSeen("http://a.example:81/mail?id=7"))
+        // From an encrypted page to a server without encryption: nothing.
+        assertEquals(listOf("https://a.example/mail", "https://a.example/mail", null), refererSeen("https://a.example/mail"))
+    }
+
     private fun FakeCookies.byHostFor(host: String) = headerFor(HttpUrl.Builder().scheme("http").host(host).build())
 
     @Test

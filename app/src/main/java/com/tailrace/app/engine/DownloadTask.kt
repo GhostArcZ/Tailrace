@@ -405,7 +405,7 @@ class DownloadTask(
                 checkResponse(
                     code = response.code,
                     contentRange = response.header(HttpProber.CONTENT_RANGE),
-                    contentLength = response.header(CONTENT_LENGTH)?.toLongOrNull(),
+                    contentLength = HttpHeaders.contentLengthOf(response),
                     retryAfterSeconds = HttpHeaders.retryAfterOf(response),
                     from = from,
                 )
@@ -537,7 +537,6 @@ class DownloadTask(
         const val OK = 200
         const val PARTIAL_CONTENT = 206
         const val RANGE_NOT_SATISFIABLE = 416
-        const val CONTENT_LENGTH = "Content-Length"
         const val CONTENT_TYPE = "Content-Type"
         const val CONTENT_DISPOSITION = "Content-Disposition"
     }

@@ -62,7 +62,7 @@ class HttpProber @Inject constructor(
         return withContext(Dispatchers.IO) {
             try {
                 client.executeCancellable(request) { response ->
-                    val length = response.header(CONTENT_LENGTH)?.toLongOrNull()?.takeIf { it > 0 }
+                    val length = HttpHeaders.contentLengthOf(response)?.takeIf { it > 0 }
                     val ranges = response.header(ACCEPT_RANGES)?.contains("bytes", ignoreCase = true) == true
                     when {
                         response.isSuccessful -> ProbeOutcome.Success(result(response, length, resumable = ranges && length != null))
@@ -120,7 +120,7 @@ class HttpProber @Inject constructor(
     }
 
     private fun headAnswer(response: Response): ProbeOutcome? {
-        val length = response.header(CONTENT_LENGTH)?.toLongOrNull()
+        val length = HttpHeaders.contentLengthOf(response)
         val ranges = response.header(ACCEPT_RANGES)?.contains("bytes", ignoreCase = true) == true
         // Any refusal is asked again with a GET: links signed for GET only (S3, CloudFront)
         // turn HEAD away with 403, and some servers answer HEAD with 404 or 405.
@@ -145,7 +145,7 @@ class HttpProber @Inject constructor(
                     val total = HttpHeaders.parseContentRange(response.header(CONTENT_RANGE))?.total
                     ProbeOutcome.Success(result(response, total, resumable = total != null))
                 }
-                OK -> ProbeOutcome.Success(result(response, response.header(CONTENT_LENGTH)?.toLongOrNull(), resumable = false))
+                OK -> ProbeOutcome.Success(result(response, HttpHeaders.contentLengthOf(response), resumable = false))
                 RANGE_NOT_SATISFIABLE -> {
                     val total = HttpHeaders.parseUnsatisfiedTotal(response.header(CONTENT_RANGE))
                     if (total == 0L) ProbeOutcome.Success(result(response, 0L, resumable = true)) else ProbeOutcome.HttpError(response.code)
@@ -183,7 +183,6 @@ class HttpProber @Inject constructor(
         const val RANGE = "Range"
         const val IF_RANGE = "If-Range"
         const val CONTENT_RANGE = "Content-Range"
-        private const val CONTENT_LENGTH = "Content-Length"
         private const val ACCEPT_RANGES = "Accept-Ranges"
         private const val CONTENT_TYPE = "Content-Type"
         private const val CONTENT_DISPOSITION = "Content-Disposition"

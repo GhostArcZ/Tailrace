@@ -10,7 +10,7 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-/** Parsed `Content-Range: bytes start-end/total` (total null when the server sends `*`). */
+/** Parsed `Content-Range: bytes start-end/total` (total null when the server sends `*`, or a number no file has). */
 data class ContentRange(val start: Long, val endInclusive: Long, val total: Long?)
 
 object HttpHeaders {
@@ -24,10 +24,13 @@ object HttpHeaders {
         if (value == null) return null
         contentRange.matchEntire(value)?.let { m ->
             val (start, end, total) = m.destructured
-            return ContentRange(start.toLong(), end.toLong(), total.toLongOrNull())
+            return ContentRange(start.toLongOrNull() ?: return null, end.toLongOrNull() ?: return null, total.toLongOrNull())
         }
         return null
     }
+
+    /** The size [response] says its body has; null when it says none, or something that is no size. */
+    fun contentLengthOf(response: Response): Long? = response.header(CONTENT_LENGTH)?.toLongOrNull()?.takeIf { it >= 0 }
 
     /** Total size from a 416 response's `bytes * /total`. */
     fun parseUnsatisfiedTotal(value: String?): Long? = value?.let { unsatisfied.matchEntire(it)?.groupValues?.get(1)?.toLongOrNull() }
@@ -38,17 +41,15 @@ object HttpHeaders {
 
     /**
      * Validator for `If-Range`. Only a strong ETag may be used (RFC 9110 §13.1.5); otherwise
-     * fall back to `Last-Modified`. Null means the server gave nothing to validate against.
+     * fall back to `Last-Modified`. Null means the server gave nothing to validate against, or
+     * something no request can say back (OkHttp reads more than it sends).
      */
-    fun ifRangeValidator(etag: String?, lastModified: String?): String? = when {
-        etag != null && !etag.startsWith("W/") -> etag
-        lastModified != null -> lastModified
-        else -> null
-    }
+    fun ifRangeValidator(etag: String?, lastModified: String?): String? =
+        listOfNotNull(etag?.takeUnless { it.startsWith("W/") }, lastModified).firstOrNull { value -> value.all { it in ' '..'~' } }
 
     /**
      * File name from `Content-Disposition`, preferring the RFC 5987 `filename*` form.
-     * Path separators and characters that are invalid in file names are replaced.
+     * What can't be in a file name is replaced (see [sanitizeFileName]).
      */
     fun fileNameFromContentDisposition(value: String?): String? {
         if (value.isNullOrBlank()) return null
@@ -58,13 +59,25 @@ object HttpHeaders {
         return (extended ?: plain)?.let(::sanitizeFileName)?.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * The last part of [name] as a file can be called: without the characters folders refuse, and without
+     * the invisible ones that turn the direction of text, which can make "…gpj.apk" read as a picture.
+     */
     fun sanitizeFileName(name: String): String =
-        name.substringAfterLast('/').substringAfterLast('\\')
-            .map { c -> if (c.code < 0x20 || c in "<>:\"|?*") '_' else c }
-            .joinToString("")
+        cleaned(name.substringAfterLast('/').substringAfterLast('\\'))
             .trim()
             .trim('.')
             .let(::shortened)
+
+    /** [part] of a path with what a name can't have replaced; the marks right-to-left names are written with stay. */
+    fun cleaned(part: String): String = buildString(part.length) {
+        for (c in part) {
+            when {
+                c.code < 0x20 || c == '\u007f' || c in "<>:\"|?*" -> append('_')
+                c !in DIRECTION_OVERRIDES && c !in DIRECTION_ISOLATES -> append(c)
+            }
+        }
+    }
 
     /** [name] cut to what a file name may be, its extension kept: without it the file opens in no app. */
     private fun shortened(name: String): String {
@@ -131,6 +144,11 @@ object HttpHeaders {
         return runCatching { URLDecoder.decode(parts[2].replace("+", "%2B"), charset.name()) }.getOrNull()
     }
 
+    /** Embeddings and overrides, and isolates: they rearrange the text after them. */
+    private val DIRECTION_OVERRIDES = '\u202a'..'\u202e'
+    private val DIRECTION_ISOLATES = '\u2066'..'\u2069'
+
+    private const val CONTENT_LENGTH = "Content-Length"
     private const val MAX_NAME_LENGTH = 200
     private const val MAX_EXTENSION_LENGTH = 16
 
