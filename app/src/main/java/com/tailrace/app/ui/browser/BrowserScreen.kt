@@ -1,5 +1,6 @@
 package com.tailrace.app.ui.browser
 
+import com.tailrace.app.ui.components.OwnScreenColor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
@@ -219,7 +220,7 @@ fun BrowserScreen(
     adsBlocked: () -> Int = { state.adsBlocked },
     page: @Composable (Modifier) -> Unit,
 ) {
-    LightStatusIcons(on = state.private)
+    OwnScreenColor(PrivateSurface.takeIf { state.private })
     PrivateTheme(state.private) {
         // Text on it, and what is behind the status bar, are the theme's: the app's own surface is under this screen.
         Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {

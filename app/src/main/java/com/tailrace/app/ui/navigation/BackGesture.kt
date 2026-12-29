@@ -1,5 +1,8 @@
 package com.tailrace.app.ui.navigation
 
+import com.tailrace.app.ui.components.LocalScreenColor
+import com.tailrace.app.ui.components.ScreenColorState
+import androidx.compose.runtime.CompositionLocalProvider
 import android.os.Build
 import android.view.RoundedCorner
 import android.view.View
@@ -231,7 +234,8 @@ fun AnimatedContentScope.BackGestureSurface(
                 // Opaque by itself: as a card it has another screen underneath.
                 .background(surface),
         ) {
-            content()
+            val ownColor = LocalScreenColor.current.let { around -> remember(around) { ScreenColorState(around) } }
+            CompositionLocalProvider(LocalScreenColor provides ownColor) { content() }
             // The app draws behind the status bar; without this, scrolled content shows through
             // the clock and icons.
             Box(
@@ -239,7 +243,7 @@ fun AnimatedContentScope.BackGestureSurface(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(surface),
+                    .background(ownColor.color ?: surface),
             )
         }
     }

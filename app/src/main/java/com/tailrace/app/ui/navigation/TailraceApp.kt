@@ -1,5 +1,11 @@
 package com.tailrace.app.ui.navigation
 
+import com.tailrace.app.ui.components.LocalScreenColor
+import com.tailrace.app.ui.components.ScreenColorState
+import androidx.compose.runtime.DisposableEffect
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.animateColorAsState
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -148,6 +154,10 @@ fun TailraceApp(
     LaunchedEffect(showFloatingNav, topLevel) { if (showFloatingNav) hide.show() }
     // A web page behind the nav shows as it is: no soft fade over it (only while on the Browser tab).
     val navScrim = remember { NavScrimState() }
+    val screenColor = remember { ScreenColorState() }
+    val ownColor = screenColor.color.takeIf { topLevel == TopLevel.BROWSER }
+    // Nothing but a dark colour is any screen's own. Under a page the bottom of the screen is the page's.
+    LightSystemIcons(top = ownColor != null, bottom = ownColor != null && !navScrim.off)
     // The round button beside the nav can be a screen's own action (the Browser's video download).
     val navFab = remember { NavFabState() }
     val fabAction = navFab.action.takeIf { topLevel == TopLevel.BROWSER }
@@ -310,6 +320,7 @@ fun TailraceApp(
                 LocalMainNavHidden provides hide.hidden,
                 LocalMainNavScroll provides if (showFloatingNav || topLevel == TopLevel.BROWSER) hide::onContentScrolled else { _ -> },
                 LocalNavScrim provides navScrim,
+                LocalScreenColor provides screenColor,
                 LocalNavFab provides navFab,
             ) {
                 Box(
@@ -349,7 +360,7 @@ fun TailraceApp(
                         label = "floatingNav",
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
-                            val surface = MaterialTheme.colorScheme.surface
+                            val surface by animateColorAsState(ownColor ?: MaterialTheme.colorScheme.surface, label = "scrimColor")
                             // Soft fade behind the floating nav so it stays readable over content.
                             Box(
                                 modifier = Modifier
@@ -532,3 +543,24 @@ private fun ConfirmCancelFromNotification(id: Long, appViewModel: AppViewModel, 
 }
 
 private class Loaded(val download: Download?)
+
+/**
+ * The clock and the other signs at the [top] of the screen, and the system's buttons at the [bottom],
+ * are light while what is behind them is dark in a light theme.
+ */
+@Composable
+private fun LightSystemIcons(top: Boolean, bottom: Boolean) {
+    val window = LocalActivity.current?.window
+    // The activity sets them for the theme: again after it, when that changes.
+    DisposableEffect(window, top, bottom, MaterialTheme.colorScheme.surface) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val topBefore = bars?.isAppearanceLightStatusBars
+        val bottomBefore = bars?.isAppearanceLightNavigationBars
+        if (top) bars?.isAppearanceLightStatusBars = false
+        if (bottom) bars?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (top && topBefore != null) bars.isAppearanceLightStatusBars = topBefore
+            if (bottom && bottomBefore != null) bars.isAppearanceLightNavigationBars = bottomBefore
+        }
+    }
+}

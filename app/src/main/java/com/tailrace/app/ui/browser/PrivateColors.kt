@@ -1,13 +1,10 @@
 package com.tailrace.app.ui.browser
 
-import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
-import androidx.core.view.WindowCompat
 import com.tailrace.app.ui.theme.LocalExtendedColors
 import com.tailrace.app.ui.theme.extendedColors
 
@@ -53,6 +50,9 @@ internal val PrivateScheme = darkColorScheme(
     surfaceContainerHighest = Color(0xFF443A5F),
 )
 
+/** What is behind a private tab, for the app to go on with around it. */
+internal val PrivateSurface: Color get() = PrivateScheme.surface
+
 private val PrivateExtended = extendedColors(PrivateScheme, isDark = true, harmonize = false)
 
 /** [content] in the colours of private tabs when it is [private]'s. */
@@ -61,17 +61,5 @@ internal fun PrivateTheme(private: Boolean, content: @Composable () -> Unit) {
     // The same calls either way: what is under them stays when the tab beside is of the other kind.
     CompositionLocalProvider(LocalExtendedColors provides if (private) PrivateExtended else LocalExtendedColors.current) {
         MaterialTheme(colorScheme = if (private) PrivateScheme else MaterialTheme.colorScheme, content = content)
-    }
-}
-
-/** While [on], the clock and the other signs at the top of the screen are light, as what is behind them is dark. */
-@Composable
-internal fun LightStatusIcons(on: Boolean) {
-    val window = LocalActivity.current?.window
-    DisposableEffect(window, on) {
-        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val before = bars?.isAppearanceLightStatusBars
-        if (on) bars?.isAppearanceLightStatusBars = false
-        onDispose { if (on && before != null) bars.isAppearanceLightStatusBars = before }
     }
 }
