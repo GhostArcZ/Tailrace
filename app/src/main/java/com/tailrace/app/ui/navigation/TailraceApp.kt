@@ -1,39 +1,9 @@
 package com.tailrace.app.ui.navigation
 
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.navigation.NavController
-import kotlinx.coroutines.flow.first
-import com.tailrace.app.domain.model.Links
-import com.tailrace.app.ui.newdownload.BatchDownloadSheet
-import kotlinx.coroutines.flow.map
-import com.tailrace.app.ui.components.CancelDownloadDialog
-import com.tailrace.app.domain.model.Download
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.platform.LocalResources
-import com.tailrace.app.ui.components.rememberFileActions
 import androidx.compose.animation.core.animateFloatAsState
-import com.tailrace.app.ui.components.LocalMainNavHidden
-import com.tailrace.app.ui.components.LocalMainNavScroll
-import com.tailrace.app.ui.components.LocalNavFab
-import com.tailrace.app.ui.components.LocalNavScrim
-import com.tailrace.app.ui.components.NavFabState
-import com.tailrace.app.ui.components.LocalShowMainNav
-import com.tailrace.app.ui.components.NavScrimState
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.ui.draw.clipToBounds
-import com.tailrace.app.ui.theme.MotionTokens
-import com.tailrace.app.ui.theme.backGestureHoldEnter
-import com.tailrace.app.ui.theme.backGestureHoldExit
-import com.tailrace.app.ui.components.rememberHaptics
-import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -51,18 +21,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
-import androidx.compose.material3.adaptive.navigation.ThreePaneScaffoldNavigator
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,49 +40,54 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.toRoute
 import com.tailrace.app.R
-import com.tailrace.app.ui.components.StartedVisuals
+import com.tailrace.app.domain.model.BrowserSession
+import com.tailrace.app.domain.model.Download
+import com.tailrace.app.domain.model.Links
+import com.tailrace.app.domain.model.MagnetLinks
 import com.tailrace.app.ui.components.AppSnackbar
-import com.tailrace.app.ui.components.StartedSnackbar
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.runtime.SideEffect
+import com.tailrace.app.ui.components.CancelDownloadDialog
 import com.tailrace.app.ui.components.FloatingNavBar
 import com.tailrace.app.ui.components.LocalBottomChromePadding
+import com.tailrace.app.ui.components.LocalMainNavHidden
+import com.tailrace.app.ui.components.LocalMainNavScroll
+import com.tailrace.app.ui.components.LocalNavFab
+import com.tailrace.app.ui.components.LocalNavScrim
+import com.tailrace.app.ui.components.LocalShowMainNav
 import com.tailrace.app.ui.components.MainNavRail
 import com.tailrace.app.ui.components.NavDestination
+import com.tailrace.app.ui.components.NavFabState
+import com.tailrace.app.ui.components.NavScrimState
+import com.tailrace.app.ui.components.StartedSnackbar
+import com.tailrace.app.ui.components.StartedVisuals
 import com.tailrace.app.ui.components.currentWindowLayout
+import com.tailrace.app.ui.components.rememberFileActions
+import com.tailrace.app.ui.components.rememberHaptics
 import com.tailrace.app.ui.components.rememberHideOnScrollState
-import com.tailrace.app.ui.details.DetailsRoute as DetailsScreenRoute
-import com.tailrace.app.domain.model.BrowserSession
-import com.tailrace.app.ui.browser.BrowserRoute as BrowserScreenRoute
-import com.tailrace.app.ui.files.FilesRoute as FilesScreenRoute
-import com.tailrace.app.ui.settings.SearchableSettings
-import com.tailrace.app.ui.settings.SettingsPage
-import com.tailrace.app.ui.settings.SettingsRoute as SettingsScreenRoute
+import com.tailrace.app.ui.newdownload.BatchDownloadSheet
 import com.tailrace.app.ui.newdownload.NewDownloadSheet
-import com.tailrace.app.ui.torrent.AddTorrentSheet
-import com.tailrace.app.domain.model.MagnetLinks
 import com.tailrace.app.ui.theme.Dimens
+import com.tailrace.app.ui.theme.MotionTokens
 import com.tailrace.app.ui.theme.Spacing
-import com.tailrace.app.ui.theme.tabSlideEnter
-import com.tailrace.app.ui.theme.tabSlideExit
-import com.tailrace.app.ui.theme.sharedAxisEnter
-import com.tailrace.app.ui.theme.sharedAxisExit
-import kotlinx.coroutines.launch
+import com.tailrace.app.ui.torrent.AddTorrentSheet
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * App root: navigation, the New download sheet, and the main nav. Phones get the floating pill
@@ -558,172 +532,3 @@ private fun ConfirmCancelFromNotification(id: Long, appViewModel: AppViewModel, 
 }
 
 private class Loaded(val download: Download?)
-
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
-@Composable
-private fun AppNavHost(
-    navController: NavHostController,
-    panes: ThreePaneScaffoldNavigator<Long>,
-    onNewDownload: () -> Unit,
-    onCopiedLink: (String) -> Unit,
-    onBrowserDownload: (String, BrowserSession) -> Unit,
-    onBrowserTorrent: (String) -> Unit,
-    pageToOpen: String?,
-    pagePrivate: Boolean,
-    onPageOpened: () -> Unit,
-    onShowDownloads: () -> Unit,
-    snackbarHostState: SnackbarHostState,
-) {
-    val backGesture = rememberBackGestureState()
-    val currentEntry = navController.currentBackStackEntryAsState()
-
-    fun AnimatedContentTransitionScope<NavBackStackEntry>.betweenMainScreens() =
-        initialState.isTopLevel() && targetState.isTopLevel()
-
-    // In a right-to-left language the floating navigation, and so every sideways movement, is mirrored.
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-
-    // Main screens slide the way the floating navigation lists them: to a tab on the right, the
-    // new screen comes in from the right and the old one leaves to the left; and the reverse.
-    fun AnimatedContentTransitionScope<NavBackStackEntry>.towardsTheRight() =
-        (targetState.tabPosition() > initialState.tabPosition()) != rtl
-
-    NavHost(
-        navController = navController,
-        startDestination = DownloadsRoute,
-        // A screen waiting under a back gesture sits off to the side: keep it off the rail.
-        modifier = Modifier.clipToBounds(),
-        enterTransition = {
-            backGesture.onPlainTransition()
-            if (betweenMainScreens()) tabSlideEnter(towardsTheRight()) else sharedAxisEnter(forward = !rtl)
-        },
-        exitTransition = {
-            backGesture.onPlainTransition()
-            if (betweenMainScreens()) tabSlideExit(towardsTheRight()) else sharedAxisExit(forward = !rtl)
-        },
-        popEnterTransition = {
-            backGesture.onPlainTransition()
-            if (betweenMainScreens()) tabSlideEnter(towardsTheRight()) else sharedAxisEnter(forward = rtl)
-        },
-        popExitTransition = {
-            backGesture.onPlainTransition()
-            if (betweenMainScreens()) tabSlideExit(towardsTheRight()) else sharedAxisExit(forward = rtl)
-        },
-        // A back swipe: the screens themselves follow the finger (BackGestureSurface); these
-        // only keep both of them composed meanwhile.
-        predictivePopEnterTransition = { swipeEdge ->
-            backGesture.onGesture(swipeEdge)
-            backGestureHoldEnter()
-        },
-        predictivePopExitTransition = { swipeEdge ->
-            backGesture.onGesture(swipeEdge)
-            backGestureHoldExit()
-        },
-    ) {
-        composable<DownloadsRoute> { entry ->
-            BackGestureSurface(entry, backGesture, currentEntry) {
-                DownloadsPanes(
-                    navigator = panes,
-                    onOpenSettings = { navController.navigate(SettingsRoute) },
-                    onNewDownload = onNewDownload,
-                    onCopiedLink = onCopiedLink,
-                    snackbarHostState = snackbarHostState,
-                )
-            }
-        }
-        composable<BrowserRoute> { entry ->
-            // The page runs while the tab is on screen and still, not while it slides in or out.
-            val settled = transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible
-            BackGestureSurface(entry, backGesture, currentEntry) {
-                BrowserScreenRoute(
-                    onDownload = onBrowserDownload,
-                    onTorrent = onBrowserTorrent,
-                    onShowDownloads = onShowDownloads,
-                    snackbarHostState = snackbarHostState,
-                    pageRunning = settled,
-                    openPage = pageToOpen,
-                    openPrivate = pagePrivate,
-                    onPageOpened = onPageOpened,
-                )
-            }
-        }
-        composable<FilesRoute> { entry ->
-            BackGestureSurface(entry, backGesture, currentEntry) {
-                FilesScreenRoute(
-                    onOpenDetails = { navController.navigate(DetailsRoute(it)) },
-                    snackbarHostState = snackbarHostState,
-                )
-            }
-        }
-        // Details opened from Files: full screen at every width.
-        composable<DetailsRoute> { entry ->
-            val files = rememberFileActions(snackbarHostState)
-            val resources = LocalResources.current
-            BackGestureSurface(entry, backGesture, currentEntry) {
-                DetailsScreenRoute(
-                    id = entry.toRoute<DetailsRoute>().id,
-                    onBack = { navController.back(entry) },
-                    onFileLeftOnDevice = { files.reportLeftOnDevice(resources.getString(R.string.file_left_single, it)) },
-                )
-            }
-        }
-        composable<SettingsRoute> { entry ->
-            BackGestureSurface(entry, backGesture, currentEntry) {
-                SettingsScreenRoute(
-                    onBack = { navController.back(entry) },
-                    onOpenPage = { page, sought -> navController.navigate(SettingsPageRoute(page.name, sought ?: -1)) { launchSingleTop = true } },
-                )
-            }
-        }
-        composable<SettingsPageRoute> { entry ->
-            val route = entry.toRoute<SettingsPageRoute>()
-            BackGestureSurface(entry, backGesture, currentEntry) {
-                SettingsScreenRoute(
-                    onBack = { navController.back(entry) },
-                    onOpenStats = { navController.navigate(StatsRoute) },
-                    page = SettingsPage.valueOf(route.page),
-                    sought = SearchableSettings.getOrNull(route.sought)?.let { stringResource(it.title) },
-                )
-            }
-        }
-        composable<StatsRoute> { entry ->
-            BackGestureSurface(entry, backGesture, currentEntry) {
-                com.tailrace.app.ui.stats.StatsRoute(onBack = { navController.back(entry) })
-            }
-        }
-    }
-}
-
-/**
- * Leaves [from], once: a second quick tap on its arrow, while it is already on its way out, would
- * take the screen under it away too and leave nothing.
- */
-internal fun NavController.back(from: NavBackStackEntry) {
-    if (currentBackStackEntry?.id == from.id) popBackStack()
-}
-
-/** The main screen this is, null for one opened from a main screen (Settings, Details). */
-private fun androidx.navigation.NavDestination.topLevel(): TopLevel? = when {
-    hasRoute<DownloadsRoute>() -> TopLevel.DOWNLOADS
-    hasRoute<FilesRoute>() -> TopLevel.FILES
-    hasRoute<BrowserRoute>() -> TopLevel.BROWSER
-    else -> null
-}
-
-private val TopLevel.route: Any
-    get() = when (this) {
-        TopLevel.DOWNLOADS -> DownloadsRoute
-        TopLevel.FILES -> FilesRoute
-        TopLevel.BROWSER -> BrowserRoute
-    }
-
-/** Where the main screen sits in the floating navigation, first to last. */
-private fun NavBackStackEntry.tabPosition(): Int = when {
-    destination.hasRoute<DownloadsRoute>() -> 0
-    destination.hasRoute<BrowserRoute>() -> 1
-    destination.hasRoute<FilesRoute>() -> 2
-    else -> 0
-}
-
-private fun NavBackStackEntry.isTopLevel(): Boolean =
-    destination.hasRoute<DownloadsRoute>() || destination.hasRoute<FilesRoute>() || destination.hasRoute<BrowserRoute>()
