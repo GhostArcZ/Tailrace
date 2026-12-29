@@ -9,7 +9,10 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.tailrace.app.background.DownloadNotifications
 import com.tailrace.app.background.NotificationController
+import com.tailrace.app.data.backup.AutoBackup
 import com.tailrace.app.data.db.AppDatabase
+import com.tailrace.app.data.network.ProxyRouting
+import com.tailrace.app.data.network.ProxySync
 import com.tailrace.app.data.settings.FolderGrants
 import com.tailrace.app.di.ApplicationScope
 import com.tailrace.app.engine.DownloadEngine
@@ -17,6 +20,7 @@ import com.tailrace.app.ui.components.KeptThumbnails
 import com.tailrace.app.util.AppLanguage
 import com.tailrace.app.util.launchAction
 import com.tailrace.app.widget.TailraceWidget
+import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -33,19 +37,21 @@ import javax.inject.Inject
 class TailraceApp : Application(), Configuration.Provider {
     @Inject lateinit var workerFactory: HiltWorkerFactory
 
-    @Inject lateinit var engine: DownloadEngine
+    @Inject lateinit var engine: Lazy<DownloadEngine>
 
     @Inject lateinit var notifications: DownloadNotifications
 
-    @Inject lateinit var notificationController: NotificationController
+    @Inject lateinit var notificationController: Lazy<NotificationController>
 
-    @Inject lateinit var folderGrants: FolderGrants
+    @Inject lateinit var folderGrants: Lazy<FolderGrants>
 
-    @Inject lateinit var proxySync: com.tailrace.app.data.network.ProxySync
+    @Inject lateinit var proxyRouting: ProxyRouting
 
-    @Inject lateinit var autoBackup: com.tailrace.app.data.backup.AutoBackup
+    @Inject lateinit var proxySync: Lazy<ProxySync>
 
-    @Inject lateinit var database: AppDatabase
+    @Inject lateinit var autoBackup: Lazy<AutoBackup>
+
+    @Inject lateinit var database: Lazy<AppDatabase>
 
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
@@ -84,24 +90,30 @@ class TailraceApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         AppLanguage.handOver(this)
-        // Before anything connects: the proxy in Settings applies from the first request.
-        proxySync.start()
+        // Before anything connects: the proxy in Settings applies from the first request. What wants
+        // to connect waits from here until it is read.
+        proxyRouting.expectSettings()
         notifications.createChannels()
-        folderGrants.replaceLostDefault()
-        // Picks up downloads interrupted by process death or a reboot.
-        engine.start()
-        notificationController.start()
+        // The network client, the database and the engine are made meanwhile, not on the way to the first screen.
+        appScope.launch {
+            proxySync.get().start()
+            folderGrants.get().replaceLostDefault()
+            // Picks up downloads interrupted by process death or a reboot.
+            val controller = notificationController.get()
+            engine.get().start()
+            controller.start()
+        }
         appScope.launch {
             // What can wait leaves the phone to the first screen. Started without one (a job, the
             // widget), there is nothing to wait for but a moment.
             withTimeoutOrNull(FIRST_SCREEN_MS) { firstScreen.await() }
-            folderGrants.prune()
-            appScope.launchAction("Keep automatic backups going") { autoBackup.resume() }
+            folderGrants.get().prune()
+            appScope.launchAction("Keep automatic backups going") { autoBackup.get().resume() }
             AppShortcuts.publish(this@TailraceApp)
             TailraceWidget.publishPreviews(this@TailraceApp)
             // A download's small picture goes when it does, however it was removed.
             val thumbnails = KeptThumbnails(this@TailraceApp)
-            database.downloadDao().observeIds().map { it.toSet() }.distinctUntilChanged().flowOn(Dispatchers.IO).collect { ids ->
+            database.get().downloadDao().observeIds().map { it.toSet() }.distinctUntilChanged().flowOn(Dispatchers.IO).collect { ids ->
                 withContext(Dispatchers.IO) { thumbnails.keepOnly(ids) }
             }
         }

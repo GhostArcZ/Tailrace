@@ -40,9 +40,9 @@ class ProxySync @Inject constructor(
     /** Whether the WebView is under an override now, so turning the proxy off clears it once. */
     private var browserOverridden = false
 
+    /** After [ProxyRouting.expectSettings]: until the setting is read here, what wants to connect waits. */
     fun start() {
         routing.install()
-        routing.expectSettings()
         scope.launch {
             // What couldn't be moved is still read from where it is, and moved the next time.
             try {

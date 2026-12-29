@@ -364,6 +364,9 @@ class TorrentSession @Inject constructor(
 
     private fun buildWebSeedClient(base: okhttp3.OkHttpClient, proxy: com.tailrace.app.domain.model.ProxySettings?): okhttp3.OkHttpClient {
         return base.newBuilder()
+            // A pool of its own: a connection made some other way must not be taken over.
+            .connectionPool(okhttp3.ConnectionPool())
+            .socketFactory(VpnBoundSockets { if (lastSettings?.torrentVpnOnly == true) vpn.state.value.addresses else null })
             .sendingThrough { proxy }
             .proxyAuthenticator(com.tailrace.app.data.network.ProxyRouting.proxyAuthenticator { proxy ?: com.tailrace.app.domain.model.ProxySettings() })
             .build()

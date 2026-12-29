@@ -34,15 +34,6 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Where the app's HTTP requests go: straight out, or through the proxy in Settings → Network. A
- * client set up with [route] asks for the way out with every new connection, and a changed setting
- * also ends the connections made the old way ([closeOutdated]): OkHttp would keep using them, a
- * busy one for as long as it stays busy.
- *
- * A proxy that can't be reached fails the request: nothing falls back to a direct connection,
- * which is what someone who set a proxy expects.
- */
 /** State of the WebView proxy override, updated once WebView confirms the override is active. */
 data class BrowserProxyState(
     val proxied: Boolean,
@@ -52,6 +43,15 @@ data class BrowserProxyState(
     val unsupported: Boolean = false,
 )
 
+/**
+ * Where the app's HTTP requests go: straight out, or through the proxy in Settings → Network. A
+ * client set up with [route] asks for the way out with every new connection, and a changed setting
+ * also ends the connections made the old way ([closeOutdated]): OkHttp would keep using them, a
+ * busy one for as long as it stays busy.
+ *
+ * A proxy that can't be reached fails the request: nothing falls back to a direct connection,
+ * which is what someone who set a proxy expects.
+ */
 @Singleton
 class ProxyRouting @Inject constructor() {
     @Volatile

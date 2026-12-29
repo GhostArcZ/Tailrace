@@ -1,6 +1,7 @@
 package com.tailrace.app.background
 
 import android.content.Context
+import android.os.PowerManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.tailrace.app.widget.WidgetUpdater
 import com.tailrace.app.data.db.DownloadEntity
@@ -27,7 +28,8 @@ import javax.inject.Singleton
 /**
  * Mirrors download state into notifications. A notification is posted again only when what it
  * shows has changed, so one the user swiped away (a paused download) stays away, and updates stay
- * under the system's per-app rate limit. Completion and problems are announced only when they
+ * under the system's per-app rate limit; while the screen is off progress is redrawn only now and
+ * then ([ProgressBeats]). Completion and problems are announced only when they
  * happen in this process, so a restart doesn't repeat them.
  */
 @Singleton
@@ -53,6 +55,8 @@ class NotificationController @Inject constructor(
     private val posted = mutableMapOf<Long, String>()
     private var postedHost: String? = null
 
+    private val beats = ProgressBeats(context.getSystemService(PowerManager::class.java)::isInteractive)
+
     fun start() {
         if (!started.compareAndSet(false, true)) return
         startedAtMs = time.nowMs()
@@ -64,6 +68,7 @@ class NotificationController @Inject constructor(
         scope.launch { store.observeAll().collect { saved.value = it } }
         scope.launch {
             var rendered: List<DownloadEntity>? = null
+            var renderedStatuses: List<Pair<Long, DownloadStatus>>? = null
             // Of downloads deleted from now on, whichever run of the app announced them.
             shown += notifications.shownDownloads()
             launch {
@@ -75,8 +80,13 @@ class NotificationController @Inject constructor(
             kotlinx.coroutines.flow.merge(
                 engine.ticks.map { true },
                 saved.filterNotNull().map { list -> list.map { it.id to it.status } }.distinctUntilChanged().map { false },
-            ).conflate().collect { onBeat ->
+            ).conflate().collect { beat ->
                 val list = saved.value ?: return@collect
+                val onBeat = beat && beats.next()
+                // A beat left out, unless a change came just before it and was dropped for it.
+                val statuses = list.map { it.id to it.status }
+                if (beat && !onBeat && statuses == renderedStatuses) return@collect
+                renderedStatuses = statuses
                 // A beat with nothing running and nothing new: the app only sits there.
                 if (list === rendered && postedHost == null && list.none { it.status in progressStates }) return@collect
                 rendered = list
@@ -155,7 +165,7 @@ class NotificationController @Inject constructor(
             // As the summary card on screen: the longest of the downloads' steady times left.
             val etas = active.map { live[it.id]?.etaSeconds }
             val eta = if (speed > 0 && etas.all { it != null }) etas.maxOf { it ?: 0 } else null
-            val key = "${active.size}|$speed|$eta"
+            val key = "${active.size}|$speed|$eta|${notifications.speedFormat}"
             // Android drops a burst of more than about five updates a second: the summary waits a beat then.
             if (key != postedHost && (progress || postedHost == null) && updates < SUMMARY_UPDATE_LIMIT) {
                 notifications.updateHost(active.size, speed, eta)
@@ -213,5 +223,25 @@ class NotificationController @Inject constructor(
             DownloadStatus.VERIFYING,
             DownloadStatus.PUBLISHING,
         )
+    }
+}
+
+/**
+ * Which of the engine's once-a-second beats progress is redrawn on: each one while the phone is in
+ * use, every [SCREEN_OFF_BEATS]th while its screen is off, when each would only wake the system's
+ * notifications and the launcher for nobody to see. A download that ends or stops doesn't wait for one.
+ */
+internal class ProgressBeats(private val screenOn: () -> Boolean) {
+    private var skipped = 0
+
+    /** Whether progress is redrawn on this beat. */
+    fun next(): Boolean {
+        if (!screenOn() && ++skipped < SCREEN_OFF_BEATS) return false
+        skipped = 0
+        return true
+    }
+
+    private companion object {
+        const val SCREEN_OFF_BEATS = 15
     }
 }

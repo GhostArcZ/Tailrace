@@ -180,7 +180,8 @@ from the background.
 - **Scheduled starts** use an exact alarm if the user has allowed it, else an inexact one that still
   fires while the phone sleeps. They are set again whenever the engine starts, as a force stop drops them.
 - **Notifications** are posted again only when their content changes; Android limits how often an app may
-  update them. Cancel opens the app and asks first.
+  update them. While the screen is off, progress is redrawn every 15 seconds; a download that ends or
+  stops still shows at once. Cancel opens the app and asks first.
 
 ## Storage
 
@@ -296,7 +297,8 @@ for later, the task dials the known peers again, and clears and adds them afresh
 
 **Only over a VPN.** `AndroidVpnMonitor` follows the app's own default network, so a VPN that leaves the
 app out doesn't count. Without a VPN, torrents wait. The session is bound to the VPN's addresses; when
-there are none it is sealed to loopback, with DHT, UPnP and local discovery off.
+there are none it is sealed to loopback, with DHT, UPnP and local discovery off. Web links are fetched
+from the VPN's addresses too, so one opened just as the VPN drops fails instead of going around it.
 
 **Proxy.** HTTP or SOCKS5, for downloads, the Browser and torrents separately.
 
@@ -305,9 +307,11 @@ there are none it is sealed to loopback, with DHT, UPnP and local discovery off.
 - "Use proxy for peer connections" is on by default. With it, µTP, port mapping and local discovery are
   off, and DHT works only through SOCKS5. Web links aren't used then, as a proxy can't reach the phone's
   own loopback address.
+- At start the setting is announced before anything else runs, and what wants to connect waits until it
+  has been read. The engine, the database and the network client are then made off the main thread.
 - A WebView can't sign in to every kind of proxy. `BrowserRelay` is a small proxy inside the app that
   does it. It asks for a password made up for each run, since other apps can reach loopback ports too,
-  and it never connects directly.
+  and it never connects directly. Connections that haven't given it are few: the oldest makes way.
 - WebRTC can reveal the public address around any proxy, so it is removed from pages, and the frames and
   windows they open, while the Browser uses one.
 - If the WebView can't use a proxy, or the saved proxy can't be read, nothing is loaded. OkHttp would
