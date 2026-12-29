@@ -66,7 +66,7 @@ class RoomBookmarksRepository @Inject constructor(
         val page = historyKey(url) ?: return
         val host = page.toHttpUrlOrNull()?.host ?: return
         db.withTransaction {
-            dao.upsert(BookmarkEntity(page, title?.trim().orEmpty().ifEmpty { host }, host, time.nowMs(), folder = dao.get(page)?.folder))
+            dao.upsert(BookmarkEntity(page, pageTitle(title, host), host, time.nowMs(), folder = dao.get(page)?.folder))
         }
     }
 
