@@ -11,6 +11,7 @@ import com.tailrace.app.di.ApplicationScope
 import com.tailrace.app.engine.http.withSeparateConnections
 import com.tailrace.app.domain.model.AppSettings
 import com.tailrace.app.domain.model.DownloadError
+import com.tailrace.app.domain.model.MagnetLinks
 import com.tailrace.app.domain.model.ProxySettings
 import com.tailrace.app.domain.model.ProxyType
 import com.tailrace.app.domain.model.TorrentFile
@@ -887,7 +888,7 @@ class TorrentSession @Inject constructor(
                 pieceSize = info.pieceLength().toLong(),
                 pieceCount = info.numPieces(),
                 trackers = trackers,
-                magnet = magnet,
+                magnet = MagnetLinks.shortened(magnet),
                 bytes = AddTorrentParams.writeResumeDataBuf(params),
                 root = root,
                 rootIsFolder = rootIsFolder,

@@ -33,6 +33,19 @@ class TorrentModelTest {
     }
 
     @Test
+    fun aMagnetLinkWithThousandsOfTrackersIsKeptShort() {
+        assertEquals(magnet, MagnetLinks.shortened(magnet))
+        val long = "magnet:?dn=A+name&" + magnet.substringAfter('?') + (1..50_000).joinToString("") { "&tr=udp%3A%2F%2Ft$it.example%3A1337" }
+        val short = MagnetLinks.shortened(long)
+        assertTrue(short.length in 10_000..40_000)
+        assertEquals(MagnetLinks.infoHash(magnet), MagnetLinks.infoHash(short))
+        assertEquals("A name", MagnetLinks.displayName(short))
+        assertTrue("the first trackers stay", "&tr=udp%3A%2F%2Ft1.example%3A1337&" in short)
+        // A name as long as that is the part to go.
+        assertEquals("magnet:?xt=urn:btih:08ADA5A7A6183AAE1E09D831DF6748D566095A10", MagnetLinks.shortened("magnet:?xt=urn:btih:08ADA5A7A6183AAE1E09D831DF6748D566095A10&dn=" + "n".repeat(100_000)))
+    }
+
+    @Test
     fun sharingGoalsAreReachedAtTheirRatio() {
         assertTrue(SeedGoal.OFF.reached(0f))
         assertFalse(SeedGoal.RATIO_1.reached(0.99f))

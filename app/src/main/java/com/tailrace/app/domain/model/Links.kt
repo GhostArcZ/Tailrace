@@ -3,10 +3,16 @@ package com.tailrace.app.domain.model
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object Links {
+    /**
+     * The longest link the app takes. Servers refuse far shorter ones, and a database row that holds
+     * one of megabytes couldn't be read back.
+     */
+    private const val MAX_LENGTH = 64 * 1024
+
     /** Returns the trimmed link if it is an http(s) URL with a host, otherwise null. */
     fun normalize(input: String): String? {
         val trimmed = input.trim()
-        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        if (trimmed.isEmpty() || trimmed.length > MAX_LENGTH || trimmed.any { it.isWhitespace() }) return null
         // The same parser the downloads use. java.net.URI is stricter than real links are: it
         // rejects brackets, pipes and other characters that servers and browsers accept.
         trimmed.toHttpUrlOrNull() ?: return null

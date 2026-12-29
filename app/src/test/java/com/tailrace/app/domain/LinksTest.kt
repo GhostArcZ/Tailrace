@@ -52,6 +52,12 @@ class LinksTest {
 
 class SharedTextTest {
     @Test
+    fun aLinkTooLongToKeepIsNoLink() {
+        assertNull(Links.normalize("https://e.example/" + "a".repeat(1_000_000)))
+        assertEquals(10_018, Links.normalize("https://e.example/" + "a".repeat(10_000))?.length)
+    }
+
+    @Test
     fun findsTheLinkInSharedText() {
         assertEquals("https://example.com/a.iso", Links.firstUrlIn("Grab it here: https://example.com/a.iso."))
         assertEquals("http://x.org/f?id=1&k=2", Links.firstUrlIn("(see http://x.org/f?id=1&k=2)"))

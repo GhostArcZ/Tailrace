@@ -219,8 +219,8 @@ class RoomDownloadRepository @Inject constructor(
         val wanted = meta?.files?.filter { f -> choice.priorities?.getOrNull(f.index) != '0' }
         val main = wanted?.maxByOrNull { it.sizeBytes }
         return DownloadEntity(
-            url = request.url,
-            fileName = request.fileName.ifBlank { FALLBACK_NAME },
+            url = MagnetLinks.shortened(request.url),
+            fileName = request.fileName.take(MAX_NAME).ifBlank { FALLBACK_NAME },
             category = main?.let { FileCategory.of(null, it.name) } ?: FileCategory.OTHER,
             totalBytes = wanted?.sumOf { it.sizeBytes },
             status = if (request.startAt != null) DownloadStatus.SCHEDULED else DownloadStatus.QUEUED,
@@ -409,5 +409,8 @@ class RoomDownloadRepository @Inject constructor(
         const val TAG = "Tailrace"
         const val STOP_AFTER_MS = 5_000L
         const val FALLBACK_NAME = "download"
+
+        /** A magnet link may name its torrent anything; file systems hold no longer names. */
+        const val MAX_NAME = 255
     }
 }

@@ -109,6 +109,23 @@ object MagnetLinks {
     // An apostrophe in a name that wasn't encoded is part of the link, one around it is not (as in [Links]).
     private val inText = Regex("""(?i)(?<=')magnet:\?[^\s"'<>]+|(?<!')magnet:\?[^\s"<>]+""")
 
+    /**
+     * [magnet] without what makes it too long to keep in the database: a torrent may name thousands of
+     * trackers, and a row of megabytes couldn't be read back. The hashes and what comes first stay; the
+     * torrent's own data still has every tracker.
+     */
+    fun shortened(magnet: String, limit: Int = MAX_KEPT_LENGTH): String {
+        if (magnet.length <= limit) return magnet
+        val parts = magnet.substringAfter('?').split('&')
+        val (hashes, others) = parts.partition { it.length <= MAX_HASH_LENGTH && hashParam.containsMatchIn(it) }
+        val out = StringBuilder("magnet:?").append(hashes.take(2).joinToString("&"))
+        for (part in others) if (out.length + 1 + part.length <= limit) out.append('&').append(part)
+        return out.toString()
+    }
+
+    private const val MAX_KEPT_LENGTH = 32 * 1024
+    private const val MAX_HASH_LENGTH = 100
+
     /** The name a magnet link suggests (`dn=`), decoded; null when it gives none. */
     fun displayName(magnet: String): String? = magnet.substringAfter('?').split('&')
         .firstOrNull { it.startsWith("dn=", ignoreCase = true) }
