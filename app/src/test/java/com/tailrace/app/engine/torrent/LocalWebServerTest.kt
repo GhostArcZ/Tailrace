@@ -197,6 +197,24 @@ class LocalWebServerTest {
     }
 
     @Test
+    fun `connections that ask for nothing make way for others`() {
+        val base = serve(link())
+        Socket("127.0.0.1", local.port).use { known ->
+            assertEquals(206, get(base, "t/b.bin", "bytes=0-9", socket = known).status)
+            val idle = List(100) { Socket("127.0.0.1", local.port) }
+            try {
+                idle.first().soTimeout = 5_000
+                assertEquals("the oldest is closed", -1, idle.first().getInputStream().read())
+                // One in use stays, and a new one is served.
+                assertEquals(206, get(base, "t/b.bin", "bytes=0-9", socket = known).status)
+                assertEquals(206, get(base, "t/b.bin", "bytes=0-9").status)
+            } finally {
+                idle.forEach { it.close() }
+            }
+        }
+    }
+
+    @Test
     fun `a name with spaces and accents is asked as libtorrent escapes it`() {
         val l = link()
         l.probe(emptyList())
