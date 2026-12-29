@@ -90,6 +90,17 @@ class SharedTextTest {
     }
 
     @Test
+    fun aBracketAfterALinkIsItsOwnOnlyWhenOpenedThere() {
+        assertEquals("https://e.example/Foo_(bar)", Links.firstUrlIn("(see https://e.example/Foo_(bar))."))
+        assertEquals("https://e.example/a[1]{2}", Links.firstUrlIn("https://e.example/a[1]{2}]}!"))
+    }
+
+    @Test(timeout = 5_000)
+    fun veryLongPunctuationIsReadAtOnce() {
+        assertEquals("https://e.example/a", Links.firstUrlIn("https://e.example/a" + ")".repeat(200_000)))
+    }
+
+    @Test
     fun anApostropheInALinkIsPartOfIt() {
         val link = "https://example.com/files/it's%20here.zip"
         assertEquals(listOf(link), Links.allLinksIn(link))

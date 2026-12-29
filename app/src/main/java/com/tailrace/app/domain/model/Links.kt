@@ -32,22 +32,20 @@ object Links {
      */
     private fun withoutTrailingPunctuation(url: String): String {
         var end = url.length
+        // How many more of each bracket close than open in what is left: counted once, as shared text can be very long.
+        val unopened = IntArray(BRACKETS.size)
+        for (c in url) BRACKETS.forEachIndexed { i, (open, close) -> if (c == close) unopened[i]++ else if (c == open) unopened[i]-- }
         while (end > 0) {
             val last = url[end - 1]
-            val open = when (last) {
-                ')' -> '('
-                ']' -> '['
-                '}' -> '{'
-                else -> null
-            }
-            val link = url.substring(0, end)
-            val stray = if (open != null) link.count { it == last } > link.count { it == open } else last in TRAILING_PUNCTUATION
-            if (!stray) break
+            val bracket = BRACKETS.indexOfFirst { it.second == last }
+            if (bracket < 0 && last !in TRAILING_PUNCTUATION || bracket >= 0 && unopened[bracket] <= 0) break
+            if (bracket >= 0) unopened[bracket]--
             end--
         }
         return url.substring(0, end)
     }
 
+    private val BRACKETS = listOf('(' to ')', '[' to ']', '{' to '}')
     private const val TRAILING_PUNCTUATION = ".,;:!?»”'’"
 
     /** Every web link in [text], in order, each once (a list pasted or shared at once). */
