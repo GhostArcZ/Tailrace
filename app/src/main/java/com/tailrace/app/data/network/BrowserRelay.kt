@@ -7,7 +7,6 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.nio.ByteBuffer
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.security.MessageDigest
@@ -200,22 +199,20 @@ class BrowserRelay internal constructor(
         client.socket().tcpNoDelay = true
         var preloaded = ByteArray(0)
         while (true) {
-            val head = readHead(client, preloaded) ?: return false
+            val head = client.readHead(preloaded) ?: return false
             val request = head.lines.first().split(' ')
             if (request.size != 3) {
-                reply(client, "400 Bad Request", close = true)
-                return false
+                return refuse(client, "400 Bad Request")
             }
             val (method, target, version) = request
             if (!version.startsWith("HTTP/1.", ignoreCase = true)) {
-                reply(client, "400 Bad Request", close = true)
-                return false
+                return refuse(client, "400 Bad Request")
             }
 
-            val authHeader = head.lines.header("proxy-authorization")?.toByteArray(Charsets.ISO_8859_1) ?: ByteArray(0)
+            val authHeader = head.header("proxy-authorization")?.toByteArray(Charsets.ISO_8859_1) ?: ByteArray(0)
             if (!MessageDigest.isEqual(authHeader, expectedBytes)) {
-                val hasTransferEncoding = head.lines.header("transfer-encoding") != null
-                val contentLength = validateContentLength(head.lines)
+                val hasTransferEncoding = head.hasTransferEncoding
+                val contentLength = head.contentLength
                 val mustClose = hasTransferEncoding || contentLength == null
                 reply(
                     client,
@@ -224,7 +221,7 @@ class BrowserRelay internal constructor(
                     extra = "Proxy-Authenticate: Basic realm=\"$REALM\"\r\n",
                 )
                 if (mustClose) return false
-                preloaded = skipBody(client, head.leftover, contentLength) ?: return false
+                preloaded = client.passBody(head.leftover, contentLength, to = null)
                 continue
             }
 
@@ -239,21 +236,12 @@ class BrowserRelay internal constructor(
 
     /** HTTPS and WebSockets: a plain pipe to `host:port` through the upstream proxy. */
     private fun tunnel(client: SocketChannel, target: String, clientLeftover: ByteArray): Boolean {
-        val (host, port) = parseConnectTarget(target) ?: run {
-            reply(client, "400 Bad Request", close = true)
-            return false
-        }
-        val way = upstream ?: run {
-            reply(client, "502 Bad Gateway", close = true)
-            return false
-        }
+        val (host, port) = parseConnectTarget(target) ?: return refuse(client, "400 Bad Request")
+        val way = upstream ?: return refuse(client, "502 Bad Gateway")
         return when (way.type) {
             ProxyType.SOCKS5 -> tunnelViaSocks5(client, way, host, port, clientLeftover)
             ProxyType.HTTP -> tunnelViaHttpProxy(client, way, host, port, clientLeftover)
-            ProxyType.OFF -> {
-                reply(client, "502 Bad Gateway", close = true)
-                false
-            }
+            ProxyType.OFF -> refuse(client, "502 Bad Gateway")
         }
     }
 
@@ -265,29 +253,17 @@ class BrowserRelay internal constructor(
         clientLeftover: ByteArray,
     ): Boolean {
         val remote = try {
-            Socks5Client.connect(
-                proxyHost = way.host,
-                proxyPort = way.port,
-                auth = way.auth,
-                username = way.username,
-                password = way.password,
-                targetHost = host,
-                targetPort = port,
-                connectTimeoutMs = CONNECT_MS,
-                handshakeTimeoutMs = handshakeMs,
-            )
+            connectSocks(way, host, port)
         } catch (e: Socks5Exception) {
-            reply(client, e.failure.httpStatus, close = true)
-            return false
+            return refuse(client, e.failure.httpStatus)
         }
         handshaking.add(remote)
         if (upstream !== way) {
             endChannel(remote)
-            reply(client, "502 Bad Gateway", close = true)
-            return false
+            return refuse(client, "502 Bad Gateway")
         }
         try {
-            writeAll(client, "HTTP/1.1 200 Connection established\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+            client.writeAll("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
         } catch (e: IOException) {
             // The page gave up meanwhile: the way out it had asked for goes with it.
             endChannel(remote)
@@ -304,10 +280,7 @@ class BrowserRelay internal constructor(
         port: Int,
         clientLeftover: ByteArray,
     ): Boolean {
-        val remote = connectHttpProxy(way) ?: run {
-            reply(client, "502 Bad Gateway", close = true)
-            return false
-        }
+        val remote = connectHttpProxy(way) ?: return refuse(client, "502 Bad Gateway")
         handshaking.add(remote)
         try {
             val formattedHost = if (host.contains(':')) "[$host]:$port" else "$host:$port"
@@ -318,11 +291,10 @@ class BrowserRelay internal constructor(
                 append("\r\n")
             }
             remote.socket().soTimeout = handshakeMs
-            writeAll(remote, req.toByteArray(Charsets.ISO_8859_1))
-            val resp = readHead(remote) ?: run {
+            remote.writeAll(req.toByteArray(Charsets.ISO_8859_1))
+            val resp = remote.readHead() ?: run {
                 endChannel(remote)
-                reply(client, "502 Bad Gateway", close = true)
-                return false
+                return refuse(client, "502 Bad Gateway")
             }
             val code = resp.lines.first().split(' ').getOrNull(1)?.toIntOrNull()
             if (code != 200) {
@@ -332,16 +304,14 @@ class BrowserRelay internal constructor(
                     504 -> "504 Gateway Timeout"
                     else -> "502 Bad Gateway"
                 }
-                reply(client, status, close = true)
-                return false
+                return refuse(client, status)
             }
             if (upstream !== way) {
                 endChannel(remote)
-                reply(client, "502 Bad Gateway", close = true)
-                return false
+                return refuse(client, "502 Bad Gateway")
             }
             remote.socket().soTimeout = 0
-            writeAll(client, "HTTP/1.1 200 Connection established\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+            client.writeAll("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
             handOver(
                 client = client,
                 remote = remote,
@@ -351,58 +321,33 @@ class BrowserRelay internal constructor(
             return true
         } catch (e: IOException) {
             endChannel(remote)
-            reply(client, "502 Bad Gateway", close = true)
-            return false
+            return refuse(client, "502 Bad Gateway")
         }
     }
 
     /** A plain HTTP request: forwarded through the upstream SOCKS5 or HTTP proxy. */
-    private fun forward(client: SocketChannel, method: String, target: String, head: ParsedHead): Boolean {
-        val url = target.toHttpUrlOrNull()?.takeIf { target.startsWith("http://", ignoreCase = true) } ?: run {
-            reply(client, "400 Bad Request", close = true)
-            return false
-        }
-        val contentLength = validateContentLength(head.lines)
-        val hasTransferEncoding = head.lines.header("transfer-encoding") != null
+    private fun forward(client: SocketChannel, method: String, target: String, head: HttpHead): Boolean {
+        val url = target.toHttpUrlOrNull()?.takeIf { target.startsWith("http://", ignoreCase = true) } ?: return refuse(client, "400 Bad Request")
+        val contentLength = head.contentLength
+        val hasTransferEncoding = head.hasTransferEncoding
         // Reject conflicting Content-Length + Transfer-Encoding or invalid Content-Length (RFC 9112 §6.3).
-        if (contentLength == null || (hasTransferEncoding && head.lines.any { it.substringBefore(':').trim().equals("content-length", ignoreCase = true) })) {
-            reply(client, "400 Bad Request", close = true)
-            return false
+        if (contentLength == null || (hasTransferEncoding && head.hasContentLength)) {
+            return refuse(client, "400 Bad Request")
         }
-        val way = upstream ?: run {
-            reply(client, "502 Bad Gateway", close = true)
-            return false
-        }
+        val way = upstream ?: return refuse(client, "502 Bad Gateway")
         val remote = when (way.type) {
             ProxyType.SOCKS5 -> try {
-                Socks5Client.connect(
-                    proxyHost = way.host,
-                    proxyPort = way.port,
-                    auth = way.auth,
-                    username = way.username,
-                    password = way.password,
-                    targetHost = url.host,
-                    targetPort = url.port,
-                    connectTimeoutMs = CONNECT_MS,
-                    handshakeTimeoutMs = handshakeMs,
-                )
+                connectSocks(way, url.host, url.port)
             } catch (e: Socks5Exception) {
-                reply(client, e.failure.httpStatus, close = true)
-                return false
+                return refuse(client, e.failure.httpStatus)
             }
-            ProxyType.HTTP -> connectHttpProxy(way) ?: run {
-                reply(client, "502 Bad Gateway", close = true)
-                return false
-            }
-            ProxyType.OFF -> {
-                reply(client, "502 Bad Gateway", close = true)
-                return false
-            }
+            ProxyType.HTTP -> connectHttpProxy(way) ?: return refuse(client, "502 Bad Gateway")
+            ProxyType.OFF -> return refuse(client, "502 Bad Gateway")
         }
         handshaking.add(remote)
         try {
             if (upstream !== way) throw IOException("Proxy changed")
-            val isUpgrade = head.lines.header("upgrade") != null
+            val isUpgrade = head.header("upgrade") != null
             val requestLine = if (way.type == ProxyType.HTTP) {
                 "$method $target HTTP/1.1"
             } else {
@@ -410,7 +355,7 @@ class BrowserRelay internal constructor(
                 val path = if (start < 0) "/" else target.substring(start).let { if (it.startsWith('/')) it else "/$it" }
                 "$method $path HTTP/1.1"
             }
-            val cleaned = sanitizeHeaders(head.lines.drop(1), keepUpgrade = isUpgrade).toMutableList()
+            val cleaned = head.passedOn(keepUpgrade = isUpgrade).toMutableList()
             if (way.type == ProxyType.HTTP) {
                 way.httpAuthHeader?.let { cleaned += it }
             }
@@ -419,14 +364,13 @@ class BrowserRelay internal constructor(
             } else {
                 cleaned += "Connection: close"
             }
-            val requestBytes = (listOf(requestLine) + cleaned).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(Charsets.ISO_8859_1)
-            writeAll(remote, requestBytes)
+            remote.writeHead(listOf(requestLine) + cleaned)
 
             if (hasTransferEncoding) {
                 // Rare chunked plain-HTTP upload: stream bidirectionally on blocking channels without handing off to pump.
-                if (head.leftover.isNotEmpty()) writeAll(remote, head.leftover)
+                if (head.leftover.isNotEmpty()) remote.writeAll(head.leftover)
                 val upstreamSender = Thread({
-                    runCatching { copyBlocking(client, remote) }
+                    runCatching { client.copyTo(remote) }
                     // It ends when the page's side is closed: nobody waits for the answer any more.
                     runCatching { remote.close() }
                 }, "browser-relay-chunked-up").apply {
@@ -437,20 +381,20 @@ class BrowserRelay internal constructor(
                     endChannel(remote)
                     return false
                 }
-                if (respHead.leftover.isNotEmpty()) writeAll(client, respHead.leftover)
-                copyBlocking(remote, client)
+                if (respHead.leftover.isNotEmpty()) client.writeAll(respHead.leftover)
+                remote.copyTo(client)
                 runCatching { upstreamSender.join(1_000) }
                 endChannel(remote)
                 return false
             }
 
             // Send fixed-length body (if any) before waiting for upstream response so servers don't deadlock.
-            val remainingClient = forwardFixedBody(client, remote, head.leftover, contentLength)
+            val remainingClient = client.passBody(head.leftover, contentLength, to = remote)
             // Until the server answers, however long that takes; not once the page is gone, or a server
             // that never does would keep this thread, and enough of them every page's.
             val early = ByteArrayOutputStream().apply { write(remainingClient) }
             remote.socket().soTimeout = CLIENT_CHECK_MS
-            val respHead = readAndRelayResponseHead(client, remote, way, whileWaiting = { takeWhatCame(client, early) }) ?: run {
+            val respHead = readAndRelayResponseHead(client, remote, way, whileWaiting = { client.takeWhatCame(early, HttpHeadReader.MAX_SIZE) }) ?: run {
                 endChannel(remote)
                 return false
             }
@@ -472,12 +416,12 @@ class BrowserRelay internal constructor(
     /**
      * Reads upstream response headers (looping through non-101 1xx interim responses), turns any
      * upstream 407 challenge into 502 Bad Gateway, writes the sanitized response head to [client],
-     * and returns the final [ParsedHead] (carrying any leftover response body bytes).
+     * and returns the final [HttpHead] (carrying any leftover response body bytes).
      */
-    private fun readAndRelayResponseHead(client: SocketChannel, remote: SocketChannel, way: Upstream, whileWaiting: (() -> Unit)? = null): ParsedHead? {
+    private fun readAndRelayResponseHead(client: SocketChannel, remote: SocketChannel, way: Upstream, whileWaiting: (() -> Unit)? = null): HttpHead? {
         var carry = ByteArray(0)
         while (true) {
-            val response = readHead(remote, carry, whileWaiting) ?: run {
+            val response = remote.readHead(carry, whileWaiting) ?: run {
                 reply(client, "502 Bad Gateway", close = true)
                 return null
             }
@@ -492,15 +436,27 @@ class BrowserRelay internal constructor(
             val passed = if (interim) {
                 response.lines
             } else if (upgraded) {
-                listOf(statusLine) + sanitizeHeaders(response.lines.drop(1), keepUpgrade = true) + "Connection: Upgrade"
+                listOf(statusLine) + response.passedOn(keepUpgrade = true) + "Connection: Upgrade"
             } else {
-                listOf(statusLine) + sanitizeHeaders(response.lines.drop(1), keepUpgrade = false) + "Connection: close"
+                listOf(statusLine) + response.passedOn(keepUpgrade = false) + "Connection: close"
             }
-            writeAll(client, passed.joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(Charsets.ISO_8859_1))
+            client.writeHead(passed)
             if (!interim) return response
             carry = response.leftover
         }
     }
+
+    private fun connectSocks(way: Upstream, host: String, port: Int): SocketChannel = Socks5Client.connect(
+        proxyHost = way.host,
+        proxyPort = way.port,
+        auth = way.auth,
+        username = way.username,
+        password = way.password,
+        targetHost = host,
+        targetPort = port,
+        connectTimeoutMs = CONNECT_MS,
+        handshakeTimeoutMs = handshakeMs,
+    )
 
     private fun connectHttpProxy(way: Upstream): SocketChannel? {
         val channel = SocketChannel.open()
@@ -515,159 +471,22 @@ class BrowserRelay internal constructor(
         }
     }
 
-    /**
-     * Forwards [contentLength] bytes from [leftover] and then [client] to [remote], returning any
-     * bytes read beyond [contentLength] (pipelined data or WebSocket frames).
-     */
-    private fun forwardFixedBody(
-        client: SocketChannel,
-        remote: SocketChannel,
-        leftover: ByteArray,
-        contentLength: Long,
-    ): ByteArray {
-        if (contentLength == 0L) return leftover
-        val fromLeftover = minOf(leftover.size.toLong(), contentLength).toInt()
-        if (fromLeftover > 0) writeAll(remote, leftover, 0, fromLeftover)
-        var left = contentLength - fromLeftover
-        val buf = ByteBuffer.allocate(BUFFER)
-        while (left > 0) {
-            buf.clear()
-            if (left < buf.capacity()) buf.limit(left.toInt())
-            val n = client.read(buf)
-            if (n < 0) throw IOException("Client closed mid-body")
-            buf.flip()
-            while (buf.hasRemaining()) remote.write(buf)
-            left -= n
-        }
-        return if (fromLeftover < leftover.size) leftover.copyOfRange(fromLeftover, leftover.size) else ByteArray(0)
-    }
-
-    private fun copyBlocking(from: SocketChannel, to: SocketChannel) {
-        val buf = ByteBuffer.allocate(BUFFER)
-        while (true) {
-            buf.clear()
-            val n = from.read(buf)
-            if (n < 0) return
-            buf.flip()
-            while (buf.hasRemaining()) to.write(buf)
-        }
-    }
-
-    private fun skipBody(channel: SocketChannel, leftover: ByteArray, bytes: Long): ByteArray? {
-        if (bytes == 0L) return leftover
-        val fromLeftover = minOf(leftover.size.toLong(), bytes).toInt()
-        var left = bytes - fromLeftover
-        val buf = ByteBuffer.allocate(BUFFER)
-        while (left > 0) {
-            buf.clear()
-            if (left < buf.capacity()) buf.limit(left.toInt())
-            val n = readSome(channel, buf)
-            if (n < 0) return null
-            left -= n
-        }
-        return if (fromLeftover < leftover.size) leftover.copyOfRange(fromLeftover, leftover.size) else ByteArray(0)
+    /** Answers [client] with [status] and nothing more: false, for "not handed over". */
+    private fun refuse(client: SocketChannel, status: String): Boolean {
+        reply(client, status, close = true)
+        return false
     }
 
     private fun reply(channel: SocketChannel, status: String, close: Boolean, extra: String = "") {
         val connection = if (close) "Connection: close\r\n" else ""
-        writeAll(channel, "HTTP/1.1 $status\r\n${extra}Content-Length: 0\r\n$connection\r\n".toByteArray(Charsets.ISO_8859_1))
+        channel.writeAll("HTTP/1.1 $status\r\n${extra}Content-Length: 0\r\n$connection\r\n".toByteArray(Charsets.ISO_8859_1))
     }
 
-    private fun writeAll(channel: SocketChannel, data: ByteArray, offset: Int = 0, length: Int = data.size) {
-        val buf = ByteBuffer.wrap(data, offset, length)
-        while (buf.hasRemaining()) channel.write(buf)
-    }
-
-    internal data class ParsedHead(val lines: List<String>, val leftover: ByteArray)
-
-    /** What [client] sent meanwhile goes to [into], without waiting for more. Throws when it is closed. */
-    private fun takeWhatCame(client: SocketChannel, into: ByteArrayOutputStream) {
-        val buf = ByteBuffer.allocate(HEAD_CHUNK)
-        client.configureBlocking(false)
-        try {
-            while (into.size() < MAX_HEAD) {
-                buf.clear()
-                val n = client.read(buf)
-                if (n < 0) throw IOException("The page is gone")
-                if (n == 0) return
-                into.write(buf.array(), 0, n)
-            }
-        } finally {
-            client.configureBlocking(true)
-        }
-    }
-
-    /** [whileWaiting]: called each time the read timeout passes with nothing read, instead of giving up. */
-    private fun readHead(channel: SocketChannel, preloaded: ByteArray = ByteArray(0), whileWaiting: (() -> Unit)? = null): ParsedHead? {
-        val bytes = ByteArrayOutputStream()
-        if (preloaded.isNotEmpty()) {
-            bytes.write(preloaded)
-            findHeaderEnd(bytes.toByteArray())?.let { endIdx ->
-                return splitHead(bytes.toByteArray(), endIdx)
-            }
-        }
-        val chunk = ByteBuffer.allocate(HEAD_CHUNK)
-        while (bytes.size() < MAX_HEAD) {
-            chunk.clear()
-            val n = try {
-                readSome(channel, chunk)
-            } catch (e: java.net.SocketTimeoutException) {
-                (whileWaiting ?: throw e)()
-                continue
-            }
-            if (n < 0) return null
-            if (n == 0) continue
-            bytes.write(chunk.array(), 0, n)
-            val all = bytes.toByteArray()
-            val endIdx = findHeaderEnd(all)
-            if (endIdx != null) return splitHead(all, endIdx)
-        }
-        return null
-    }
-
-    /**
-     * Reads what has arrived on a blocking [channel] into [buf], within the socket's read timeout:
-     * a channel's own read ignores `SO_TIMEOUT` and would wait for ever; the socket's stream keeps it.
-     */
-    private fun readSome(channel: SocketChannel, buf: ByteBuffer): Int {
-        val socket = channel.socket()
-        if (socket.soTimeout == 0) return channel.read(buf)
-        val n = socket.getInputStream().read(buf.array(), buf.arrayOffset() + buf.position(), buf.remaining())
-        if (n > 0) buf.position(buf.position() + n)
-        return n
-    }
-
-    private fun splitHead(all: ByteArray, endIdx: Int): ParsedHead {
-        val headText = String(all, 0, endIdx, Charsets.ISO_8859_1)
-        val bodyStart = endIdx + 4
-        val leftover = if (bodyStart < all.size) all.copyOfRange(bodyStart, all.size) else ByteArray(0)
-        return ParsedHead(headText.split("\r\n"), leftover)
-    }
-
-    private fun findHeaderEnd(buf: ByteArray): Int? {
-        for (i in 0..buf.size - 4) {
-            if (buf[i] == '\r'.code.toByte() &&
-                buf[i + 1] == '\n'.code.toByte() &&
-                buf[i + 2] == '\r'.code.toByte() &&
-                buf[i + 3] == '\n'.code.toByte()
-            ) {
-                return i
-            }
-        }
-        return null
-    }
-
-    private fun List<String>.header(name: String): String? =
-        drop(1).firstOrNull { it.substringBefore(':').trim().equals(name, ignoreCase = true) }?.substringAfter(':')?.trim()
-
-    internal companion object {
+    private companion object {
         const val USER = "tailrace"
         const val REALM = "Tailrace"
         const val SECRET_BYTES = 16
         const val BACKLOG = 64
-        const val BUFFER = 16 * 1024
-        const val HEAD_CHUNK = 8 * 1024
-        const val MAX_HEAD = 64 * 1024
         const val CONNECT_MS = 20_000
         const val HANDSHAKE_MS = 20_000
 
@@ -678,75 +497,5 @@ class BrowserRelay internal constructor(
 
         /** How long a connection may sit before its request (the WebView opens some ahead of time). */
         const val IDLE_MS = 5 * 60 * 1_000
-
-        private val BASE_HOP_BY_HOP = setOf(
-            "connection",
-            "keep-alive",
-            "proxy-connection",
-            "proxy-authenticate",
-            "proxy-authorization",
-            "te",
-            "trailer",
-        )
-
-        /**
-         * Parses an RFC 9110 §9.3.6 CONNECT authority-form target (`host:port` or `[ipv6]:port`),
-         * rejecting paths, userinfo, whitespace, or ports outside 1..65535.
-         */
-        fun parseConnectTarget(target: String): Pair<String, Int>? {
-            if (target.isEmpty() || target.any { it.isWhitespace() || it == '/' || it == '?' || it == '#' || it == '@' }) return null
-            val host: String
-            val portStr: String
-            if (target.startsWith('[')) {
-                val close = target.indexOf(']')
-                if (close <= 1 || close + 2 >= target.length || target[close + 1] != ':') return null
-                host = target.substring(1, close)
-                portStr = target.substring(close + 2)
-            } else {
-                val colon = target.indexOf(':')
-                if (colon <= 0 || colon != target.lastIndexOf(':')) return null
-                host = target.substring(0, colon)
-                portStr = target.substring(colon + 1)
-            }
-            if (host.isEmpty() || portStr.isEmpty() || !portStr.all { it.isDigit() }) return null
-            val port = portStr.toIntOrNull() ?: return null
-            if (port !in 1..65535) return null
-            return host to port
-        }
-
-        /**
-         * Validates `Content-Length` headers (RFC 9112 §6.3): returns 0 if absent, or null if any
-         * value is non-numeric, negative, or multiple `Content-Length` headers disagree.
-         */
-        fun validateContentLength(lines: List<String>): Long? {
-            val values = lines.drop(1)
-                .filter { it.substringBefore(':').trim().equals("content-length", ignoreCase = true) }
-                .map { line ->
-                    val raw = line.substringAfter(':', "").trim()
-                    if (raw.isEmpty() || !raw.all { it.isDigit() }) return null
-                    raw.toLongOrNull() ?: return null
-                }
-            if (values.isEmpty()) return 0L
-            val first = values.first()
-            return if (values.all { it == first }) first else null
-        }
-
-        /**
-         * Strips RFC 9110 §7.6.1 hop-by-hop headers plus any header names listed in `Connection:`.
-         * Keeps `Upgrade` only when [keepUpgrade] is true (WebSocket handshakes / 101 responses).
-         */
-        fun sanitizeHeaders(headers: List<String>, keepUpgrade: Boolean = false): List<String> {
-            val fromConnection = headers
-                .filter { it.substringBefore(':').trim().equals("connection", ignoreCase = true) }
-                .flatMap { it.substringAfter(':', "").split(',') }
-                .map { it.trim().lowercase() }
-                .filter { it.isNotEmpty() }
-            val strip = HashSet<String>(BASE_HOP_BY_HOP.size + fromConnection.size + 1).apply {
-                addAll(BASE_HOP_BY_HOP)
-                addAll(fromConnection)
-                if (!keepUpgrade) add("upgrade")
-            }
-            return headers.filterNot { it.substringBefore(':').trim().lowercase() in strip }
-        }
     }
 }
