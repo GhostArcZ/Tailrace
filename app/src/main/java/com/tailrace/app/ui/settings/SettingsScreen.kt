@@ -1,55 +1,22 @@
 package com.tailrace.app.ui.settings
 
-import androidx.compose.ui.unit.dp
-import com.tailrace.app.ui.components.AppSnackbar
-import com.tailrace.app.ui.components.numberText
-import com.tailrace.app.ui.components.copyText
-import com.tailrace.app.ui.components.folderText
-
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
-import com.tailrace.app.domain.model.Organize
-import com.tailrace.app.domain.model.SearchEngine
-import com.tailrace.app.domain.model.VideoQuality
-import com.tailrace.app.engine.stream.StreamCodecs
-import com.tailrace.app.ui.components.speedUnitText
-import com.tailrace.app.ui.components.AppLoadingIndicator
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import kotlinx.coroutines.flow.drop
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,34 +31,21 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailrace.app.R
 import com.tailrace.app.domain.model.AppSettings
-import com.tailrace.app.domain.model.SpeedFormat
-import com.tailrace.app.domain.model.SpeedUnit
-import com.tailrace.app.domain.model.TimeWindow
-import com.tailrace.app.data.backup.AutoBackupState
-import com.tailrace.app.data.settings.LastHours
-import com.tailrace.app.domain.model.ThemeMode
-import com.tailrace.app.ui.components.rememberFolderPicker
-import com.tailrace.app.ui.components.CheckSwitch
-import com.tailrace.app.ui.components.ConnectedChoiceGroup
-import com.tailrace.app.ui.components.GroupedColumn
-import com.tailrace.app.ui.components.GroupedItem
-import com.tailrace.app.ui.components.LabeledField
+import com.tailrace.app.ui.components.AppLoadingIndicator
+import com.tailrace.app.ui.components.AppSnackbar
 import com.tailrace.app.ui.components.PreviewTheme
 import com.tailrace.app.ui.components.ScreenPreviews
-import com.tailrace.app.ui.components.SectionHeader
-import com.tailrace.app.ui.theme.Dimens
-import com.tailrace.app.ui.theme.GroupPosition
+import com.tailrace.app.ui.components.copyText
+import com.tailrace.app.ui.components.rememberFolderPicker
 import com.tailrace.app.ui.theme.Spacing
-import com.tailrace.app.ui.theme.supportsDynamicColor
 import kotlinx.coroutines.launch
 
 @Composable
@@ -229,197 +183,6 @@ fun SettingsScreen(
             }
         }
     }
-}
-
-/**
- * The speed limit: a switch that says in words what is in force; while it is on, the number and
- * its unit show below. Turning it off folds them away but keeps the number for next time.
- */
-@Composable
-internal fun SpeedLimitSetting(settings: AppSettings, lastHours: TimeWindow, onEvent: (SettingsEvent) -> Unit) {
-    val on = settings.speedLimitOn
-    val unit = settings.speedLimitUnit
-    // What is typed is kept here, so "2." isn't reformatted under the cursor.
-    // A new format brings the number in its own unit with it (8 Mbps is 1 MB/s): the field starts over from it.
-    val text = key(settings.speedFormat) { rememberTextFieldState(SpeedInput.text(settings.speedLimitValue)) }
-    val sent = remember(text) { SentValues() }
-    val currentOnEvent by rememberUpdatedState(onEvent)
-    LaunchedEffect(text) {
-        // Every accepted keystroke is the limit at once; the first value is the saved one.
-        snapshotFlow { text.text.toString() }.drop(1).collect {
-            val value = SpeedInput.value(it)
-            sent.add(value)
-            currentOnEvent(SettingsEvent.SpeedLimitValue(value))
-        }
-    }
-    // Sync external changes (e.g. importing a backup) into the text field, but not the field's own
-    // values coming back once saved: more may have been typed since.
-    LaunchedEffect(settings.speedLimitValue, text) {
-        if (!sent.comesBack(settings.speedLimitValue) && SpeedInput.value(text.text.toString()) != settings.speedLimitValue) {
-            text.edit { replace(0, length, SpeedInput.text(settings.speedLimitValue)) }
-        }
-    }
-    val unitLabel: @Composable (SpeedUnit) -> String = { speedUnitText(it) }
-    val body = when {
-        !on -> stringResource(R.string.settings_speed_limit_off_body)
-        settings.speedLimit == 0L -> stringResource(R.string.settings_speed_limit_unset_body)
-        else -> stringResource(R.string.settings_speed_limit_on_body, "${SpeedInput.text(settings.speedLimitValue)} ${unitLabel(unit)}")
-    }
-    Column {
-        SwitchSetting(
-            icon = R.drawable.ic_tune,
-            title = stringResource(R.string.settings_speed_limit),
-            body = body,
-            checked = on,
-            onCheckedChange = {
-                // On with nothing typed would limit nothing.
-                if (it && settings.speedLimitValue <= 0) onEvent(SettingsEvent.SpeedLimitValue(unit.firstLimit))
-                onEvent(SettingsEvent.SpeedLimitOn(it))
-            },
-        )
-        AnimatedVisibility(visible = on) {
-            Column {
-                Column(
-                    modifier = Modifier.padding(horizontal = Spacing.l),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.m),
-                ) {
-                    LabeledField(
-                        state = text,
-                        inputTransformation = SpeedInput.Transformation,
-                        label = stringResource(R.string.settings_speed_limit_field),
-                        placeholder = "0",
-                        keyboardType = KeyboardType.Decimal,
-                        supportingText = stringResource(R.string.settings_speed_limit_hint),
-                    )
-                    ConnectedChoiceGroup(
-                        options = SpeedUnit.entries.filter { it.format == settings.speedFormat },
-                        selected = unit,
-                        onSelect = { onEvent(SettingsEvent.SpeedLimitUnit(it)) },
-                        label = unitLabel,
-                    )
-                }
-                SpeedLimitHoursSetting(settings.speedLimitHours, lastHours) { onEvent(SettingsEvent.SpeedLimitHours(it)) }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SettingRow(icon: Int, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = Spacing.l, vertical = Spacing.l),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.l),
-    ) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        content()
-    }
-}
-
-@Composable
-internal fun ChoiceSetting(icon: Int, title: String, body: String? = null, control: @Composable () -> Unit) {
-    Column(modifier = Modifier.padding(bottom = Spacing.l)) {
-        SettingRow(icon = icon, modifier = Modifier.litWhenSought(title)) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                if (body != null) Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Box(Modifier.padding(horizontal = Spacing.l)) { control() }
-    }
-}
-
-/** A row that opens something: what it is and what is chosen now. [action] takes the arrow's place. */
-@Composable
-internal fun LinkSetting(icon: Int, title: String, body: String? = null, error: String? = null, action: (@Composable () -> Unit)? = null) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    SettingRow(icon = icon, modifier = Modifier.litWhenSought(title)) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (body != null) Text(body, style = MaterialTheme.typography.bodySmall, color = muted)
-            if (error != null) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-        if (action != null) action() else Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = muted)
-    }
-}
-
-@Composable
-internal fun SwitchSetting(
-    icon: Int,
-    title: String,
-    body: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-) {
-    SettingRow(
-        icon = icon,
-        modifier = Modifier.litWhenSought(title).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        CheckSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
-    }
-}
-
-@Composable
-internal fun searchEngineName(engine: SearchEngine): String = stringResource(
-    when (engine) {
-        SearchEngine.DUCKDUCKGO -> R.string.search_engine_duckduckgo
-        SearchEngine.GOOGLE -> R.string.search_engine_google
-        SearchEngine.BRAVE -> R.string.search_engine_brave
-        SearchEngine.STARTPAGE -> R.string.search_engine_startpage
-        SearchEngine.QWANT -> R.string.search_engine_qwant
-    },
-)
-
-@Composable
-internal fun videoQualityName(quality: VideoQuality): String = when (quality) {
-    VideoQuality.PLAYING -> stringResource(R.string.video_quality_playing)
-    VideoQuality.BEST -> stringResource(R.string.video_quality_best)
-    else -> stringResource(R.string.video_quality_up_to, StreamCodecs.heightLabel(quality.maxHeight!!, null))
-}
-
-/** One of a few [options], picked with a tap. */
-@Composable
-internal fun <T> ChoiceDialog(
-    title: String,
-    options: List<T>,
-    current: T,
-    name: @Composable (T) -> String,
-    onSelect: (T) -> Unit,
-    onDismiss: () -> Unit,
-    body: String? = null,
-) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                if (body != null) Text(body, modifier = Modifier.padding(bottom = Spacing.s))
-                options.forEach { option ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .toggleable(value = option == current, role = Role.RadioButton) { onSelect(option) }
-                            .padding(vertical = Spacing.m),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-                    ) {
-                        androidx.compose.material3.RadioButton(selected = option == current, onClick = null)
-                        Text(name(option), style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
 }
 
 @ScreenPreviews
