@@ -120,7 +120,8 @@ object Subtitles {
     /** "01:02:03.004" or "02:03.004" in milliseconds. */
     private fun millis(text: String): Long? {
         val parts = text.replace(',', '.').split(':')
-        if (parts.size !in 2..3) return null
+        // A time of thousands of digits would take minutes to read.
+        if (parts.size !in 2..3 || parts.any { it.length > MAX_TIME_DIGITS }) return null
         val seconds = parts.last().toBigDecimalOrNull() ?: return null
         val minutes = parts.dropLast(1).fold(0L) { sum, p -> sum * 60 + (p.toLongOrNull() ?: return null) }
         return minutes * 60_000 + seconds.movePointRight(3).toLong()
@@ -136,6 +137,8 @@ object Subtitles {
 
     /** A line that goes on within this of where it ended is the same one, cut in two. */
     private const val JOIN_MS = 50L
+
+    private const val MAX_TIME_DIGITS = 16
 
     /** How many of the last lines may still be on screen. */
     private const val LOOK_BACK = 20

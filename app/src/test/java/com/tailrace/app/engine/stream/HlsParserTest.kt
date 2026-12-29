@@ -227,6 +227,26 @@ class HlsParserTest {
     }
 
     @Test
+    fun rangesAndLengthsThatMakeNoSenseAreNotUsed() {
+        fun refusal(range: String) = media("#EXTM3U\n#EXTINF:2,\n#EXT-X-BYTERANGE:$range\na.ts\n#EXT-X-ENDLIST\n").refusal
+        assertNull(refusal("100@0"))
+        assertNull(refusal("100"))
+        // Read as no range, every part would be the whole file.
+        for (range in listOf("-5@0", "100@-1", "all", "9223372036854775807@1", "5@x")) assertEquals(range, StreamRefusal.UNSUPPORTED, refusal(range))
+        val p = media("#EXTM3U\n#EXTINF:NaN,\na.ts\n#EXTINF:1e300,\nb.ts\n#EXTINF:-3,\nc.ts\n#EXTINF:2.5,\nd.ts\n#EXT-X-ENDLIST\n")
+        assertEquals(listOf(0.0, 0.0, 0.0, 2.5), p.parts.map { it.durationSec })
+    }
+
+    /** The address a playlist came from is part of each of its parts': a long one, many times. */
+    @Test
+    fun manyPartsUnderALongAddressAreRefused() {
+        val base = "https://x.example/" + "d".repeat(8_000) + "/media.m3u8"
+        val text = "#EXTM3U\n" + "a\n".repeat(20_000) + "#EXT-X-ENDLIST\n"
+        assertEquals(StreamRefusal.UNSUPPORTED, (HlsParser.parse(text, base) as HlsPlaylist.Media).refusal)
+        assertEquals(20_000, (HlsParser.parse(text, "https://x.example/media.m3u8") as HlsPlaylist.Media).parts.size)
+    }
+
+    @Test
     fun anEventPlaylistWithoutItsEndMarkerIsStillLive() {
         val p = media("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:2,\na.ts\n")
         assertFalse(p.ended)

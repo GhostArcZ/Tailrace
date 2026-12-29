@@ -55,14 +55,22 @@ object HlsParser {
             val line = raw.trim().trimStart('\uFEFF')
             if (line.isEmpty()) continue
             if (lines.size == MAX_LINES) {
-                return HlsPlaylist.Media(null, emptyList(), ended = true, StreamContainer.TRANSPORT_STREAM, StreamRefusal.UNSUPPORTED)
+                return tooLarge()
             }
             lines += line
         }
-        return if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) parseMaster(lines, baseUrl) else parseMedia(lines, baseUrl)
+        val budget = ManifestBudget(MAX_LINES.toLong())
+        return try {
+            if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) parseMaster(lines, baseUrl, budget) else parseMedia(lines, baseUrl, budget)
+        } catch (e: ManifestTooLarge) {
+            tooLarge()
+        }
     }
 
-    private fun parseMaster(lines: List<String>, baseUrl: String): HlsPlaylist.Master {
+    private fun tooLarge() = HlsPlaylist.Media(null, emptyList(), ended = true, StreamContainer.TRANSPORT_STREAM, StreamRefusal.UNSUPPORTED)
+
+    private fun parseMaster(lines: List<String>, baseUrl: String, budget: ManifestBudget): HlsPlaylist.Master {
+        val base = baseUrl.toHttpUrlOrNull()
         val variants = mutableListOf<HlsVariant>()
         val renditions = mutableListOf<HlsRendition>()
         var pending: Map<String, String>? = null
@@ -76,7 +84,7 @@ object HlsParser {
                         groupId = a["GROUP-ID"].orEmpty(),
                         name = a["NAME"],
                         language = a["LANGUAGE"],
-                        url = a["URI"]?.let { resolve(baseUrl, it) },
+                        url = a["URI"]?.let { resolve(base, it) }?.let(budget::address),
                         isDefault = a["DEFAULT"].equals("YES", ignoreCase = true),
                     )
                 }
@@ -85,7 +93,7 @@ object HlsParser {
                     pending = null
                     val resolution = a["RESOLUTION"]?.split('x', 'X')
                     variants += HlsVariant(
-                        url = resolve(baseUrl, line) ?: continue,
+                        url = resolve(base, line)?.let(budget::address) ?: continue,
                         bandwidth = a["BANDWIDTH"]?.toLongOrNull() ?: a["AVERAGE-BANDWIDTH"]?.toLongOrNull() ?: 0,
                         width = resolution?.getOrNull(0)?.toIntOrNull(),
                         height = resolution?.getOrNull(1)?.toIntOrNull(),
@@ -101,7 +109,7 @@ object HlsParser {
         return HlsPlaylist.Master(variants, renditions)
     }
 
-    private fun parseMedia(lines: List<String>, baseUrl: String): HlsPlaylist.Media {
+    private fun parseMedia(lines: List<String>, baseUrl: String, budget: ManifestBudget): HlsPlaylist.Media {
         var sequence = 0L
         var ended = false
         var iFramesOnly = false
@@ -131,8 +139,9 @@ object HlsParser {
                 line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE") -> Unit
                 line.startsWith("#EXT-X-DISCONTINUITY") -> discontinuity = true
                 line.startsWith("#EXT-X-GAP") -> gap = true
-                line.startsWith("#EXTINF:") -> duration = line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0
-                line.startsWith("#EXT-X-BYTERANGE:") -> range = byteRange(line.substringAfter(':').trim())
+                line.startsWith("#EXTINF:") -> duration = seconds(line.substringAfter(':').substringBefore(',').trim())
+                // Left out, each part would be all of the file its piece is in.
+                line.startsWith("#EXT-X-BYTERANGE:") -> range = byteRange(line.substringAfter(':').trim()).also { if (it == null) refusal = StreamRefusal.UNSUPPORTED }
                 line.startsWith("#EXT-X-KEY:") -> {
                     val a = attributes(line.substringAfter(':'))
                     val method = a["METHOD"].orEmpty().uppercase()
@@ -140,7 +149,7 @@ object HlsParser {
                     when {
                         method == "NONE" -> key = null
                         method == "AES-128" && format == "identity" -> {
-                            val uri = a["URI"]?.let { resolve(base, it) }
+                            val uri = a["URI"]?.let { resolve(base, it) }?.let(budget::address)
                             if (uri == null) {
                                 refusal = StreamRefusal.UNSUPPORTED
                             } else {
@@ -153,7 +162,7 @@ object HlsParser {
                 }
                 line.startsWith("#EXT-X-MAP:") -> {
                     val a = attributes(line.substringAfter(':'))
-                    val uri = a["URI"]?.let { resolve(base, it) } ?: continue
+                    val uri = a["URI"]?.let { resolve(base, it) }?.let(budget::address) ?: continue
                     val r = a["BYTERANGE"]?.let(::byteRange)
                     // A map's range without an offset starts at the first byte (RFC 8216, 4.3.2.5); it never carries on.
                     val map = StreamPart(uri, 0.0, offset = r?.let { it.first ?: 0L }, length = r?.second, key = key, sequence = sequence)
@@ -162,7 +171,7 @@ object HlsParser {
                     if (init == null) init = map
                 }
                 !line.startsWith("#") -> {
-                    val uri = resolve(base, line) ?: continue
+                    val uri = resolve(base, line)?.let(budget::address) ?: continue
                     var offset: Long? = null
                     var length: Long? = null
                     val r = range
@@ -170,6 +179,8 @@ object HlsParser {
                         val start = r.first ?: rangeEnds[uri] ?: 0L
                         offset = start
                         length = r.second
+                        // Where no file goes on to.
+                        if (start > Long.MAX_VALUE - r.second) refusal = StreamRefusal.UNSUPPORTED
                         rangeEnds[uri] = start + r.second
                     }
                     range = null
@@ -201,11 +212,15 @@ object HlsParser {
         return if (ext in setOf("m4s", "mp4", "m4v", "m4a", "cmfv", "cmfa")) StreamContainer.FRAGMENTED_MP4 else StreamContainer.TRANSPORT_STREAM
     }
 
-    /** `length` or `length@offset`. */
+    /** `length` or `length@offset`; null when that makes no range. */
     private fun byteRange(text: String): Pair<Long?, Long>? {
-        val length = text.substringBefore('@').toLongOrNull() ?: return null
-        return text.substringAfter('@', "").toLongOrNull() to length
+        val length = text.substringBefore('@').trim().toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        if ('@' !in text) return null to length
+        return (text.substringAfter('@').trim().toLongOrNull()?.takeIf { it >= 0 && it <= Long.MAX_VALUE - length } ?: return null) to length
     }
+
+    /** How long a part says it is; 0 when that is no length ("NaN", years). */
+    private fun seconds(text: String): Double = text.toDoubleOrNull()?.takeIf { it > 0 && it <= MAX_PART_SECONDS } ?: 0.0
 
     /** `0x…` hex of an `IV`, left-padded to 16 bytes. */
     private fun hex(text: String): ByteArray? {
@@ -243,9 +258,9 @@ object HlsParser {
     /** The most lines (not counting empty ones) a playlist may have: a ten-hour video in two-second parts, three lines a part, is a fifth of it. */
     const val MAX_LINES = 300_000
 
-    /** [reference] against the address of the playlist it was read from; null if it isn't an http(s) address. */
-    fun resolve(baseUrl: String, reference: String): String? =
-        resolve(baseUrl.toHttpUrlOrNull(), reference)
+    /** The longest a part can be: a whole day in one file. */
+    private const val MAX_PART_SECONDS = 86_400.0
 
+    /** [reference] against the address of the playlist it was read from; null if it isn't an http(s) address. */
     private fun resolve(base: HttpUrl?, reference: String): String? = base?.resolve(reference.trim())?.toString()
 }

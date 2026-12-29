@@ -473,6 +473,26 @@ class DashParserTest {
         assertFalse(DashParser.isTooDeep("<MPD>" + """<a b="x>y"/><!-- <a> --><c d='/'></c><![CDATA[<a>]]>""".repeat(1_000) + "</MPD>"))
     }
 
+    /** A manifest any page can hand the Browser must not fill the memory, however little of it there is. */
+    @Test
+    fun aSmallManifestThatWouldGrowWithoutEndIsRefused() {
+        // A number padded to a billion digits: no more than a number has.
+        assertEquals("s-00000000000000000007.m4s", DashParser.expand("s-${'$'}Number%0999999999d${'$'}.m4s", "v", 1, 7, null))
+        // A long address, said once and used for each of very many parts.
+        val long = "x".repeat(100_000)
+        val timeline = """<SegmentTemplate media="$long-${'$'}Number${'$'}.m4s" timescale="1"><SegmentTimeline><S t="0" d="1" r="200000"/></SegmentTimeline></SegmentTemplate>"""
+        assertEquals(StreamRefusal.UNSUPPORTED, parse(templated(timeline, duration = "PT200001S")).refusal)
+        // Elements that say nothing, each an object of its own.
+        assertTrue(DashParser.isTooDeep("<MPD>" + "<a/>".repeat(400_000) + "</MPD>"))
+    }
+
+    @Test
+    fun aManifestIsReadAsTheTextItIsWhateverEncodingItNames() {
+        val text = templated("""<SegmentTemplate media="é-${'$'}Number${'$'}.m4s" timescale="1" duration="5"/>""", duration = "PT10S").substringAfter("?>").trim()
+        val m = parse("\uFEFF<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>" + text)
+        assertTrue(m.representations.single().parts.first().url.endsWith("%C3%A9-1.m4s"))
+    }
+
     @Test
     fun aLengthAHairOverAWholeNumberOfSegmentsIsNotOneMore() {
         // 10.01 s of 1.001 s segments: ten of them, and in floating point a little more.
