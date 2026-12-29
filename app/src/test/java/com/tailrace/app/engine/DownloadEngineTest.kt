@@ -260,9 +260,9 @@ class DownloadEngineTest {
         val beats = java.util.concurrent.atomic.AtomicInteger()
         scope.launch { engine.ticks.collect { beats.incrementAndGet() } }
         engine.start()
-        delay(6_500)
+        delay(7_500)
         val whenIdle = beats.get()
-        assertTrue("it began: $whenIdle", whenIdle in 1..6)
+        assertTrue("it began: $whenIdle", whenIdle in 1..7)
         delay(2_500)
         assertEquals("still beating with nothing to do", whenIdle, beats.get())
 

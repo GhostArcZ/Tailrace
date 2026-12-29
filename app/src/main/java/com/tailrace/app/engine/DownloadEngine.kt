@@ -270,7 +270,8 @@ class DownloadEngine @Inject constructor(
                 // Beside the clock, which waits for nobody.
                 if (toCount.isNotEmpty()) scope.launch { toCount.forEach { r -> mutex.withLock { if (running[r.id] === r) countTime(r) } } }
                 _ticks.tryEmit(time.nowMs())
-                if (_busy.value) idleBeats = 0 else idleBeats++
+                // A sign that came while it ran counts from here, and isn't left to start it once more when it stops.
+                if (clockNeeded.tryReceive().isSuccess || _busy.value) idleBeats = 0 else idleBeats++
             }
         }
     }

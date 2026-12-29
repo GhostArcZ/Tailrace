@@ -209,8 +209,8 @@ class DashLoaderTest {
         val id = newDash("/b/m.mpd")
         val dir = files.streamDir(id).apply { mkdirs() }
         val sizes = mapOf((0 to 0) to big.size.toLong(), (1 to 0) to 1000L)
-        StreamTask.PieceSizes.write(dir, sizes)
-        StreamTask.Layout.of(planOfBig().inPieces(sizes)).write(dir)
+        PieceSizes.write(dir, sizes)
+        StreamLayout.of(planOfBig().inPieces(sizes)).write(dir)
         java.io.File(dir, "t0-0.seg").writeBytes(big.copyOf(4 shl 20))
         return id
     }
@@ -331,7 +331,7 @@ class DashLoaderTest {
             val id = newDash("/b/m.mpd")
             val dir = files.streamDir(id).apply { mkdirs() }
             // An early version kept only the part counts.
-            if (legacy) java.io.File(dir, StreamTask.Layout.LEGACY_PLAN).writeText("1,1") else StreamTask.Layout.of(planOfBig()).write(dir)
+            if (legacy) java.io.File(dir, StreamLayout.LEGACY_PLAN).writeText("1,1") else StreamLayout.of(planOfBig()).write(dir)
             java.io.File(dir, "t1-0.seg").writeBytes(ByteArray(1000) { 1 })
             hls.requests.clear()
 
