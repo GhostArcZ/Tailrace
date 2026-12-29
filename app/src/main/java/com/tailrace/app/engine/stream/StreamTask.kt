@@ -15,6 +15,7 @@ import com.tailrace.app.engine.RateLimit
 import com.tailrace.app.engine.TransferException
 import com.tailrace.app.engine.TransferTask
 import com.tailrace.app.engine.appendAll
+import com.tailrace.app.engine.http.BurstReader
 import com.tailrace.app.engine.http.HttpHeaders
 import com.tailrace.app.engine.http.HttpProber
 import com.tailrace.app.engine.http.executeCancellable
@@ -40,7 +41,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -704,7 +704,7 @@ class StreamTask(
         track: Int,
         asked: StreamPart,
         fetches: List<StreamPart>,
-        source: InputStream,
+        source: BurstReader,
         onBytes: (Long) -> Unit,
         onPiece: () -> Unit,
     ) {
@@ -740,7 +740,7 @@ class StreamTask(
         part: StreamPart,
         target: File,
         onAccepted: () -> Unit,
-        onWholeFile: suspend (InputStream) -> Unit,
+        onWholeFile: suspend (BurstReader) -> Unit,
         onBytes: (Long) -> Unit,
     ): Long? {
         val request = Request.Builder().url(part.url).header(HttpProber.ACCEPT_ENCODING, HttpProber.IDENTITY).streamSession(download.session())
@@ -768,7 +768,7 @@ class StreamTask(
                 throw TransferException(DownloadError.FILE_CHANGED, retryable = false, message = "The video is $fileLength bytes now, not ${part.fileLength}")
             }
             onAccepted()
-            val source = response.body.byteStream()
+            val source = BurstReader(response.body.source())
             if (part.fileLength != null && code == 200) {
                 onWholeFile(source)
                 return@execute null
@@ -782,28 +782,24 @@ class StreamTask(
     /** Runs [request] and hands its response to [read]; a pause or cancel stops the call at once, wherever it is. */
     private suspend fun <T> execute(request: Request, read: suspend (Response) -> T): T = client.executeCancellable(request, read = read)
 
-    private suspend fun write(source: InputStream, target: File, cipher: Cipher?, limit: Long?, onBytes: (Long) -> Unit): Long {
+    private suspend fun write(source: BurstReader, target: File, cipher: Cipher?, limit: Long?, onBytes: (Long) -> Unit): Long {
         val context = currentCoroutineContext()
-        val buffer = ByteArray(BUFFER_BYTES)
+        val buffer = ByteBuffer.allocate(BUFFER_BYTES)
+        // Room for a block that was held back as well.
+        val plain = cipher?.let { ByteArray(BUFFER_BYTES + 2 * it.blockSize) }
         var received = 0L
         FileOutputStream(target).use { out ->
             try {
                 while (limit == null || received < limit) {
                     context.ensureActive()
-                    val want = min(limiter?.chunkSize(buffer.size) ?: buffer.size, if (limit == null) Int.MAX_VALUE else (limit - received).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-                    val n = source.read(buffer, 0, want)
+                    val n = source.read(buffer.upTo(if (limit == null) Long.MAX_VALUE else limit - received))
                     if (n < 0) break
                     limiter?.acquire(n)
                     received += n
-                    if (cipher == null) {
-                        out.write(buffer, 0, n)
-                        onBytes(n.toLong())
-                    } else {
-                        val plain = cipher.update(buffer, 0, n)
-                        if (plain != null && plain.isNotEmpty()) {
-                            out.write(plain)
-                            onBytes(plain.size.toLong())
-                        }
+                    val count = if (cipher == null) n else cipher.update(buffer.array(), 0, n, plain)
+                    if (count > 0) {
+                        out.write(plain ?: buffer.array(), 0, count)
+                        onBytes(count.toLong())
                     }
                 }
                 if (limit != null && received < limit) throw IOException("connection closed at $received of $limit")
@@ -827,12 +823,19 @@ class StreamTask(
         return target.length()
     }
 
-    private suspend fun skip(source: InputStream, count: Long) {
+    /** Emptied, to be filled with [count] bytes at most, or fewer under a speed cap. */
+    private fun ByteBuffer.upTo(count: Long): ByteBuffer {
+        clear()
+        limit(min((limiter?.chunkSize(capacity()) ?: capacity()).toLong(), count).toInt())
+        return this
+    }
+
+    private suspend fun skip(source: BurstReader, count: Long) {
         var left = count
-        val sink = ByteArray(BUFFER_BYTES)
+        val sink = ByteBuffer.allocate(BUFFER_BYTES)
         while (left > 0) {
             currentCoroutineContext().ensureActive()
-            val n = source.read(sink, 0, min((limiter?.chunkSize(sink.size) ?: sink.size).toLong(), left).toInt())
+            val n = source.read(sink.upTo(left))
             if (n < 0) throw IOException("connection closed while skipping")
             limiter?.acquire(n)
             left -= n
@@ -1335,19 +1338,18 @@ class StreamTask(
                 throw RetryPolicy.forStatus(code, HttpHeaders.retryAfterOf(response))
                     ?: TransferException(DownloadError.UNKNOWN, retryable = false, message = "HTTP $code")
             }
-            val stream = response.body.byteStream()
-            if (offset != null && ranged && code == 200) skip(stream, offset)
+            val source = BurstReader(response.body.source())
+            if (offset != null && ranged && code == 200) skip(source, offset)
             val cap = minOf(maxBytes, length ?: maxBytes)
             val out = java.io.ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
+            val buffer = ByteBuffer.allocate(16 * 1024)
             var left = length ?: Long.MAX_VALUE
             while (left > 0) {
-                val want = minOf(buf.size.toLong(), left).toInt()
-                val n = stream.read(buf, 0, want)
+                val n = source.read(buffer.upTo(left))
                 if (n < 0) break
                 left -= n
                 // Null for less than a block: it comes with the bytes after it.
-                val data = if (cipher == null) buf else cipher.update(buf, 0, n) ?: continue
+                val data = if (cipher == null) buffer.array() else cipher.update(buffer.array(), 0, n) ?: continue
                 val count = if (cipher == null) n else data.size
                 if (out.size() + count > cap) return@execute null
                 out.write(data, 0, count)

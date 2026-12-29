@@ -8,6 +8,7 @@ import com.tailrace.app.data.repository.isWebPage
 import com.tailrace.app.domain.model.DownloadError
 import com.tailrace.app.domain.model.SegmentProgress
 import com.tailrace.app.data.repository.session
+import com.tailrace.app.engine.http.BurstReader
 import com.tailrace.app.engine.http.HttpHeaders
 import com.tailrace.app.engine.http.executeCancellable
 import com.tailrace.app.engine.http.session
@@ -69,8 +70,6 @@ class DownloadTask(
     private val limiter: RateLimit? = null,
     private val flushIntervalMs: Long = FLUSH_INTERVAL_MS,
     private val othersPauseMs: Long = OTHERS_PAUSE_MS,
-    /** Called with the total downloaded bytes whenever data arrives. */
-    private val onProgress: (Long) -> Unit = {},
     /** Called when body bytes arrive, the first time and again after every connection that had to retry. */
     private val onFirstBytes: () -> Unit = {},
     /** Called when every connection is waiting to retry or reconnecting: nothing is arriving. */
@@ -85,6 +84,9 @@ class DownloadTask(
     private lateinit var download: DownloadEntity
     private lateinit var parts: FileParts
     private val flushLock = Mutex()
+
+    /** Bytes on disk as last saved, or -1; under [flushLock]. */
+    private var savedBytes = -1L
     private val firstBytes = AtomicBoolean(false)
     private val retrySignal = RetrySignal()
 
@@ -467,20 +469,25 @@ class DownloadTask(
     }
 
     private suspend fun copy(source: BufferedSource, channel: FileChannel, part: FilePart, from: Long) {
-        val buffer = ByteArray(BUFFER_BYTES)
+        // Direct: what is read goes to the file without another copy.
+        val buffer = ByteBuffer.allocateDirect(BUFFER_BYTES)
+        val reader = BurstReader(source)
         var position = from
         val context = currentCoroutineContext()
         while (!parts.isClaimed(part)) {
             context.ensureActive()
             // Under a cap, small reads keep the speed even instead of bursty.
-            val read = source.read(buffer, 0, limiter?.chunkSize(buffer.size) ?: buffer.size)
+            buffer.clear()
+            limiter?.let { buffer.limit(it.chunkSize(BUFFER_BYTES)) }
+            val read = reader.read(buffer)
             if (read == -1) break
             limiter?.acquire(read)
             // Its end may have moved while this was read: what lies beyond is another connection's.
             val count = parts.claim(part, read)
-            val bytes = ByteBuffer.wrap(buffer, 0, count)
+            buffer.flip()
+            buffer.limit(count)
             try {
-                while (bytes.hasRemaining()) position += channel.write(bytes, position)
+                while (buffer.hasRemaining()) position += channel.write(buffer, position)
             } catch (e: IOException) {
                 // The disk, not the network: retrying the request wouldn't help.
                 val full = DiskErrors.isOutOfSpace(e)
@@ -494,7 +501,6 @@ class DownloadTask(
             parts.wrote(part, count)
             if (firstBytes.compareAndSet(false, true)) onFirstBytes()
             noteReceiving(part)
-            onProgress(downloadedBytes)
         }
         if (part.endInclusive >= 0 && !parts.isClaimed(part)) throw IOException("connection closed at $position of ${part.endInclusive + 1}")
     }
@@ -504,11 +510,16 @@ class DownloadTask(
         // The counters first: a byte is counted only after it was written, so all they count is
         // on disk once force returns. Read after, they could count bytes force didn't cover.
         val (snapshot, split) = parts.snapshot(id)
+        val written = snapshot.sumOf { it.written }
+        // Nothing came in since (it waits for the network, or for room on the server): nothing to save.
+        if (!split && written == savedBytes) return@withLock
+        savedBytes = -1
         try {
             channel.force(false)
             // The ranges and what is written of each go together: an old end beside the new count
             // of a range would be a hole in the file.
             if (split) store.saveSegments(id, snapshot) else store.saveProgress(id, LongArray(snapshot.size) { snapshot[it].written })
+            savedBytes = written
         } catch (e: Throwable) {
             if (split) parts.notSaved()
             throw e
