@@ -64,10 +64,6 @@ class NewDownloadViewModel @Inject constructor(
     /** The sheet opening (and prefilled link) the form was last reset for. */
     private var opened: Triple<String, String?, BrowserSession?>? = null
 
-    /** Pending submit / exact-alarm target across runtime permission dialogs and config changes. */
-    var pendingEvent: NewDownloadEvent? = null
-    var pendingExactAlarmFor: Instant? = null
-
     fun isOpenFor(opening: String, prefillLink: String?, browserSession: BrowserSession?): Boolean =
         opened == Triple(opening, prefillLink, browserSession)
 
@@ -81,8 +77,6 @@ class NewDownloadViewModel @Inject constructor(
         sources = emptyList()
         relook = null
         picked.forget()
-        pendingEvent = null
-        pendingExactAlarmFor = null
         while (effectChannel.tryReceive().isSuccess) { /* drain stale effects */ }
     }
 
@@ -136,8 +130,6 @@ class NewDownloadViewModel @Inject constructor(
         probeJob?.cancel()
         pictureJob?.cancel()
         existingJob?.cancel()
-        pendingEvent = null
-        pendingExactAlarmFor = null
         while (effectChannel.tryReceive().isSuccess) { /* drain stale effects from a prior open */ }
         // Returns once the form is set up (the link in, and checking), so the sheet can start
         // sliding in with its final content instead of changing under its own animation.
@@ -331,20 +323,19 @@ class NewDownloadViewModel @Inject constructor(
             NewDownloadEvent.DuplicateReplace -> {
                 val prompt = _state.value.duplicate?.takeIf { it.canReplace } ?: return
                 _state.update { it.copy(duplicate = null, submitting = true) }
+                val mine = opened
                 viewModelScope.launch {
                     val replaced = try {
                         repository.redownload(prompt.duplicate.download.id)
-                        true
+                        prompt.duplicate.download.id
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         // The sheet stays, as when adding fails: the user can try again.
                         Log.w(TAG, "Couldn't start the download over", e)
-                        false
-                    } finally {
-                        _state.update { it.copy(submitting = false) }
+                        null
                     }
-                    if (replaced) effectChannel.send(NewDownloadEffect.Started(prompt.duplicate.download.id))
+                    submitted(mine, replaced)
                 }
             }
             NewDownloadEvent.UseFoundChecksum -> _state.update { current ->
@@ -466,6 +457,7 @@ class NewDownloadViewModel @Inject constructor(
         if (ready == null && stream == null) return
         if (!current.canStart) return
         _state.update { it.copy(submitting = true) }
+        val mine = opened
         viewModelScope.launch {
             val hash = current.expectedHash.trim().takeIf { !current.isStream && current.verifyExpanded && it.isNotEmpty() }
             // The link as entered, not where it redirected to (see DownloadTask).
@@ -474,26 +466,26 @@ class NewDownloadViewModel @Inject constructor(
             if (checkDuplicates && current.existing == null) {
                 val duplicate = DuplicateCheck.find(repository.downloads.first(), url, current.fileName)
                 if (duplicate != null) {
-                    _state.update { it.copy(submitting = false, duplicate = DuplicatePrompt(duplicate, startAt)) }
+                    if (opened == mine) _state.update { it.copy(submitting = false, duplicate = DuplicatePrompt(duplicate, startAt)) }
                     return@launch
                 }
             }
             val id = try {
                 repository.enqueue(
-                NewDownloadRequest(
-                    url = url,
-                    fileName = current.fileName,
-                    folder = current.folder,
-                    connections = current.connections,
-                    wifiOnly = current.wifiOnly,
-                    hashCheck = hash?.let { HashCheck(current.hashAlgorithm, it, current.autoVerify) },
-                    startAt = startAt,
-                    probe = ready,
-                    session = session,
-                    stream = stream?.let {
-                        StreamChoice(it, it.qualities[current.qualityIndex.coerceIn(0, it.qualities.lastIndex)], it.subtitles.getOrNull(current.subtitleIndex))
-                    },
-                ),
+                    NewDownloadRequest(
+                        url = url,
+                        fileName = current.fileName,
+                        folder = current.folder,
+                        connections = current.connections,
+                        wifiOnly = current.wifiOnly,
+                        hashCheck = hash?.let { HashCheck(current.hashAlgorithm, it, current.autoVerify) },
+                        startAt = startAt,
+                        probe = ready,
+                        session = session,
+                        stream = stream?.let {
+                            StreamChoice(it, it.qualities[current.qualityIndex.coerceIn(0, it.qualities.lastIndex)], it.subtitles.getOrNull(current.subtitleIndex))
+                        },
+                    ),
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -501,12 +493,19 @@ class NewDownloadViewModel @Inject constructor(
                 // Couldn't be saved (the database refused it): the sheet stays, the user can try again.
                 Log.w(TAG, "Couldn't add the download", e)
                 null
-            } finally {
-                // Also on failure, so the buttons don't stay disabled.
-                _state.update { it.copy(submitting = false) }
             }
-            if (id != null) effectChannel.send(NewDownloadEffect.Started(id))
+            submitted(mine, id)
         }
+    }
+
+    /**
+     * The download [id] was added for the form opened as [asked]; null: it couldn't be, and the
+     * buttons come back. Once added they stay off: the sheet is about to close, and a second tap
+     * would add the download again. A form opened since then isn't told of it.
+     */
+    private suspend fun submitted(asked: Triple<String, String?, BrowserSession?>?, id: Long?) {
+        if (opened != asked) return
+        if (id == null) _state.update { it.copy(submitting = false) } else effectChannel.send(NewDownloadEffect.Started(id))
     }
 
     private companion object {

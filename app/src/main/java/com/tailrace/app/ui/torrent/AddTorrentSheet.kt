@@ -29,7 +29,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,18 +64,14 @@ import com.tailrace.app.ui.details.TorrentFileList
 import com.tailrace.app.ui.details.rememberTorrentFileList
 import com.tailrace.app.ui.details.torrentFiles
 import com.tailrace.app.ui.details.torrentFilesCard
-import com.tailrace.app.ui.newdownload.ExactAlarmDialog
 import com.tailrace.app.ui.newdownload.OptionRow
-import com.tailrace.app.ui.newdownload.StartTimeDialog
-import com.tailrace.app.ui.newdownload.canScheduleExactAlarms
-import com.tailrace.app.ui.newdownload.openExactAlarmSettings
+import com.tailrace.app.ui.newdownload.StartLaterDialogs
 import com.tailrace.app.ui.newdownload.rememberStartPermissionGate
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.extendedColors
 import com.tailrace.app.util.folderPath
-import java.time.Instant
 
 /**
  * Adds a torrent from [link] (a magnet link, or the content URI of a `.torrent` file): its files to
@@ -104,14 +99,12 @@ fun AddTorrentSheet(
         }
     }
     val pickFolder = rememberFolderPicker { viewModel.onEvent(AddTorrentEvent.Folder(it)) }
-    val context = LocalContext.current
     val withPermissions = rememberStartPermissionGate(
         folder = state.folder,
         notificationPromptShown = state.notificationPromptShown,
         onNotificationPromptShown = { viewModel.onEvent(AddTorrentEvent.NotificationPromptShown) },
     )
     var showTimePicker by rememberSaveable { mutableStateOf(false) }
-    var exactAlarmFor by remember { mutableStateOf<Instant?>(null) }
     // Back from Android's All files access page: the folder may be writable now.
     LifecycleResumeEffect(Unit) {
         viewModel.onEvent(AddTorrentEvent.CheckFolder)
@@ -131,33 +124,7 @@ fun AddTorrentSheet(
             onLater = onLater ?: { showTimePicker = true },
         )
     }
-    if (showTimePicker) {
-        StartTimeDialog(
-            onDismiss = { showTimePicker = false },
-            onConfirm = { startAt ->
-                showTimePicker = false
-                if (canScheduleExactAlarms(context)) {
-                    withPermissions { viewModel.onEvent(AddTorrentEvent.Start(startAt)) }
-                } else {
-                    exactAlarmFor = startAt
-                }
-            },
-        )
-    }
-    exactAlarmFor?.let { startAt ->
-        ExactAlarmDialog(
-            onAllow = {
-                exactAlarmFor = null
-                withPermissions { viewModel.onEvent(AddTorrentEvent.Start(startAt)) }
-                openExactAlarmSettings(context)
-            },
-            onNotNow = {
-                exactAlarmFor = null
-                withPermissions { viewModel.onEvent(AddTorrentEvent.Start(startAt)) }
-            },
-            onDismiss = { exactAlarmFor = null },
-        )
-    }
+    StartLaterDialogs(open = showTimePicker, onDismiss = { showTimePicker = false }, onConfirm = { startAt -> withPermissions { viewModel.onEvent(AddTorrentEvent.Start(startAt)) } })
 }
 
 @Composable

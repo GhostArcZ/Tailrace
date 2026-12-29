@@ -1,15 +1,11 @@
 package com.tailrace.app.ui.newdownload
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,9 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailrace.app.R
@@ -69,40 +63,12 @@ fun NewDownloadSheet(
     // Checked once when the sheet opens; only the clip's description is read here.
     val clipboard = remember { ClipboardLinks.holds(context) }
     var showTimePicker by rememberSaveable { mutableStateOf(false) }
-    var showNotificationPrompt by rememberSaveable { mutableStateOf(false) }
-    var exactAlarmFor by remember(viewModel) { mutableStateOf(viewModel.pendingExactAlarmFor) }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        val next = viewModel.pendingEvent
-        viewModel.pendingEvent = null
-        next?.let(viewModel::onEvent)
-    }
-
-    // Android 8–10 only: writing into the public Download folder needs WRITE_EXTERNAL_STORAGE.
-    // Without it, files are still saved, in Tailrace's own storage.
-    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        val next = viewModel.pendingEvent
-        viewModel.pendingEvent = null
-        next?.let(viewModel::onEvent)
-    }
-
-    /** Asks for notifications once, at the first download, after a short explanation. */
-    fun submit(event: NewDownloadEvent) {
-        val needsStorage = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && !state.folder.startsWith("content://") &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        if (needsStorage) {
-            viewModel.pendingEvent = event
-            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            return
-        }
-        val needsPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !state.notificationPromptShown &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (needsPrompt) {
-            viewModel.pendingEvent = event
-            showNotificationPrompt = true
-        } else {
-            viewModel.onEvent(event)
-        }
-    }
+    val withPermissions = rememberStartPermissionGate(
+        folder = state.folder,
+        notificationPromptShown = state.notificationPromptShown,
+        onNotificationPromptShown = { viewModel.onEvent(NewDownloadEvent.NotificationPromptShown) },
+    )
+    val submit = { event: NewDownloadEvent -> withPermissions { viewModel.onEvent(event) } }
 
     // Fresh form on every open, and again if a new link is shared while the sheet is open, but
     // not when the activity is recreated (rotation, folding, font size): the ViewModel still
@@ -122,7 +88,7 @@ fun NewDownloadSheet(
         formReady = true
     }
     val haptics = rememberHaptics()
-    val currentSubmit by androidx.compose.runtime.rememberUpdatedState(::submit)
+    val currentSubmit by androidx.compose.runtime.rememberUpdatedState(submit)
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -174,68 +140,7 @@ fun NewDownloadSheet(
 
     state.duplicate?.let { prompt -> DuplicateDialog(prompt, viewModel::onEvent) }
 
-    if (showTimePicker) {
-        StartTimeDialog(
-            onDismiss = { showTimePicker = false },
-            onConfirm = { startAt ->
-                showTimePicker = false
-                if (canScheduleExactAlarms(context)) {
-                    submit(NewDownloadEvent.Schedule(startAt))
-                } else {
-                    exactAlarmFor = startAt
-                    viewModel.pendingExactAlarmFor = startAt
-                }
-            },
-        )
-    }
-
-    exactAlarmFor?.let { startAt ->
-        ExactAlarmDialog(
-            onAllow = {
-                exactAlarmFor = null
-                viewModel.pendingExactAlarmFor = null
-                submit(NewDownloadEvent.Schedule(startAt))
-                // Once allowed, the system tells BootReceiver, which moves it to an exact alarm.
-                openExactAlarmSettings(context)
-            },
-            onNotNow = {
-                exactAlarmFor = null
-                viewModel.pendingExactAlarmFor = null
-                submit(NewDownloadEvent.Schedule(startAt))
-            },
-            onDismiss = {
-                exactAlarmFor = null
-                viewModel.pendingExactAlarmFor = null
-            },
-        )
-    }
-
-    if (showNotificationPrompt) {
-        AlertDialog(
-            onDismissRequest = {},
-            icon = { Icon(painterResource(R.drawable.ic_download), contentDescription = null) },
-            title = { Text(stringResource(R.string.notif_permission_title)) },
-            text = { Text(stringResource(R.string.notif_permission_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showNotificationPrompt = false
-                    viewModel.onEvent(NewDownloadEvent.NotificationPromptShown)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }) { Text(stringResource(R.string.notif_permission_allow)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showNotificationPrompt = false
-                    viewModel.onEvent(NewDownloadEvent.NotificationPromptShown)
-                    val next = viewModel.pendingEvent
-                    viewModel.pendingEvent = null
-                    next?.let(viewModel::onEvent)
-                }) { Text(stringResource(R.string.not_now)) }
-            },
-        )
-    }
+    StartLaterDialogs(open = showTimePicker, onDismiss = { showTimePicker = false }, onConfirm = { submit(NewDownloadEvent.Schedule(it)) })
 }
 
 /** Asks what to do when the link, or the file name, is already one of the downloads. */
