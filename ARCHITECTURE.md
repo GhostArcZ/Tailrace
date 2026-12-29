@@ -255,8 +255,9 @@ result without re-encoding.
 
 Torrents use [libtorrent](https://libtorrent.org) through libtorrent4j. `TorrentSession` owns the one
 session. A `TorrentTask` adds its torrent when it starts, and saves resume data and removes it when it
-stops. Resume data and the file list are in `files/torrents/`; the list of downloads reads only the
-latter, never native code.
+stops. Resume data and the file list are in `files/torrents/` (`TorrentRecords`); the list of downloads
+reads only the latter, never native code. `TorrentSettings` turns the app's settings, the proxy and the
+VPN into libtorrent's.
 
 **Disk settings.** One disk thread, files kept open, plain reads and writes, no memory mapping. Android's
 shared storage has crashed when many threads opened and mapped files at once.
