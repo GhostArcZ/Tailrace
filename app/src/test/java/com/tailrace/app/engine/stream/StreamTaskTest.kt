@@ -95,7 +95,10 @@ class StreamTaskTest {
     /** Joined so far; [concat] is the finished file. */
     private fun partly(parts: List<ByteArray>) = parts.fold(ByteArray(0)) { a, b -> a + b }
 
-    private fun concat(parts: List<ByteArray>) = HlsFixtures.ended(partly(parts))
+    private fun concat(parts: List<ByteArray>) = HlsFixtures.saved(parts)
+
+    /** ...by an app from before streams were given a beginning, and ended by this one. */
+    private fun begunBefore(parts: List<ByteArray>) = HlsFixtures.ended(partly(parts))
 
     @Test
     fun subtitlesWhoseAddressDoesntSayPlaylistAreStillJoinedFromTheirPieces() = runBlocking {
@@ -373,6 +376,37 @@ class StreamTaskTest {
         task(id, RecordingRemuxer()).run()
 
         assertArrayEquals(concat(segs("ts", "seg0.ts", "seg2.ts")), files.partFile(id).readBytes())
+    }
+
+    @Test
+    fun partsNumberedFromTheStartEachAreJoinedAsOne() = runBlocking {
+        hls.mount("/ts", "ts", listOf("media.m3u8"))
+        val parts = threeParts.map { HlsFixtures.restarted(HlsFixtures.bytes("ts/$it")) }
+        threeParts.zip(parts).forEach { (name, bytes) -> hls.put("/ts/$name", bytes) }
+        val id = newStream("/ts/media.m3u8")
+
+        task(id, RecordingRemuxer()).run()
+
+        assertArrayEquals(concat(parts), files.partFile(id).readBytes())
+    }
+
+    @Test
+    fun theNumbersGoOnAfterAStop() = runBlocking {
+        hls.mount("/ts", "ts", listOf("media.m3u8"))
+        val parts = threeParts.map { HlsFixtures.restarted(HlsFixtures.bytes("ts/$it")) }
+        val joined = HlsFixtures.numbered(parts.take(2))
+        // As it is written down now, and as an app from before did, which had joined the parts as they came.
+        val numbers = PacketNumbers().also { n -> parts.take(2).forEach { n.carryOn(it.copyOf(), it.size) } }
+        for ((record, before) in listOf("2 ${joined.size} $numbers" to joined, "2 ${joined.size}" to partly(parts.take(2)))) {
+            hls.put("/ts/seg2.ts", parts[2])
+            val id = newStream("/ts/media.m3u8")
+            leftBehind(id, "TRANSPORT_STREAM 0 3", "t0.joined" to record.toByteArray(), "t0-g0.join.tmp" to before)
+
+            task(id, RecordingRemuxer()).run()
+
+            val after = HlsFixtures.numbered(listOf(before, parts[2])).copyOfRange(before.size, before.size + parts[2].size)
+            assertArrayEquals(record, HlsFixtures.ended(before + after), files.partFile(id).readBytes())
+        }
     }
 
     @Test
@@ -678,7 +712,7 @@ class StreamTaskTest {
         task(id, remux).run()
 
         assertEquals(listOf("/ts/media.m3u8", "/ts/seg2.ts"), hls.requests.toList().sorted())
-        assertArrayEquals(concat(segs("ts", "seg0.ts", "seg1.ts", "seg2.ts")), remux.calls.single().single())
+        assertArrayEquals(begunBefore(segs("ts", "seg0.ts", "seg1.ts", "seg2.ts")), remux.calls.single().single())
     }
 
     @Test
@@ -698,7 +732,7 @@ class StreamTaskTest {
         task(id, remux).run()
 
         assertTrue("no network needed: ${hls.requests}", hls.requests.isEmpty())
-        assertArrayEquals(concat(segs("ts", "seg0.ts", "seg1.ts", "seg2.ts")), remux.calls.single().single())
+        assertArrayEquals(begunBefore(segs("ts", "seg0.ts", "seg1.ts", "seg2.ts")), remux.calls.single().single())
     }
 
     @Test

@@ -75,6 +75,9 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
     /** It has the picture, which the others go by. */
     var leads = false
 
+    /** How long after the picture's file of the same run this one's starts, by the clock both have; 0 when that isn't known. */
+    var behind: (Int) -> Long = { 0L }
+
     /** Called before this input waits for the picture's to get to the same run. */
     var onWait: (Int) -> Unit = {}
 
@@ -352,7 +355,7 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
             else -> {
                 if (!clock.knows(chunk)) onWait(chunk)
                 // Far from where this input itself would go on: the two don't share a clock (bare sound starts at zero).
-                clock.shiftOf(chunk)?.takeIf { Math.abs(it - own) < RESET_US } ?: own
+                clock.shiftOf(chunk)?.plus(behind(chunk))?.takeIf { Math.abs(it - own) < RESET_US } ?: own
             }
         }
     }

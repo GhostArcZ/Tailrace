@@ -13,6 +13,7 @@ import com.tailrace.app.engine.stream.RunClock
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
+import java.nio.ByteBuffer
 import javax.inject.Inject
 
 /** [Remuxer] on the platform's `MediaExtractor` and `MediaMuxer`: no re-encoding, only repackaging. */
@@ -92,13 +93,13 @@ class AndroidRemuxer internal constructor(
             if (!haveAudio && refused != null) throw IOException("MP4 can't hold $refused")
             val sources = opened.filter { it.muxerTracks.isNotEmpty() }.onEach { it.settle() }
             if (sources.isEmpty()) throw IOException("No video or audio found")
-            alignPackedAudio(sources)
             val picture = sources.firstOrNull { s -> s.mimes.any { it.startsWith("video/") } }
             if (picture != null && sources.size > 1 && sources.all { it.files.size == picture.files.size }) {
                 val clock = RunClock()
                 sources.forEach { it.clock = clock }
                 picture.leads = true
             }
+            if (picture != null) alignSound(picture, sources - picture)
             muxer.start()
             started = true
             // Reading the next samples goes on while the ones before are written, on two cores.
@@ -182,18 +183,24 @@ class AndroidRemuxer internal constructor(
     }
 
     /**
-     * Bare sound beside a picture in a transport stream: read on its own it starts at zero, whatever
-     * the picture's clock says. The tag it begins with says when it starts on that clock.
+     * Sound beside a picture in a transport stream: read on its own each starts at zero, whatever
+     * the clock they share says. That clock is in the sound's own packets, or for bare sound in the
+     * tag it begins with.
      */
-    private fun alignPackedAudio(sources: List<RemuxSource>) {
-        val picture = sources.firstOrNull { s -> s.mimes.any { it.startsWith("video/") } } ?: return
-        for (sound in sources) {
-            if (sound === picture || picture.mimes.size > 1) continue
-            val start = PackedAudio.startOf(sound.files.first().head(TAG_BYTES)) ?: continue
-            val first = PackedAudio.firstPicture(picture.files.first().head(PICTURE_SEARCH_BYTES)) ?: continue
-            val apart = PackedAudio.apart(start, first) ?: continue
+    private fun alignSound(picture: RemuxSource, others: List<RemuxSource>) {
+        if (picture.mimes.size > 1) return
+        for (sound in others) {
+            sound.behind = { run -> picture.files.getOrNull(run)?.let { apart(it, sound.files[run]) } ?: 0L }
+            val apart = apart(picture.files.first(), sound.files.first()) ?: continue
             sound.shift = picture.extractor.sampleTime + apart - sound.extractor.sampleTime
         }
+    }
+
+    /** How long after [picture] [sound] starts by the clock they share; null when they don't say. */
+    private fun apart(picture: RemuxPiece, sound: RemuxPiece): Long? {
+        val start = PackedAudio.startOf(sound.head(TAG_BYTES)) ?: PackedAudio.firstSound(sound.head(SOUND_SEARCH_BYTES)) ?: return null
+        val first = PackedAudio.firstPicture(picture.head(PICTURE_SEARCH_BYTES)) ?: return null
+        return PackedAudio.apart(start, first)
     }
 
     private fun interleave(writer: SampleWriter, sources: List<RemuxSource>, inputs: List<Samples>, base: Long, check: () -> Unit) {
@@ -204,6 +211,8 @@ class AndroidRemuxer internal constructor(
         // a show) can hand over sound that reaches back over what was already written; the MP4
         // writer refuses sound that goes back in time, so the overlap is left out.
         val lastAudio = HashMap<Int, Long>()
+        var pictures = -1
+        val end = PictureEnd()
         while (true) {
             check()
             // The input whose sample comes first; a loop, not a filtered list, as it runs for every sample.
@@ -235,14 +244,23 @@ class AndroidRemuxer internal constructor(
                 }
             } else {
                 writer.writeSampleData(track, sample.data, info)
+                pictures = track
+                end.add(info.presentationTimeUs)
             }
             next.advance()
+        }
+        // An empty sample at the end says when the one before it is over; Android before 11 doesn't take it for that.
+        val over = end.time()
+        if (over != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            info.set(0, 0, over, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            writer.writeSampleData(pictures, ByteBuffer.allocate(0), info)
         }
     }
 
     private companion object {
-        /** Enough of a file for the tag bare sound starts with, and to find a transport stream's first picture. */
+        /** Enough of a file for the tag bare sound starts with, and to find a transport stream's first sound or picture. */
         const val TAG_BYTES = 4 * 1024
+        const val SOUND_SEARCH_BYTES = 16 * 1024
         const val PICTURE_SEARCH_BYTES = 256 * 1024
 
         /** An input's samples are at least a quarter of it, however much its container adds; one under a megabyte isn't judged. */

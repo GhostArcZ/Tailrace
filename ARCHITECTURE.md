@@ -250,12 +250,20 @@ result without re-encoding.
 - **Breaks.** After an advertisement the clock starts over, and the picture may have other parameter sets.
   Runs that belong together share a `RunClock`, so sound and picture are moved by the same amount. The
   MP4 has one set of sound settings, so it gets those most of the stream has: the show's, not an advert's.
-- **The last picture.** Android's extractor drops the last picture of a transport stream, because only the
-  next one tells it where that ends. `TransportTail` puts an empty start of a picture behind each run.
+- **Nothing lost at the joins.** The MP4 has every picture and every frame of sound the parts have. Android's
+  extractor needs help for that. It takes a jump in the numbers of a transport stream's packets for lost data
+  and drops the picture and the sound it is reading, and many servers number each part from 0: so the packets
+  are numbered on from part to part, except where something really is cut short (`PacketNumbers`). It drops
+  the last picture and sound of a file, because only the next tells it where they end: so an empty start of
+  each is put behind every run (`TransportTail`). And it moves whatever is earlier than the first time it
+  sees, often the first sound, onto that time: so every run begins with an empty piece of sound that is
+  earlier than all (`TransportHead`). Its MP4 writer ends a picture that starts after the sound too soon, so
+  the last one is given that time back (`PictureEnd`). Only sound that overlaps the sound before it is left
+  out.
 - **Subtitles** are saved as one WebVTT file, with each piece's lines at the time the piece plays.
 - **Bare sound** (`PackedAudio`). HLS may send AAC or MP3 without a container, each part behind an ID3 tag
-  with its start time. Those tags would end the sound early, so only the first is kept; it lines the
-  sound up with the picture.
+  with its start time. Those tags would end the sound early, so only the first is kept; it lines the sound up
+  with the picture. Sound in a transport stream of its own is lined up by the times in its packets.
 - **Where.** Parts and joined tracks are kept in app storage. The video made during the download is written
   straight to its destination. One combined at the end is made in app storage and then copied, which is
   faster than muxing at full speed into shared storage, unless there is no room for that.

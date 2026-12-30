@@ -22,11 +22,12 @@ internal class JoinedTrack(val done: File, val files: List<File>)
  * Joins one track's parts, in order, into one file per run of the same timeline (one, unless
  * the stream has discontinuities), while the download goes on: whatever has come in without a
  * gap before it is appended, so little is left to do once the last part is here. A fragmented
- * MP4 gets its init part at the start of every file.
+ * MP4 gets its init part at the start of every file, and a transport stream's packets are numbered
+ * on from part to part ([PacketNumbers]).
  *
  * A run being written is `t<k>-g<n>.join.tmp`, renamed to its [JoinedTrack.files] entry once
  * complete. How far the joining got is kept in `t<k>.joined` ("next part, bytes of the run
- * being written"), written only once those bytes are on disk; a part is deleted only after
+ * being written", and the packet numbers there), written only once those bytes are on disk; a part is deleted only after
  * that. So a start after a crash cuts the run being written back to what the record says and
  * goes on from there, and a part counts as downloaded if it is on disk or before the next one
  * to join. One that finds the record and the files disagree joins the track from the start
@@ -52,6 +53,9 @@ internal class TrackJoiner(
 
     /** Bytes of the run being written that are known to be on disk. */
     private var kept = 0L
+
+    /** Of the run being written. */
+    private var numbers = PacketNumbers()
 
     val done: Boolean get() = joined.done.exists()
 
@@ -87,8 +91,10 @@ internal class TrackJoiner(
     private fun tmpOf(run: Int) = File(dir, "t$k-g$run.join.tmp")
 
     private fun recover() {
-        val saved = runCatching { record.readText().trim().split(' ').map { it.toLong() } }.getOrNull()
-        if (saved == null || saved.size != 2 || saved[0] < first || saved[0] > end || saved[1] < 0) return startOver()
+        val words = runCatching { record.readText().trim().split(' ') }.getOrDefault(emptyList())
+        val saved = runCatching { words.take(2).map { it.toLong() } }.getOrDefault(emptyList())
+        val savedNumbers = runCatching { PacketNumbers.of(words.drop(2)) }.getOrNull()
+        if (savedNumbers == null || saved.size != 2 || saved[0] < first || saved[0] > end || saved[1] < 0) return startOver()
         val (savedNext, savedLength) = saved
         val run = runsBefore(savedNext.toInt())
         // Every run before is complete; the last one may not have been renamed yet.
@@ -103,9 +109,12 @@ internal class TrackJoiner(
             val size = if (tmp.exists()) tmp.length() else 0L
             if (size < savedLength) return startOver()
             if (size > savedLength) RandomAccessFile(tmp, "rw").use { it.setLength(savedLength) }
+            // A record from before the numbers were kept.
+            if (words.size == 2 && savedLength > 0 && holdsPackets(tmp, 0 until savedLength)) savedNumbers.follow(tmp)
         }
         next = savedNext.toInt()
         kept = savedLength
+        numbers = savedNumbers
         // Joined before the app stopped, and not deleted yet.
         for (j in first until next) deletePart(j)
     }
@@ -116,6 +125,7 @@ internal class TrackJoiner(
         joined.files.forEach { it.delete() }
         next = first
         kept = 0L
+        numbers = PacketNumbers()
     }
 
     /** Appends every part that is here and has none missing before it. */
@@ -138,16 +148,19 @@ internal class TrackJoiner(
                     it.position(kept)
                     out = it
                 }
+                val wanted = wanted(part, startsRun = next == starts[run])
+                if (next == starts[run]) written += beginRun(init, part, wanted, channel)
                 if (init != null) written += append(init, channel)
-                written += append(part, channel, wanted(part, startsRun = next == starts[run]))
+                written += append(part, channel, wanted)
                 appended += next
                 next++
                 if (next == starts[run + 1]) {
-                    if (track.container == StreamContainer.TRANSPORT_STREAM) endLastPicture(run, channel)
+                    if (track.container == StreamContainer.TRANSPORT_STREAM) endLastUnits(run, channel)
                     // The run is complete: it becomes a joined file, and the next run starts empty.
                     channel.force(false)
                     channel.close()
                     out = null
+                    numbers = PacketNumbers()
                     save(next, 0L)
                     kept = 0L
                     written = 0L
@@ -187,8 +200,25 @@ internal class TrackJoiner(
         }
     }
 
-    /** So that the last picture isn't lost: see [TransportTail]. */
-    private fun endLastPicture(run: Int, out: FileChannel) {
+    /** So that all of the run keeps its time: see [TransportHead]. Returns how much that took. */
+    private fun beginRun(init: File?, part: File, wanted: LongRange, out: FileChannel): Long {
+        if (!holdsPackets(part, wanted)) return 0
+        val start = (init?.let { read(it, 0 until it.length()) } ?: ByteArray(0)) + read(part, wanted)
+        val head = TransportHead.of(start) ?: return 0
+        numbers.carryOn(head, head.size)
+        val bytes = ByteBuffer.wrap(head)
+        while (bytes.hasRemaining()) out.write(bytes)
+        return head.size.toLong()
+    }
+
+    /** The [wanted] bytes of [file], but for what is more than a start is looked for in. */
+    private fun read(file: File, wanted: LongRange): ByteArray = RandomAccessFile(file, "r").use { source ->
+        source.seek(wanted.first)
+        ByteArray(minOf(wanted.last + 1 - wanted.first, TransportHead.SEARCH_BYTES.toLong()).toInt()).also(source::readFully)
+    }
+
+    /** So that the last picture and sound aren't lost: see [TransportTail]. */
+    private fun endLastUnits(run: Int, out: FileChannel) {
         val size = out.position()
         RandomAccessFile(tmpOf(run), "r").use { file ->
             fun read(from: Long, bytes: Long) = ByteArray(minOf(bytes, size - from).toInt()).also {
@@ -222,10 +252,24 @@ internal class TrackJoiner(
         return 0 until part.length()
     }
 
+    /** The [wanted] bytes of [file] are a transport stream's packets, and not bare sound under the same name. */
+    private fun holdsPackets(file: File, wanted: LongRange): Boolean {
+        val size = wanted.last + 1 - wanted.first
+        if (track.container != StreamContainer.TRANSPORT_STREAM || size <= 0 || size % TransportTail.PACKET != 0L) return false
+        return RandomAccessFile(file, "r").use {
+            it.seek(wanted.first)
+            it.read() == TransportTail.SYNC
+        }
+    }
+
     /** Appends the [wanted] bytes of [part]. Returns how much that was. */
     private fun append(part: File, out: FileChannel, wanted: LongRange = 0 until part.length()): Long = FileInputStream(part).channel.use { source ->
         val from = wanted.first
         val end = wanted.last + 1
+        if (holdsPackets(part, wanted)) {
+            appendPackets(source, from, end, out)
+            return end - from
+        }
         var at = from
         while (at < end) {
             val n = source.transferTo(at, end - at, out)
@@ -233,6 +277,20 @@ internal class TrackJoiner(
             at += n
         }
         maxOf(0, end - from)
+    }
+
+    private fun appendPackets(source: FileChannel, from: Long, end: Long, out: FileChannel) {
+        val bytes = ByteArray(PacketNumbers.BUFFER_BYTES)
+        var at = from
+        while (at < end) {
+            val size = minOf(bytes.size.toLong(), end - at).toInt()
+            val read = ByteBuffer.wrap(bytes, 0, size)
+            while (read.hasRemaining()) if (source.read(read, at + read.position()) < 0) throw IOException("A part became shorter while it was joined")
+            numbers.carryOn(bytes, size)
+            val write = ByteBuffer.wrap(bytes, 0, size)
+            while (write.hasRemaining()) out.write(write)
+            at += size
+        }
     }
 
     private fun deletePart(index: Int) {
@@ -243,7 +301,7 @@ internal class TrackJoiner(
     private fun save(nextPart: Int, length: Long) {
         val tmp = File(dir, "t$k.joined.tmp")
         FileOutputStream(tmp).use { out ->
-            out.write("$nextPart $length".toByteArray())
+            out.write("$nextPart $length $numbers".trim().toByteArray())
             out.fd.sync()
         }
         if (!tmp.renameTo(record)) throw IOException("Couldn't rename ${tmp.name}")

@@ -55,7 +55,7 @@ class LiveMuxTest {
     @After
     fun tearDown() = server.close()
 
-    private fun concat(dir: String, vararg names: String) = names.map { HlsFixtures.bytes("$dir/$it") }.fold(ByteArray(0)) { a, b -> a + b }.let(HlsFixtures::ended)
+    private fun concat(dir: String, vararg names: String) = HlsFixtures.saved(names.map { HlsFixtures.bytes("$dir/$it") })
 
     private fun task(id: Long, remuxer: Remuxer, freeSpace: (File) -> Long = { Long.MAX_VALUE }) = StreamTask(
         id = id, store = store, client = client, loader = StreamLoader(client), files = files, remuxer = remuxer,

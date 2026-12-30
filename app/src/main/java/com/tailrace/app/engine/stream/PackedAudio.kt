@@ -15,6 +15,10 @@ internal object PackedAudio {
     private const val CLOCK_BITS = 33
     private const val CLOCK_HZ = 90_000L
 
+    /** What a transport stream calls its pieces of sound (AC-3's are the first), and of picture. */
+    private val SOUNDS = 0xbd..0xdf
+    private val PICTURES = 0xe0..0xef
+
     /** Sound and picture that start further apart than this don't go by the same clock. */
     private const val MAX_APART_US = 10_000_000L
 
@@ -48,24 +52,30 @@ internal object PackedAudio {
     }
 
     /** When the first picture of the transport stream that begins with [head] shows, in ticks of its clock; null when none is found. */
-    fun firstPicture(head: ByteArray): Long? {
-        var packet = 0
-        while (packet + PACKET <= head.size) {
+    fun firstPicture(head: ByteArray): Long? = firstTime(head, PICTURES)
+
+    /** ...and when its first sound starts. */
+    fun firstSound(head: ByteArray): Long? = firstTime(head, SOUNDS)
+
+    private fun firstTime(head: ByteArray, kinds: IntRange): Long? {
+        for (packet in 0..head.size - PACKET step PACKET) {
             if (head[packet].toInt() != SYNC) return null
-            val starts = head[packet + 1].toInt() and 0x40 != 0
-            val fields = head[packet + 3].toInt() shr 4 and 3
-            // An adaptation field comes before the payload.
-            val at = packet + 4 + if (fields and 2 != 0) 1 + (head[packet + 4].toInt() and 0xff) else 0
-            if (starts && fields and 1 != 0 && at + 14 <= packet + PACKET) {
-                fun b(i: Int) = head[at + i].toLong() and 0xff
-                val picture = b(0) == 0L && b(1) == 0L && b(2) == 1L && b(3) in 0xe0L..0xefL
-                if (picture && b(7) and 0x80 != 0L) {
-                    return (b(9) shr 1 and 7 shl 30) or (b(10) shl 22) or (b(11) shr 1 shl 15) or (b(12) shl 7) or (b(13) shr 1)
-                }
-            }
-            packet += PACKET
+            timeIn(head, packet, kinds)?.let { return it }
         }
         return null
+    }
+
+    /** The time of the piece of picture or sound that starts in the packet at [packet] of [b]; null when none does, or it has none. */
+    fun timeIn(b: ByteArray, packet: Int, kinds: IntRange = SOUNDS.first..PICTURES.last): Long? {
+        val starts = b[packet + 1].toInt() and 0x40 != 0
+        val fields = b[packet + 3].toInt() shr 4 and 3
+        // An adaptation field comes before the payload.
+        val at = packet + 4 + if (fields and 2 != 0) 1 + (b[packet + 4].toInt() and 0xff) else 0
+        if (!starts || fields and 1 == 0 || at + 14 > packet + PACKET) return null
+        fun u(i: Int) = b[at + i].toLong() and 0xff
+        val wanted = u(0) == 0L && u(1) == 0L && u(2) == 1L && u(3).toInt() in kinds
+        if (!wanted || u(7) and 0x80 == 0L) return null
+        return (u(9) shr 1 and 7 shl 30) or (u(10) shl 22) or (u(11) shr 1 shl 15) or (u(12) shl 7) or (u(13) shr 1)
     }
 
     /**
