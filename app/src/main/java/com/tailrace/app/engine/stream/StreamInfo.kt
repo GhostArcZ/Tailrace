@@ -128,6 +128,9 @@ data class StreamClassification(
     }
 }
 
+/** What reading a page's playlist found (see [StreamLoader.look]): whether it can be saved, and what else belongs to it. */
+class StreamLook(val probe: StreamProbe, val parts: StreamClassification)
+
 /** The answer to "is this link a stream I can save?" */
 sealed interface StreamProbe {
     data class Success(val info: StreamInfo) : StreamProbe

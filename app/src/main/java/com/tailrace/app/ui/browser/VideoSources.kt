@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -68,8 +69,10 @@ object VideoSources {
     /** Playlists that describe a stream in pieces: no single file, so nothing to download. */
     private val streamExtensions = setOf("m3u8", "mpd", "ism", "f4m")
 
-    private fun extension(url: String): String? {
-        val last = url.toHttpUrlOrNull()?.pathSegments?.lastOrNull().orEmpty()
+    private fun extension(url: String): String? = url.toHttpUrlOrNull()?.let(::extension)
+
+    private fun extension(url: HttpUrl): String? {
+        val last = url.pathSegments.lastOrNull().orEmpty()
         return last.substringAfterLast('.', "").lowercase().takeIf { it.isNotEmpty() && it.length <= 5 }
     }
 
@@ -97,12 +100,14 @@ object VideoSources {
 
     /** An http(s) address that names a video file, by its extension: what the page's requests give us. */
     fun isVideoFileUrl(url: String): Boolean = extension(url) in fileExtensions
+    fun isVideoFileUrl(url: HttpUrl): Boolean = extension(url) in fileExtensions
 
     /**
      * Whether a `<video>` element's source can be saved: a web address, not a stream playlist.
      * `blob:` addresses (a script feeding the player pieces) have no file behind them.
      */
-    fun isSavableMediaUrl(url: String): Boolean = url.toHttpUrlOrNull() != null && extension(url) !in streamExtensions
+    fun isSavableMediaUrl(url: String): Boolean = url.toHttpUrlOrNull()?.let(::isSavableMediaUrl) == true
+    fun isSavableMediaUrl(url: HttpUrl): Boolean = extension(url) !in streamExtensions
 
     /**
      * Run in the page: the video's title (the page's `og:title`, which leaves out the site's name

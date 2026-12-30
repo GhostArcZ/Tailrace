@@ -351,7 +351,10 @@ one closes, and nothing is written to the history. They have colours of their ow
 are never stored with it: they are read from the WebView for each request, and only for that host.
 
 **Finding videos.** `VideoDetector` combines a script that looks at the page's players with the requests
-the page makes, which also covers players inside frames of other sites. `PageVideos` groups what was
+the page makes, which also covers players inside frames of other sites. Each address is checked with its
+server, away from the screen's thread. A stream is read once (`StreamLoader.look`) and offered as soon as
+its best quality is known; the rest follows. Adverts name many addresses, often on slow servers, so one
+site gets only a share of the checks, and what an ad server names is never offered. `PageVideos` groups what was
 found into videos as the user sees them. The quality the player is on is known from the parts it asks
 for, and the height of the picture.
 

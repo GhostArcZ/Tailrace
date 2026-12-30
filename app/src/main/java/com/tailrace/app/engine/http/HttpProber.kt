@@ -12,6 +12,7 @@ import com.tailrace.app.engine.stream.StreamProbe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -89,7 +90,8 @@ class HttpProber @Inject constructor(
     }
 
     private suspend fun probeFile(url: String, session: BrowserSession?): ProbeOutcome {
-        val outcome = probeHead(url, session) ?: probeRangeGet(url, session)
+        // A server that never answers HEAD would hold the link up for as long as reading may take.
+        val outcome = withTimeoutOrNull(HEAD_MS) { probeHead(url, session) } ?: probeRangeGet(url, session)
         // A link without a telling address, but served as a playlist.
         if (outcome is ProbeOutcome.Success && StreamAddress.isStreamType(outcome.result.mimeType)) {
             probeStream(outcome.result.finalUrl, session)?.let { return it }
@@ -177,6 +179,9 @@ class HttpProber @Inject constructor(
     }
 
     companion object {
+        /** How long a server has to answer HEAD before it is asked with a GET instead. */
+        private const val HEAD_MS = 6_000L
+
         const val ACCEPT_ENCODING = "Accept-Encoding"
         /** Byte ranges must refer to the raw entity; transparent gzip would break them. */
         const val IDENTITY = "identity"

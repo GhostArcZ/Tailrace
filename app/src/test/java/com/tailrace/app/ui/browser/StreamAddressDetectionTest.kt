@@ -62,13 +62,13 @@ class StreamAddressDetectionTest {
             }
         }
         val loader = StreamLoader(OkHttpClient())
-        assertTrue(loader.classify(server.url("/api/hls?format=hls").toString(), null).usable)
-        assertTrue(loader.classify(server.url("/api/dash?format=dash").toString(), null).usable)
-        val page = loader.classify(server.url("/api/page?format=hls").toString(), null)
+        assertTrue(loader.look(server.url("/api/hls?format=hls").toString(), null).parts.usable)
+        assertTrue(loader.look(server.url("/api/dash?format=dash").toString(), null).parts.usable)
+        val page = loader.look(server.url("/api/page?format=hls").toString(), null).parts
         assertFalse(page.usable)
         assertFalse(page.failed)
         // An error answer may pass: it is a failure, to be tried again.
-        assertTrue(loader.classify(server.url("/api/down?format=hls").toString(), null).failed)
+        assertTrue(loader.look(server.url("/api/down?format=hls").toString(), null).parts.failed)
     }
 
     @Test

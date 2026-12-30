@@ -25,11 +25,14 @@ class VideoDetectorTest {
 
     /** What the fake server answers, by address; an address with no answer waits for [answer]. */
     private class Server {
+        /** What is known of an address before its answer is. */
+        val early = HashMap<String, Verdict>()
         val asked = ArrayList<VerifyRequest>()
         val fixed = HashMap<String, Verdict>()
         val pending = HashMap<String, CompletableDeferred<Verdict>>()
-        val verifier = VideoVerifier { request ->
+        val verifier = VideoVerifier { request, early ->
             asked += request
+            this.early[request.url]?.let(early)
             fixed[request.url] ?: pending.getOrPut(request.url) { CompletableDeferred() }.await().also { pending.remove(request.url) }
         }
 
@@ -590,7 +593,7 @@ class VideoDetectorTest {
     @Test
     fun slowAdvertsDontHoldUpTheVideo() = runTest {
         val h = harness()
-        repeat(VideoDetector.MAX_CHECKING) { h.detector.fromRequest("https://ads.example/$it/ad.m3u8", page) }
+        repeat(VideoDetector.MAX_CHECKING) { h.detector.fromRequest("https://ads$it.example/ad.m3u8", page) }
         h.server.fixed[master] = stream(high, low)
         h.detector.fromRequest(master, page)
         runCurrent()
@@ -676,6 +679,153 @@ class VideoDetectorTest {
         runCurrent()
         assertTrue(master in h.urls)
         assertEquals(master, h.detector.activity().active)
+        finish(h)
+    }
+
+    /** One ad server's many hanging addresses take only their share: the video on another is checked at once. */
+    @Test
+    fun oneSitesSlowAdvertsLeaveRoomForAnother() = runTest {
+        val h = harness()
+        repeat(40) { h.detector.fromRequest("https://ads.example/$it/ad.m3u8", page) }
+        h.server.fixed[master] = stream(high, low)
+        h.detector.fromRequest(master, page)
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        finish(h)
+    }
+
+    /** All places taken by servers that never answer: the one that has taken longest goes. */
+    @Test
+    fun aFullHouseOfHangingChecksStillLetsAVideoIn() = runTest {
+        val h = harness()
+        repeat(40) { h.detector.fromRequest("https://ads$it.example/ad.m3u8", page) }
+        advanceTimeBy(7_000)
+        h.server.fixed[master] = stream(high, low)
+        h.detector.fromRequest(master, page)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(h.server.asked.size > VideoDetector.MAX_RUNNING)
+        assertEquals(listOf(master), h.urls)
+        finish(h)
+    }
+
+    /** Adverts have used up the minute's checks: a video of another kind or place needn't wait for the next. */
+    @Test
+    fun aFloodOfAdvertsLeavesChecksForTheVideo() = runTest {
+        val h = harness()
+        repeat(100) {
+            val advert = "https://cdn.example/ads$it/a.mp4"
+            h.server.fixed[advert] = file(200 * 1024)
+            h.detector.fromRequest(advert, page, mediaLoad = true)
+        }
+        advanceTimeBy(1_000)
+        assertEquals(VideoDetector.BUDGET, h.server.asked.size)
+        h.server.fixed[master] = stream(high, low)
+        h.detector.fromRequest(master, page)
+        val film = "https://films.example/film.mp4"
+        h.server.fixed[film] = file(80 * mb)
+        h.detector.fromRequest(film, page, mediaLoad = true)
+        runCurrent()
+        assertEquals(setOf(master, film), h.urls.toSet())
+        finish(h)
+    }
+
+    /** What an ad server names is an advert, whichever of the two is heard first, and the film stays the one in the player. */
+    @Test
+    fun anAdServersVideoIsNeverOffered() = runTest {
+        val h = harness()
+        val known = "https://ads.example/known.mp4"
+        val late = "https://ads.example/late.mp4"
+        val stream = "https://ads.example/ad.m3u8"
+        val piece = "https://ads.example/ad/360.m3u8"
+        h.server.fixed[master] = stream(high, low)
+        h.server.fixed[late] = file(20 * mb)
+        h.server.fixed[stream] = stream(piece)
+        h.detector.fromRequest(master, page)
+        runCurrent()
+        advanceTimeBy(1_000)
+        fun advert(url: String) = h.detector.fromPage(PageReport(PageReport.Kind.ADVERT, url, page))
+        advert(known)
+        h.detector.fromRequest(known, page, mediaLoad = true)
+        h.detector.fromScan(VideoSources.PageScan(null, listOf(known)), page)
+        advert(stream)
+        h.detector.fromRequest(stream, page)
+        assertFalse("an advert is nothing to wait for", h.detector.isReading())
+        runCurrent()
+        h.detector.fromRequest(piece, page)
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        assertEquals(master, h.detector.activity().active)
+        assertEquals(listOf(master, stream), h.server.asked.map { it.url })
+        // Played before the ad server's answer was heard.
+        advanceTimeBy(1_000)
+        h.detector.fromRequest(late, page, mediaLoad = true)
+        runCurrent()
+        assertEquals(late, h.detector.activity().active)
+        advert(late)
+        assertEquals(listOf(master), h.urls)
+        assertEquals(master, h.detector.activity().active)
+        h.detector.includeSmall()
+        advanceUntilIdle()
+        assertEquals(listOf(master), h.urls)
+        finish(h)
+    }
+
+    /** The button needn't wait for all a stream's qualities, nor lose the video when the rest never comes. */
+    @Test
+    fun aVideoIsOfferedAsSoonAsItIsKnownToBeOne() = runTest {
+        val h = harness()
+        val piece = "https://cdn.example/v/360/part.mp4"
+        h.server.early[master] = stream(high, low)
+        h.detector.fromRequest(master, page)
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        assertEquals(master, h.detector.activity().active)
+        h.server.answer(master, stream(high, low, piece, bytes = 70 * mb))
+        runCurrent()
+        assertEquals(70 * mb, h.reported.last().single().details.sizeBytes)
+
+        val other = "https://cdn.example/w/master.m3u8"
+        h.server.early[other] = stream()
+        h.detector.fromRequest(other, page)
+        advanceTimeBy(VideoDetector.CHECK_MS * 2)
+        runCurrent()
+        assertEquals("asked once", 1, h.server.asked.count { it.url == other })
+        assertTrue(other in h.urls)
+        assertFalse(h.detector.isReading())
+        finish(h)
+    }
+
+    /** A quality offered by itself for a moment goes as soon as its stream is known, though its own check goes on. */
+    @Test
+    fun aQualityBeingCheckedGoesOnceItsStreamIsKnown() = runTest {
+        val h = harness()
+        h.server.early[low] = stream()
+        h.server.fixed[master] = stream(high, low)
+        h.detector.fromRequest(low, page)
+        runCurrent()
+        assertEquals(listOf(low), h.urls)
+        h.detector.fromRequest(master, page)
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        h.server.answer(low, stream())
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        finish(h)
+    }
+
+    /** What the last page's slow servers were asked doesn't stand in the way of the next page's video. */
+    @Test
+    fun aNewPageTakesThePlacesOfTheLastOnesChecks() = runTest {
+        val h = harness()
+        repeat(VideoDetector.MAX_CHECKING) { h.detector.fromRequest("https://ads$it.example/ad.m3u8", page) }
+        runCurrent()
+        advanceTimeBy(100)
+        h.detector.reset()
+        h.server.fixed[master] = stream(high, low)
+        h.detector.fromRequest(master, page)
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
         finish(h)
     }
 }

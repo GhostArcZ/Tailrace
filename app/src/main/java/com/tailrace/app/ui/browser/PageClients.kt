@@ -77,6 +77,7 @@ internal class ShownPageClient(
     override fun onPageFinished(view: WebView, url: String?) {
         page.loading = false
         page.next = null
+        tab.pageLoaded()
         page.settle(view)
         // What couldn't be opened wasn't visited.
         if (page.failure == null) view.url?.let { viewModel.visited(tab, it, view.title) }

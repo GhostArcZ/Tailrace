@@ -268,7 +268,7 @@ class HlsLoaderTest {
         // 4,000 bytes in 4 s, over 6 s.
         assertEquals(6_000L, info.approxBytes)
         assertEquals(6_000L, info.shownBytes(info.qualities.single()))
-        assertEquals("the parts are asked with HEAD, never read", listOf("/s/media.m3u8", "/s/a.ts", "/s/b.ts"), hls.requests.toList())
+        assertEquals("the parts are asked with HEAD, never read", setOf("/s/media.m3u8", "/s/a.ts", "/s/b.ts"), hls.requests.toSet())
     }
 
     @Test
@@ -313,13 +313,53 @@ class HlsLoaderTest {
         hls.put("/q/low.m3u8", "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nlow1.ts\n#EXTINF:2,\nlow2.ts\n#EXT-X-ENDLIST\n")
         hls.put("/q/high.m3u8", "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhigh1.ts\n#EXTINF:2,\nhigh2.ts\n#EXT-X-ENDLIST\n")
 
-        val c = loader.classify(url("/q/master.m3u8"), null)
+        val c = StreamLoader(client).look(url("/q/master.m3u8"), null).parts
 
         assertTrue(c.usable)
         assertEquals(url("/q/low.m3u8"), c.qualityOf[url("/q/low2.ts")])
         assertEquals(url("/q/high.m3u8"), c.qualityOf[url("/q/high1.ts")])
         assertTrue("the parts are hidden too", url("/q/low1.ts") in c.hide && url("/q/high.m3u8") in c.hide)
         assertEquals("each quality read once", 1, hls.requestsFor("/q/high.m3u8").size)
+    }
+
+    /** A page's stream: known as soon as its best quality is, all of it afterwards, and nothing asked for twice. */
+    @Test
+    fun aPagesStreamIsReadOnceAndKnownEarly() = runBlocking {
+        val media = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n%s.ts\n#EXT-X-ENDLIST\n"
+        hls.put(
+            "/q/master.m3u8",
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",URI=\"sound.m3u8\"\n" +
+                listOf("low" to 900_000, "mid" to 1_500_000, "high" to 2_500_000).joinToString("") { (name, rate) -> "#EXT-X-STREAM-INF:BANDWIDTH=$rate,AUDIO=\"a\"\n$name.m3u8\n" },
+        )
+        listOf("low", "mid", "high", "sound").forEach { hls.put("/q/$it.m3u8", media.format(it)) }
+        val known = ArrayList<StreamLook>()
+        val askedByThen = ArrayList<Int>()
+
+        val look = StreamLoader(client).look(url("/q/master.m3u8"), null) { early ->
+            known += early
+            askedByThen += server.requestCount
+        }
+
+        assertEquals("the master and its best quality", listOf(2), askedByThen)
+        assertEquals((look.probe as StreamProbe.Success).info, (known.single().probe as StreamProbe.Success).info)
+        assertEquals(url("/q/high.m3u8"), known.single().parts.qualityOf[url("/q/high.ts")])
+        assertTrue(url("/q/low.m3u8") in known.single().parts.hide)
+        assertEquals("each once", 5, server.requestCount)
+        assertEquals(url("/q/low.m3u8"), look.parts.qualityOf[url("/q/low.ts")])
+        assertTrue(url("/q/sound.ts") in look.parts.hide)
+    }
+
+    @Test
+    fun aPagesStreamThatCantBeSavedSaysWhyAndWhatIsItsOwn() = runBlocking {
+        hls.put("/l/master.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nlow.m3u8\n")
+        hls.put("/l/low.m3u8", "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n1.ts\n")
+        val look = StreamLoader(client).look(url("/l/master.m3u8"), null) { throw AssertionError("nothing to offer") }
+        assertEquals(StreamProbe.Refused(StreamRefusal.LIVE), look.probe)
+        assertEquals(setOf(url("/l/low.m3u8")), look.parts.hide)
+        assertFalse(look.parts.failed)
+        // Its qualities can't be read just now: to be asked again.
+        hls.put("/l/other.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\ngone.m3u8\n")
+        assertTrue(StreamLoader(client).look(url("/l/other.m3u8"), null).parts.failed)
     }
 
     @Test
@@ -358,7 +398,7 @@ class HlsLoaderTest {
         hls.put("/movie/low/media.m3u8", HlsFixtures.bytes("ts/media.m3u8"))
         val probe = loader.probe(url("/movie/master.m3u8"), null)
         assertTrue("$probe", probe is StreamProbe.Success)
-        assertTrue(loader.classify(url("/movie/master.m3u8"), null).toString(), loader.classify(url("/movie/master.m3u8"), null) != StreamClassification.Failed)
+        assertTrue(StreamLoader(client).look(url("/movie/master.m3u8"), null).parts.usable)
 
         hls.put("/movie/none.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nhttp://localhost:$gone/high.m3u8\n")
         assertEquals(StreamProbe.Unreachable, loader.probe(url("/movie/none.m3u8"), null))

@@ -19,6 +19,8 @@ import com.tailrace.app.engine.stream.StreamCodecs
 import com.tailrace.app.engine.stream.StreamRefusal
 import com.tailrace.app.domain.model.BrowserSession
 import com.tailrace.app.engine.stream.StreamLoader
+import com.tailrace.app.engine.stream.StreamLook
+import com.tailrace.app.engine.stream.StreamProbe
 import com.tailrace.app.data.repository.isWebPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -37,6 +40,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** What the tab switcher shows of a tab. */
 data class TabInfo(
@@ -77,10 +83,16 @@ class BrowserTab internal constructor(
     val private: Boolean = false,
     private val reader: PageReader = PageReader.None,
     private val kept: KeptPageData = KeptPageData(null),
+    /** Where playlists are read through and videos told apart: a long one takes too long for the screen's thread. */
+    background: CoroutineContext = EmptyCoroutineContext,
     private val onChanged: () -> Unit,
 ) {
     /** The tab's own work (playlists read, videos checked), cancelled when it is closed. */
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+
+    /** The same, away from the screen's thread. */
+    private val behind = CoroutineScope(scope.coroutineContext + background)
+    private val screen: CoroutineContext = scope.coroutineContext[ContinuationInterceptor] ?: EmptyCoroutineContext
 
     @Volatile
     var url: String? = url
@@ -177,8 +189,8 @@ class BrowserTab internal constructor(
     /** Finds them, from the page's requests (any thread), its scans and its script hook, and checks each with the server. */
     val detector = VideoDetector(
         verifier = VideoVerifier(::verify),
-        scope = scope,
-        onReading = { showRefreshing() },
+        scope = behind,
+        onReading = { showRefreshing(reading = it) },
     ) { found -> onFound(found) }
 
     /** The page's playlists that have no address: each is given one, and is then found like any other. */
@@ -232,30 +244,24 @@ class BrowserTab internal constructor(
     /**
      * Checks a candidate the way the New download sheet will: a playlist is read (whether it can be
      * saved, and its qualities, tracks and pieces, which are never offered on their own), anything
-     * else asked about (its type and size).
+     * else asked about (its type and size). [early] hears as soon as it is known to be a video.
      */
-    private suspend fun verify(request: VerifyRequest): Verdict {
-        val session = session(request.referer)
-        if (request.strength == Strength.LINKED && !request.maybePlaylist) return verifyLinked(request, session)
+    private suspend fun verify(request: VerifyRequest, early: (Verdict) -> Unit): Verdict {
+        val session = withContext(screen) { session(request.referer) }
+        if (request.strength == Strength.LINKED && !request.maybePlaylist) return verifyLinked(request, session, early)
         if (request.maybePlaylist) {
-            val read = streams.classify(request.url, session)
-            if (read.failed) return Verdict.Failed
-            if (read.playlist) {
-                if (!read.usable) {
-                    // Why it can't be saved, for the user who watches it.
-                    val outcome = prober.probe(request.url, session.copy(knownStream = true))
-                    return Verdict.NotVideo(read.hide, (outcome as? ProbeOutcome.StreamRefused)?.reason)
-                }
-                return Verdict.Stream(read.hide, read.qualityOf, detailsOf(prober.probe(request.url, session.copy(knownStream = true)), request.url))
+            val look = streams.look(request.url, session) { known -> streamIn(known, request.url)?.let(early) }
+            if (look.probe != StreamProbe.NotAStream) {
+                streamIn(look, request.url)?.let { return it }
+                // Why it can't be saved, for the user who watches it.
+                return if (look.parts.failed) Verdict.Failed else Verdict.NotVideo(look.parts.hide, (look.probe as? StreamProbe.Refused)?.reason)
             }
         }
         return when (val outcome = prober.probe(request.url, session)) {
-            is ProbeOutcome.Stream -> {
-                val read = streams.classify(request.url, session)
-                Verdict.Stream(read.hide, read.qualityOf, detailsOf(outcome, request.url))
-            }
+            is ProbeOutcome.Stream -> streams.look(request.url, session).parts.let { Verdict.Stream(it.hide, it.qualityOf, detailsOf(outcome, request.url)) }
             is ProbeOutcome.Success -> {
                 val video = isVideo(outcome.result.mimeType, request)
+                if (video) early(Verdict.File(detailsOf(outcome, request.url), video = true))
                 if (video && (outcome.result.totalBytes ?: Long.MAX_VALUE) >= VideoDetector.MIN_BYTES) readFacts(request.url, session, outcome.result)
                 Verdict.File(detailsOf(outcome, request.url), video)
             }
@@ -267,16 +273,21 @@ class BrowserTab internal constructor(
         }
     }
 
+    /** The stream that [look] found at [url], when it can be saved. */
+    private fun streamIn(look: StreamLook, url: String): Verdict.Stream? =
+        (look.probe as? StreamProbe.Success)?.let { Verdict.Stream(look.parts.hide, look.parts.qualityOf, detailsOf(ProbeOutcome.Stream(it.info), url)) }
+
     /**
      * A file the page only links to: offered by its headers, or by its name when the server won't give
      * them. None of it is fetched, unless its headers are those of a file that lies there for good
      * (a one-time link is made up as it is asked for): then its length and quality are read too.
      */
-    private suspend fun verifyLinked(request: VerifyRequest, session: BrowserSession): Verdict = when (val outcome = prober.peek(request.url, session)) {
+    private suspend fun verifyLinked(request: VerifyRequest, session: BrowserSession, early: (Verdict) -> Unit): Verdict = when (val outcome = prober.peek(request.url, session)) {
         null -> Verdict.File(VideoDetails(failed = true), VideoSources.isVideoFileUrl(request.url))
         is ProbeOutcome.Success -> {
             val file = outcome.result
             val video = isVideo(file.mimeType, request)
+            if (video) early(Verdict.File(detailsOf(outcome, request.url), video = true))
             val lasting = file.resumable && (file.etag != null || file.lastModified != null)
             if (video && lasting && (file.totalBytes ?: 0) >= VideoDetector.MIN_BYTES) readFacts(request.url, session, file)
             Verdict.File(detailsOf(outcome, request.url), video)
@@ -467,7 +478,10 @@ class BrowserTab internal constructor(
         val now = url?.let { full -> full.substringBefore('#') + full.substringAfter('#', "").takeIf { it.startsWith("/") || it.startsWith("!") }.orEmpty() }
         val moved = !loaded && address != null && now != null && now != address
         address = now
-        if (moved) detector.moved()
+        if (moved) {
+            detector.moved()
+            news.trySend(Unit)
+        }
     }
 
     /** See [pick]. */
@@ -484,6 +498,15 @@ class BrowserTab internal constructor(
 
     /** A `<video>` of the page or of a frame in it began to play (see [PageReport.Kind.PLAYING]). */
     @Volatile private var anyPlayed = false
+    private var lastPlaying: String? = null
+
+    /** Something happened that may bring a video (see [ScanPace.again]): the page is looked through soon. */
+    internal val news = Channel<Unit>(Channel.CONFLATED)
+
+    /** The page has loaded. */
+    fun pageLoaded() {
+        news.trySend(Unit)
+    }
 
     /** What the page's script hook saw. Main thread. */
     fun reported(report: PageReport) {
@@ -500,6 +523,8 @@ class BrowserTab internal constructor(
         }
         detector.fromPage(report)
         if (report.kind == PageReport.Kind.PLAYING) {
+            if (lastPlaying != report.url) news.trySend(Unit)
+            lastPlaying = report.url
             anyPlayed = true
             videoShown(null)
         }
@@ -608,6 +633,8 @@ class BrowserTab internal constructor(
         addressIs(url, loaded = true)
         visitsNoted = 0
         visitNoted = null
+        lastPlaying = null
+        news.trySend(Unit)
     }
 
     /** The last visit noted of this page, address and title, and how many were. */
@@ -674,23 +701,30 @@ class BrowserTab internal constructor(
     /** Bumped by every [refreshVideos]: a check started before it doesn't report into the new round. */
     private var round = 0L
 
-    private val refreshingState = MutableStateFlow(false)
+    private val refreshLock = Any()
+
+    /** The videos are being checked again, the page's playlists are being read: either shows. */
+    private var checkingAgain = false
+    private var readingNow = false
 
     /** The page's videos are being looked at again, or its playlists read (the sheet shows it). */
     private val shownRefreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = shownRefreshing
 
     private fun checking(on: Boolean) {
-        refreshingState.value = on
-        showRefreshing()
+        showRefreshing(checking = on)
     }
 
-    /** Called whenever a check round or a playlist read starts or ends. */
-    private fun showRefreshing() {
-        val reading = detector.isReading()
-        shownRefreshing.value = refreshingState.value || reading
+    /** Called whenever a check round or a playlist read starts or ends. Any thread; one lock for both, or the last word could be an old one and be shown for ever. */
+    private fun showRefreshing(checking: Boolean? = null, reading: Boolean? = null) {
+        val stillReading = synchronized(refreshLock) {
+            if (checking != null) checkingAgain = checking
+            if (reading != null) readingNow = reading
+            shownRefreshing.value = checkingAgain || readingNow
+            readingNow
+        }
         // Something was read: it may be a video that can't be saved, which changes nothing of what is offered.
-        if (!reading) videoShown(null)
+        if (!stillReading) videoShown(null)
     }
 
     /** A refresh is starting (the page is scanned first): the sheet shows it from the press on. */

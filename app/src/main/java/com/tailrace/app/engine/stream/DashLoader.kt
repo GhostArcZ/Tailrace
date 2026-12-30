@@ -24,7 +24,7 @@ class DashLoader(client: OkHttpClient) {
     fun probe(fetched: FetchedManifest): StreamProbe {
         if (fetched.code !in 200..299) return StreamProbe.HttpError(fetched.code)
         if (fetched.tooLarge) return StreamProbe.Refused(StreamRefusal.UNSUPPORTED)
-        val manifest = DashParser.parse(fetched.text.orEmpty(), fetched.finalUrl) ?: return StreamProbe.NotAStream
+        val manifest = fetched.dash ?: return StreamProbe.NotAStream
         manifest.refusal?.let { return StreamProbe.Refused(it) }
         val link = fetched.finalUrl.substringBefore('#')
         val videos = manifest.representations.filter { it.kind == TrackKind.VIDEO }.sortedByDescending { it.bandwidth }
@@ -70,21 +70,10 @@ class DashLoader(client: OkHttpClient) {
         )
     }
 
-    /** Reads a manifest a page asked for, to decide whether to offer it and which other addresses belong to it. Never throws. */
-    suspend fun classify(url: String, session: BrowserSession?): StreamClassification = try {
-        classify(fetcher.fetch(url, session))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: IOException) {
-        StreamClassification.Failed
-    } catch (e: IllegalArgumentException) {
-        StreamClassification.Unusable
-    }
-
-    /** [classify] for a manifest already read. */
+    /** Whether a page's manifest is one to offer, and which other addresses belong to it (see [StreamLoader.look]). */
     fun classify(fetched: FetchedManifest): StreamClassification {
         if (fetched.code !in 200..299) return StreamClassification.Failed
-        val manifest = DashParser.parse(fetched.text.orEmpty(), fetched.finalUrl)
+        val manifest = fetched.dash
         return if (manifest == null) {
             StreamClassification.NotAPlaylist
         } else {
@@ -110,7 +99,7 @@ class DashLoader(client: OkHttpClient) {
             throw StreamException.Network("Could not reach the manifest: ${e.message}", e)
         }
         if (fetched.code !in 200..299) throw StreamException.Status(fetched.code)
-        val manifest = DashParser.parse(fetched.text.orEmpty(), fetched.finalUrl) ?: throw StreamException.Refused(StreamRefusal.UNSUPPORTED)
+        val manifest = fetched.dash ?: throw StreamException.Refused(StreamRefusal.UNSUPPORTED)
         manifest.refusal?.let { throw StreamException.Refused(it) }
         fun find(link: String, preferredKind: TrackKind? = null): DashRepresentation {
             val id = StreamAddress.representationOf(link)
@@ -140,7 +129,7 @@ class DashLoader(client: OkHttpClient) {
             return null
         }
         if (fetched.code !in 200..299) return null
-        val manifest = DashParser.parse(fetched.text.orEmpty(), fetched.finalUrl) ?: return null
+        val manifest = fetched.dash ?: return null
         return manifest.subtitleTracks.firstOrNull { it.id == id }?.parts
     }
 

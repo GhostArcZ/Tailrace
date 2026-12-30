@@ -45,6 +45,7 @@ import com.tailrace.app.domain.model.SearchEngine
 import com.tailrace.app.engine.stream.StreamLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -220,7 +221,7 @@ class BrowserViewModel @Inject constructor(
     }
 
     private fun newTab(url: String?, title: String?, openerId: Long?, private: Boolean = false) =
-        BrowserTab(nextId++, url, title, openerId, viewModelScope, streams, prober, private, reader, kept, ::publish)
+        BrowserTab(nextId++, url, title, openerId, viewModelScope, streams, prober, private, reader, kept, Dispatchers.Default, ::publish)
 
     /** The tabs changed: tell the screen, and save them for after process death. */
     private fun publish() {

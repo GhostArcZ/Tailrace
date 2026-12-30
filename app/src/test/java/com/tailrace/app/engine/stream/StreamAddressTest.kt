@@ -24,8 +24,8 @@ class StreamAddressTest {
     fun anAddressOkHttpCantUseIsNeitherReadNorThrown() = runTest {
         val loader = StreamLoader(OkHttpClient())
         // Not an http(s) address at all: OkHttp refuses to build the request.
-        assertFalse(loader.classify("ftp://h.example/a.m3u8", null).usable)
-        assertFalse(loader.classify("ftp://h.example/a.mpd", null).usable)
+        assertFalse(loader.look("ftp://h.example/a.m3u8", null).parts.usable)
+        assertFalse(loader.look("ftp://h.example/a.mpd", null).parts.usable)
         assertEquals(StreamProbe.Unreachable, loader.probe("ftp://h.example/a.m3u8", null))
     }
 }

@@ -1,18 +1,23 @@
 package com.tailrace.app.engine.stream
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Which links name a streaming manifest, by address or by the content type a server gives it. */
 object StreamAddress {
     /** The last named part of the path ("a/b.m3u8/" is "b.m3u8"), without `;parameters`, in lower case. */
-    private fun lastSegment(url: String): String =
-        url.toHttpUrlOrNull()?.pathSegments?.lastOrNull { it.isNotEmpty() }.orEmpty().substringBefore(';').lowercase()
+    private fun lastSegment(url: HttpUrl?): String =
+        url?.pathSegments?.lastOrNull { it.isNotEmpty() }.orEmpty().substringBefore(';').lowercase()
 
     /** `….m3u8`, or a media server's `Manifest(format=m3u8-aapl)` (Azure, Unified Streaming). */
-    fun isHls(url: String): Boolean = lastSegment(url).let { it.endsWith(".m3u8") || "format=m3u8" in it }
+    fun isHls(url: String): Boolean = isHlsName(lastSegment(url.toHttpUrlOrNull()))
+
+    private fun isHlsName(last: String) = last.endsWith(".m3u8") || "format=m3u8" in last
 
     /** `….mpd`, or `Manifest(format=mpd-time-csf)`. */
-    fun isDash(url: String): Boolean = lastSegment(url).let { it.endsWith(".mpd") || "format=mpd" in it }
+    fun isDash(url: String): Boolean = isDashName(lastSegment(url.toHttpUrlOrNull()))
+
+    private fun isDashName(last: String) = last.endsWith(".mpd") || "format=mpd" in last
 
     fun isStream(url: String): Boolean = isHls(url) || isDash(url)
 
@@ -26,12 +31,13 @@ object StreamAddress {
     /**
      * An address that may be a stream's manifest though it doesn't say so the usual way: a
      * playlist in the middle of the path (`/v.m3u8/master`), an `.m3u` one, or a query naming the
-     * format (`?format=hls`). Read to find out (see [StreamLoader.classify]); never a stream's piece.
+     * format (`?format=hls`). Read to find out (see [StreamLoader.look]); never a stream's piece.
      */
-    fun mightBeStream(url: String): Boolean {
-        if (isStream(url)) return true
-        val parsed = url.toHttpUrlOrNull() ?: return false
-        val last = lastSegment(url)
+    fun mightBeStream(url: String): Boolean = url.toHttpUrlOrNull()?.let(::mightBeStream) == true
+
+    fun mightBeStream(parsed: HttpUrl): Boolean {
+        val last = lastSegment(parsed)
+        if (isHlsName(last) || isDashName(last)) return true
         if (last.substringAfterLast('.', "") in pieceExtensions) return false
         if (last.endsWith(".m3u")) return true
         if (parsed.pathSegments.any { segment -> segment.substringBefore(';').lowercase().let { it.endsWith(".m3u8") || it.endsWith(".mpd") } }) return true

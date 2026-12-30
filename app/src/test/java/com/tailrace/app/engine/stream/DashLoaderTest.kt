@@ -73,7 +73,7 @@ class DashLoaderTest {
 
     @Test
     fun thePartsOfAManifestAreHiddenFromTheBrowserList() = runBlocking {
-        val c = loader.classify(url("/t/manifest.mpd"), null)
+        val c = StreamLoader(client).look(url("/t/manifest.mpd"), null).parts
 
         assertTrue(c.usable)
         assertTrue(url("/t/chunk-stream0-00001.m4s") in c.hide)
@@ -84,7 +84,7 @@ class DashLoaderTest {
     /** A player asks for the parts of the quality it is on: they say which one, by the link the sheet knows it by. */
     @Test
     fun aPicturesPartsNameTheirQuality() = runBlocking {
-        val c = loader.classify(url("/t/manifest.mpd"), null)
+        val c = StreamLoader(client).look(url("/t/manifest.mpd"), null).parts
         val info = (loader.probe(url("/t/manifest.mpd"), null) as StreamProbe.Success).info
 
         val quality = c.qualityOf.getValue(url("/t/chunk-stream0-00001.m4s"))

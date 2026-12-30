@@ -22,6 +22,7 @@ import com.tailrace.app.R
 import com.tailrace.app.domain.model.BrowserSession
 import com.tailrace.app.ui.components.Haptics
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -95,7 +96,10 @@ internal class PageVideoButton(
     suspend fun watch(): Nothing {
         while (true) {
             scan()
-            delay(pace.waitMs)
+            withTimeoutOrNull(pace.waitMs) { (tab ?: awaitCancellation()).news.receive() } ?: continue
+            pace.again()
+            // The page's scripts have a moment first; and one full of news isn't looked through without a pause.
+            delay(NEWS_MS)
         }
     }
 
@@ -184,6 +188,9 @@ internal class PageVideoButton(
     }
 
     companion object {
+        /** How long after something happened on the page it is looked through. */
+        private const val NEWS_MS = 300L
+
         /** How long a video is read before the round button shows it. */
         const val CHECKING_SHOWN_AFTER_MS = 400L
 
