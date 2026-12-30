@@ -75,8 +75,8 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
     /** It has the picture, which the others go by. */
     var leads = false
 
-    /** How long after the picture's file of the same run this one's starts, by the clock both have; 0 when that isn't known. */
-    var behind: (Int) -> Long = { 0L }
+    /** How long after the picture's file of the same run this one's starts, by the clock their packets have; null when that isn't known. */
+    var behind: (Int) -> Long? = { null }
 
     /** Called before this input waits for the picture's to get to the same run. */
     var onWait: (Int) -> Unit = {}
@@ -351,11 +351,13 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
         val own = high + FRAME_GAP_US - firstSampleTime()
         shift = when {
             clock == null -> own
-            leads -> own.also { clock.set(chunk, it) }
+            leads -> own.also { clock.set(chunk, RunClock.Move(it, it + extractor.sampleTime)) }
             else -> {
                 if (!clock.knows(chunk)) onWait(chunk)
+                // Each file of a transport stream is read from a zero of its own: what counts is when the picture starts, and how far from that this does.
+                val beside = clock.moveOf(chunk)?.let { move -> behind(chunk)?.let { move.start + it - extractor.sampleTime } ?: move.shift }
                 // Far from where this input itself would go on: the two don't share a clock (bare sound starts at zero).
-                clock.shiftOf(chunk)?.plus(behind(chunk))?.takeIf { Math.abs(it - own) < RESET_US } ?: own
+                beside?.takeIf { Math.abs(it - own) < RESET_US } ?: own
             }
         }
     }

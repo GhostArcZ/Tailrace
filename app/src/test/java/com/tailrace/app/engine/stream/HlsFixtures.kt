@@ -24,6 +24,16 @@ object HlsFixtures {
     fun numbered(parts: List<ByteArray>): ByteArray =
         PacketNumbers().let { n -> parts.map { part -> part.copyOf().also { n.carryOn(it, it.size) } }.fold(ByteArray(0), ByteArray::plus) }
 
+    /** [part], whose packets are numbered from 0, as it follows [before] whatever numbers that ends with. Worked out without [PacketNumbers]. */
+    fun numberedAfter(before: ByteArray, part: ByteArray): ByteArray = part.copyOf().also { b ->
+        val last = HashMap<Int, Int>()
+        for (at in before.indices step TransportTail.PACKET) if (before[at + 3].toInt() and 0x10 != 0) last[TransportTail.pidOf(before, at)] = before[at + 3].toInt() and 0xf
+        for (at in b.indices step TransportTail.PACKET) {
+            val flags = b[at + 3].toInt()
+            b[at + 3] = (flags and 0xf0 or (last.getValue(TransportTail.pidOf(b, at)) + 1 + (flags and 0xf) and 0xf)).toByte()
+        }
+    }
+
     /** A run made of [parts], as it is saved: a transport stream has a beginning and an end of its own, and is numbered as one. */
     fun saved(parts: List<ByteArray>): ByteArray {
         val head = TransportHead.of(parts.first())

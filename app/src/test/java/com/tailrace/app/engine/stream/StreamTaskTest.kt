@@ -404,8 +404,7 @@ class StreamTaskTest {
 
             task(id, RecordingRemuxer()).run()
 
-            val after = HlsFixtures.numbered(listOf(before, parts[2])).copyOfRange(before.size, before.size + parts[2].size)
-            assertArrayEquals(record, HlsFixtures.ended(before + after), files.partFile(id).readBytes())
+            assertArrayEquals(record, HlsFixtures.ended(before + HlsFixtures.numberedAfter(before, parts[2])), files.partFile(id).readBytes())
         }
     }
 

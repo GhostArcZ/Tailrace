@@ -6,13 +6,16 @@ package com.tailrace.app.engine.stream
  * little at every break: a run's sound is seldom exactly as long as its picture.
  */
 internal class RunClock {
-    private val shifts = HashMap<Int, Long?>()
+    /** [shift]: by how much a run was moved. [start]: when its first picture shows then. */
+    data class Move(val shift: Long, val start: Long)
+
+    private val moves = HashMap<Int, Move?>()
     private var ended = false
     private val lock = Object()
 
-    /** The picture moved run [run] by [shift]; null when it had nothing to go by. */
-    fun set(run: Int, shift: Long?) = synchronized(lock) {
-        shifts[run] = shift
+    /** The picture moved run [run]; null when it had nothing to go by. */
+    fun set(run: Int, move: Move?) = synchronized(lock) {
+        moves[run] = move
         lock.notifyAll()
     }
 
@@ -22,12 +25,12 @@ internal class RunClock {
         lock.notifyAll()
     }
 
-    /** Whether [shiftOf] answers for [run] without waiting. */
-    fun knows(run: Int): Boolean = synchronized(lock) { ended || run in shifts }
+    /** Whether [moveOf] answers for [run] without waiting. */
+    fun knows(run: Int): Boolean = synchronized(lock) { ended || run in moves }
 
     /** How run [run] was moved, waiting until the picture gets there; null when that isn't known. */
-    fun shiftOf(run: Int): Long? = synchronized(lock) {
-        while (!ended && run !in shifts) lock.wait()
-        shifts[run]
+    fun moveOf(run: Int): Move? = synchronized(lock) {
+        while (!ended && run !in moves) lock.wait()
+        moves[run]
     }
 }

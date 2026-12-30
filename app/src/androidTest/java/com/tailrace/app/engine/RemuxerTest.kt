@@ -533,11 +533,13 @@ class RemuxerTest {
         val perSecond = u(box("mdhd", track) + 8).toDouble()
         val edit = box("elst", track)
         if (edit > box("mdhd", track)) return
-        assertEquals("edits", 1L, u(edit))
-        val end = u(edit + 8) / perSecond + u(edit + 4) / perMovieSecond
+        // One that comes before it, from "-1", says only how much later the pictures start.
+        val last = edit + 4 + 12 * (u(edit).toInt() - 1)
+        val end = u(last + 4) / perSecond + u(last) / perMovieSecond
         fun table(name: String) = box(name, track).let { at -> (0 until u(at).toInt()).flatMap { i -> List(u(at + 4 + i * 8).toInt()) { u(at + 8 + i * 8) } } }
         val shown = table("stts").runningFold(0L, Long::plus).zip(table("ctts")) { stored, later -> (stored + later) / perSecond }
-        assertTrue("the last picture shows at ${shown.max()} s and the track ends at $end s", end >= shown.max() + 0.02)
+        // Fifteen a second: the last one shows as long as the others, no less and no more.
+        assertEquals("the track ends when the last picture is over", shown.max() + 1 / 15.0, end, 0.005)
     }
 
     /** Nothing of what was sent may be missing from the video, whatever the server does with its numbers. */
@@ -554,6 +556,38 @@ class RemuxerTest {
         }
     }
 
+    /** [part] with its pictures [ticks] of 90 kHz later. */
+    private fun picturesLater(part: ByteArray, ticks: Long): ByteArray = part.copyOf().also { b ->
+        for (at in b.indices step 188) {
+            fun u(i: Int) = b[at + i].toLong() and 0xff
+            val from = 4 + if (u(3) and 0x20 != 0L) 1 + u(4).toInt() else 0
+            if (u(1) and 0x40 == 0L || from + 19 > 188 || u(from + 2) != 1L || u(from + 3) and 0xf0 != 0xe0L) continue
+            // When it shows, and with bit 6 when it is decoded.
+            for (time in listOfNotNull(9.takeIf { u(from + 7) and 0x80 != 0L }, 14.takeIf { u(from + 7) and 0x40 != 0L })) {
+                val i = from + time
+                val t = ((u(i) shr 1 and 7 shl 30) or (u(i + 1) shl 22) or (u(i + 2) shr 1 shl 15) or (u(i + 3) shl 7) or (u(i + 4) shr 1)) + ticks
+                b[at + i] = (u(i) and 0xf0 or (t shr 30 shl 1) or 1).toByte()
+                b[at + i + 1] = (t shr 22).toByte()
+                b[at + i + 2] = (t shr 15 shl 1 or 1).toByte()
+                b[at + i + 3] = (t shr 7).toByte()
+                b[at + i + 4] = (t shl 1 or 1).toByte()
+            }
+        }
+    }
+
+    @Test
+    fun picturesThatStartLongAfterTheSoundKeepTheirTime() {
+        for (ms in listOf(100L, 250L, 1_500L)) {
+            val source = bytesOf(*first).map { picturesLater(it, ms * 90) }
+            val out = File(dir, "later.mp4")
+            AndroidRemuxer().muxFiles(listOf(joinEnded("later.ts", source)), out)
+            assertEquals("$ms ms: sound", soundOf(source), soundIn(out))
+            assertEquals("$ms ms: pictures", 90, pictures(out).size)
+            assertEquals("$ms ms: in step", SOUND_AHEAD_US - ms * 1000, soundAfterPicture(out).toDouble(), 1_000.0)
+            assertAllPicturesPlay(out)
+        }
+    }
+
     @Test
     fun allSoundAndPicturesOfSeparateTracksAreInTheVideo() {
         val video = bytesOf("split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts").map(::restarted)
@@ -563,6 +597,33 @@ class RemuxerTest {
         assertEquals("sound", soundOf(audio), soundIn(out))
         assertEquals("pictures", 90, pictures(out).size)
         assertEquals("in step", SOUND_AHEAD_US, soundAfterPicture(out).toDouble(), 1_000.0)
+    }
+
+    /** Either playlist may send both sound and picture; the sound still comes from the one and the picture from the other. */
+    @Test
+    fun separateTracksThatEachHoldMoreStayInStepOnBothSidesOfABreak() {
+        val both = bytesOf(*first)
+        val video = bytesOf("split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts")
+        val audio = bytesOf("split/audio_seg0.ts", "split/audio_seg1.ts", "split/audio_seg2.ts", "split/audio_seg3.ts")
+        for ((name, tracks) in listOf("one each" to (video to audio), "sound with the picture" to (both to audio), "picture with the sound" to (video to both), "both" to (both to both))) {
+            val all = soundOf(tracks.second)
+            for (runs in 1..2) {
+                val out = File(dir, "all5.mp4")
+                val inputs = listOf(tracks.first, tracks.second).mapIndexed { i, parts -> (1..runs).map { joinEnded("all5-$i-$it.ts", parts) } }
+                AndroidRemuxer().mux(inputs, out)
+                assertEquals("$name, $runs: in step", SOUND_AHEAD_US, soundAfterPicture(out).toDouble(), 1_000.0)
+                fun end(kind: String) = samples(out).filter { it.startsWith(kind) }.maxOf { it.split(' ')[1].toLong() }
+                // The last frame of sound starts at 7.524 s, the last picture at 7.467 s.
+                assertEquals("$name, $runs: in step at the end", 57_411.0, (end("audio/") - end("video/")).toDouble(), 1_000.0)
+                assertEquals("$name, $runs: pictures", 90 * runs, pictures(out).size)
+                // A run's sound is 43 ms longer than its picture, and the next run starts 40 ms after the last
+                // picture, which here lasts 67: what overlaps the sound before, 70 ms, is left out.
+                val sound = soundIn(out)
+                val left = all.size * runs - sound.size
+                assertTrue("$name, $runs: $left frames left out", left in 0..3 * (runs - 1))
+                assertEquals("$name, $runs: sound", if (runs == 1) all else all + all.drop(left), sound)
+            }
+        }
     }
 
     @Test

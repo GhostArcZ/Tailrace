@@ -63,9 +63,19 @@ class PacketNumbersTest {
 
     @Test
     fun itGoesOnFromAFileWhoseNumbersWereNotWrittenDown() {
-        val file = folder.newFile().also { it.writeBytes(joined(restarted.take(2))) }
+        // Its parts were joined as they came: what counts is the number it really ends with.
+        val file = folder.newFile().also { it.writeBytes(restarted.take(2).reduce(ByteArray::plus)) }
         val rest = joined(restarted.drop(2), PacketNumbers().apply { follow(file) })
-        assertArrayEquals(joined(restarted), file.readBytes() + rest)
+        assertArrayEquals(HlsFixtures.numberedAfter(file.readBytes(), restarted[2]), rest)
+        assertEquals("only where its own parts meet", jumps(file.readBytes()), jumps(file.readBytes() + rest))
+    }
+
+    @Test
+    fun packetsLostInsideAPartStayMissing() {
+        // The end of a picture is gone and the next one starts: it can't be told by the picture, but parts only start again at their start.
+        val part = packet(256, 5, 0) + packet(256, 6) + packet(256, 9, 0) + packet(256, 10)
+        assertEquals(listOf(5, 6, 9, 10), numbersOf(part))
+        assertEquals("the next part goes on", listOf(5, 6, 9, 10, 11, 12), numbersOf(part, packet(256, 0, 0) + packet(256, 1)))
     }
 
     @Test
@@ -77,6 +87,19 @@ class PacketNumbersTest {
         assertEquals("starts in the middle", listOf(5, 8, 9), numbersOf(packet(256, 5, 0), packet(256, 8), packet(256, 9)))
         // A picture needn't say how long it is.
         assertEquals("a picture", listOf(5, 6, 7), numbersOf(packet(256, 5, 0), packet(256, 6), packet(256, 0, 0)))
+    }
+
+    @Test
+    fun aPacketSentTwiceIsTakenOnce() {
+        val twice = whole.map { part -> part.indices.step(188).map { part.copyOfRange(it, it + 188) }.flatMap { listOf(it, it) }.reduce(ByteArray::plus) }
+        val b = joined(twice)
+        val kept = b.indices.step(188).filter { TransportTail.pidOf(b, it) in 0x100..0x101 }.map { b.copyOfRange(it, it + 188) }.reduce(ByteArray::plus)
+        val once = joined(whole)
+        val expected = once.indices.step(188).filter { TransportTail.pidOf(once, it) in 0x100..0x101 }.map { once.copyOfRange(it, it + 188) }.reduce(ByteArray::plus)
+        assertArrayEquals(expected, kept)
+        assertEquals(0, jumps(kept))
+        // The same number, but something else: a part whose numbers happen to start where the last one's ended.
+        assertEquals(listOf(5, 6), numbersOf(packet(256, 5, 0), packet(256, 5, 0).also { it[20] = 1 }))
     }
 
     @Test

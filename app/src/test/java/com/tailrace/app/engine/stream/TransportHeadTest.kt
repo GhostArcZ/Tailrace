@@ -29,6 +29,16 @@ class TransportHeadTest {
     }
 
     @Test
+    fun whereTheSoundStartsIsReadFromTheSoundItself() {
+        assertEquals("not the empty piece a file begins with", 135_910L, PackedAudio.firstSound(TransportHead.of(seg)!! + seg))
+        // A tag with a time comes in a stream of its own, by a name sound can have too.
+        val tag = TransportTail.packet(0x102, 0, byteArrayOf(0, 0, 1, 0xbd.toByte(), 0, 18, 0x80.toByte(), 0x80.toByte(), 5, 0x21, 0, 1, 0, 1) + "ID3tag....".encodeToByteArray())
+        val tables = TransportHead.of(seg)!!.copyOf(2 * 188)
+        assertEquals(135_910L, PackedAudio.firstSound(tables + tag + seg))
+        assertNull("nothing says that it is sound", PackedAudio.firstSound(tag))
+    }
+
+    @Test
     fun everyTimeIsWrittenAsItIsRead() {
         for (first in listOf(9_000L, 9_001L, 123_456_789L, (1L shl 32) + 77_777, (1L shl 33) - 1)) {
             val moved = seg.copyOf().also { b -> b.indices.step(188).forEach { at -> if (PackedAudio.timeIn(b, at) != null) setTime(b, at, first) } }

@@ -15,6 +15,10 @@ class PictureEndTest {
     @Test
     fun theLastShownNeedntBeTheLastStored() = assertEquals(10L + 160 + 40 + 10, end(10, 10 + 160, 10 + 80, 10 + 40, 10 + 120))
 
+    /** The sound can start long before: the last picture isn't to stand still for all that time. */
+    @Test
+    fun theyLastNoLongerThanPicturesWait() = assertEquals(3000L + 160 + 40 + 80, end(3000, 3000 + 120, 3000 + 40, 3000 + 80, 3000 + 160))
+
     @Test
     fun othersNeedNothing() {
         assertNull("from the start", end(0, 120, 40, 80))

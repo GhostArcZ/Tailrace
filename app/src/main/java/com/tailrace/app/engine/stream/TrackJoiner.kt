@@ -286,7 +286,7 @@ internal class TrackJoiner(
             val size = minOf(bytes.size.toLong(), end - at).toInt()
             val read = ByteBuffer.wrap(bytes, 0, size)
             while (read.hasRemaining()) if (source.read(read, at + read.position()) < 0) throw IOException("A part became shorter while it was joined")
-            numbers.carryOn(bytes, size)
+            numbers.carryOn(bytes, size, startsPart = at == from)
             val write = ByteBuffer.wrap(bytes, 0, size)
             while (write.hasRemaining()) out.write(write)
             at += size

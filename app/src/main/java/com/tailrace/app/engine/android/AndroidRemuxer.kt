@@ -190,7 +190,7 @@ class AndroidRemuxer internal constructor(
     private fun alignSound(picture: RemuxSource, others: List<RemuxSource>) {
         if (picture.mimes.size > 1) return
         for (sound in others) {
-            sound.behind = { run -> picture.files.getOrNull(run)?.let { apart(it, sound.files[run]) } ?: 0L }
+            sound.behind = { run -> picture.files.getOrNull(run)?.let { apart(it, sound.files[run]) } }
             val apart = apart(picture.files.first(), sound.files.first()) ?: continue
             sound.shift = picture.extractor.sampleTime + apart - sound.extractor.sampleTime
         }
