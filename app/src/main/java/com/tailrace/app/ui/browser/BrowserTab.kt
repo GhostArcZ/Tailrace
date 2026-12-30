@@ -729,7 +729,7 @@ class BrowserTab internal constructor(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val outcome = try {
                 val session = session(video.referer).copy(knownStream = video.stream)
-                if (detector.isOnlyLinked(video.url)) prober.peek(video.url, session) else prober.probe(video.url, session)
+                withTimeoutOrNull(VideoDetector.CHECK_MS) { if (detector.isOnlyLinked(video.url)) prober.peek(video.url, session) else prober.probe(video.url, session) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

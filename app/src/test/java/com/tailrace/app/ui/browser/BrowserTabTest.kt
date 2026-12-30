@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -92,7 +93,7 @@ class BrowserTabTest {
         prober.gate = CompletableDeferred()
         tab.markRefreshing()
         tab.refreshVideos(tab.videos.value)
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(tab.refreshing.value)
         tab.forgetPage()
         assertFalse(tab.refreshing.value)

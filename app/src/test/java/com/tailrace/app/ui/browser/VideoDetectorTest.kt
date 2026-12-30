@@ -585,4 +585,97 @@ class VideoDetectorTest {
         assertEquals(listOf(video), h.urls)
         finish(h)
     }
+
+    /** Many slow adverts at once, then the video: it is checked while they still are. */
+    @Test
+    fun slowAdvertsDontHoldUpTheVideo() = runTest {
+        val h = harness()
+        repeat(VideoDetector.MAX_CHECKING) { h.detector.fromRequest("https://ads.example/$it/ad.m3u8", page) }
+        h.server.fixed[master] = stream(high, low)
+        h.detector.fromRequest(master, page)
+        runCurrent()
+        assertEquals(emptyList<String>(), h.urls)
+        advanceTimeBy(VideoDetector.SLOW_NS / 1_000_000 + 1)
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        finish(h)
+    }
+
+    @Test
+    fun aCheckThatNeverAnswersIsGivenUp() = runTest {
+        val h = harness()
+        h.detector.fromRequest(master, page)
+        advanceTimeBy(VideoDetector.CHECK_MS + 1)
+        runCurrent()
+        assertFalse(h.detector.isReading())
+        // Its answer comes when it is asked again.
+        h.server.fixed[master] = stream(high, low)
+        h.detector.retryFailed()
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        finish(h)
+    }
+
+    /** An advert that names a new address every few seconds: the button doesn't go on turning. */
+    @Test
+    fun readingIsNotSaidToGoOnForEver() = runTest {
+        val h = harness()
+        repeat(10) {
+            h.detector.fromRequest("https://ads.example/live.m3u8?t=$it", page)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(it * 2 + 2 < 10, h.detector.isReading())
+        }
+        h.server.fixed[master] = stream(high, low)
+        h.detector.fromRequest(master, page)
+        runCurrent()
+        assertEquals(listOf(master), h.urls)
+        // Asked by the user, it is said again.
+        h.detector.retryFailed()
+        assertTrue(h.detector.isReading())
+        finish(h)
+    }
+
+    /** A video that couldn't be checked stays on the button while it is checked again. */
+    @Test
+    fun anOfferedVideoStaysWhileItIsCheckedAgain() = runTest {
+        val clip = "https://cdn.example/clip.mp4"
+        val h = harness()
+        h.server.fixed[clip] = Verdict.Failed
+        h.detector.fromRequest(clip, page, mediaLoad = true)
+        runCurrent()
+        assertEquals(listOf(clip), h.urls)
+        h.server.fixed.remove(clip)
+        h.detector.retryFailed()
+        runCurrent()
+        assertEquals(listOf(clip), h.urls)
+        h.server.answer(clip, file(80 * mb))
+        runCurrent()
+        assertEquals(listOf(clip), h.urls)
+        assertTrue(h.reported.none { it.isEmpty() })
+        finish(h)
+    }
+
+    /** The page changes its address as an advert starts: the video under it is back as soon as it plays. */
+    @Test
+    fun theVideoComesBackAfterAnAdvert() = runTest {
+        val advert = "https://ads.example/advert.mp4"
+        val piece = "https://cdn.example/v/720/7.ts"
+        val h = harness()
+        h.server.fixed[master] = stream(high, low, piece)
+        h.server.fixed[advert] = file(5 * mb)
+        h.detector.fromRequest(master, page)
+        advanceTimeBy(1_000)
+        h.detector.moved()
+        advanceTimeBy(1_000)
+        h.detector.fromScan(VideoSources.PageScan(null, listOf(advert), videoCount = 1), page)
+        h.detector.fromRequest(advert, page, mediaLoad = true)
+        advanceTimeBy(1_000)
+        h.detector.fromScan(VideoSources.PageScan(null, listOf(advert), videoCount = 1), page)
+        h.detector.fromRequest(piece, page)
+        runCurrent()
+        assertTrue(master in h.urls)
+        assertEquals(master, h.detector.activity().active)
+        finish(h)
+    }
 }
