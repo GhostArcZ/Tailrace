@@ -15,7 +15,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -31,6 +34,7 @@ import java.io.File
 import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -331,6 +335,133 @@ class StreamTaskTest {
         assertEquals(3, hls.requests.count { it == "/ts/seg1.ts" })
     }
 
+    private val threeParts = listOf("seg0.ts", "seg1.ts", "seg2.ts")
+    private val wholeVideo by lazy { concat(segs("ts", *threeParts.toTypedArray())) }
+
+    @Test
+    fun aPartThatIsNotFoundOnceIsAskedForAgain() = runBlocking {
+        hls.mount("/ts", "ts", threeParts + "media.m3u8")
+        val id = newStream("/ts/media.m3u8")
+        hls.fail("/ts/seg1.ts", 404)
+        hls.fail("/ts/seg2.ts", 400, times = 2)
+
+        task(id, RecordingRemuxer()).run()
+
+        assertArrayEquals(wholeVideo, files.partFile(id).readBytes())
+    }
+
+    @Test
+    fun aPageOrNothingInPlaceOfAPartIsAskedForAgain() = runBlocking {
+        hls.mount("/ts", "ts", threeParts + "media.m3u8")
+        hls.put("/ts/seg0.ts", "<!DOCTYPE html><title>Busy</title>")
+        hls.after("/ts/seg0.ts") { hls.put("/ts/seg0.ts", HlsFixtures.bytes("ts/seg0.ts")) }
+        hls.put("/ts/seg1.ts", ByteArray(0))
+        hls.after("/ts/seg1.ts") { hls.put("/ts/seg1.ts", HlsFixtures.bytes("ts/seg1.ts")) }
+        val id = newStream("/ts/media.m3u8")
+
+        task(id, RecordingRemuxer()).run()
+
+        assertArrayEquals(wholeVideo, files.partFile(id).readBytes())
+    }
+
+    @Test
+    fun aPartThatIsAlwaysEmptyIsTakenForWhatItIs() = runBlocking {
+        hls.mount("/ts", "ts", threeParts + "media.m3u8")
+        hls.put("/ts/seg1.ts", ByteArray(0))
+        val id = newStream("/ts/media.m3u8")
+
+        task(id, RecordingRemuxer()).run()
+
+        assertArrayEquals(concat(segs("ts", "seg0.ts", "seg2.ts")), files.partFile(id).readBytes())
+    }
+
+    @Test
+    fun halfAPacketAtTheEndOfAPartDoesntMoveTheNext() = runBlocking {
+        hls.mount("/ts", "ts", threeParts + "media.m3u8")
+        val first = HlsFixtures.bytes("ts/seg0.ts")
+        hls.put("/ts/seg0.ts", first + ByteArray(77) { 0x47 })
+        val id = newStream("/ts/media.m3u8")
+
+        task(id, RecordingRemuxer()).run()
+
+        assertArrayEquals(wholeVideo, files.partFile(id).readBytes())
+    }
+
+    /** Serves [served] at a time, and says [code] to the others. */
+    private fun crowded(served: Int, code: Int, parts: Int): AtomicInteger {
+        hls.put("/c/media.m3u8", "#EXTM3U\n" + (0 until parts).joinToString("") { "#EXTINF:2,\ns$it.ts\n" } + "#EXT-X-ENDLIST\n")
+        repeat(parts) { hls.put("/c/s$it.ts", ByteArray(188) { _ -> it.toByte() }) }
+        val now = AtomicInteger()
+        val refused = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (!request.url.encodedPath.endsWith(".ts")) return hls.dispatch(request)
+                try {
+                    if (now.incrementAndGet() > served) {
+                        refused.incrementAndGet()
+                        return MockResponse.Builder().code(code).build()
+                    }
+                    Thread.sleep(30)
+                    return hls.dispatch(request)
+                } finally {
+                    now.decrementAndGet()
+                }
+            }
+        }
+        return refused
+    }
+
+    @Test
+    fun aServerThatServesOnlyAFewAtOnceGetsNoMore() = runBlocking {
+        for (code in listOf(429, 503, 403)) {
+            val refused = crowded(served = 2, code = code, parts = 60)
+            val id = newStream("/c/media.m3u8", connections = 8)
+
+            task(id, RecordingRemuxer()).run()
+
+            assertEquals("HTTP $code", 60 * 188L, files.partFile(id).length())
+            assertTrue("$refused turned away with $code", refused.get() < 45)
+        }
+    }
+
+    @Test
+    fun aPartThatCrawlsAtTheEndIsAskedForTwice() = runBlocking {
+        hls.mount("/ts", "ts", threeParts + "media.m3u8")
+        hls.slow("/ts/seg2.ts", 20_000)
+        hls.after("/ts/seg2.ts") { hls.slow("/ts/seg2.ts", 0) }
+        val id = newStream("/ts/media.m3u8")
+
+        val ms = measureTimeMillis { task(id, RecordingRemuxer()).run() }
+
+        assertTrue("$ms ms", ms < 10_000)
+        assertEquals(2, hls.requestsFor("/ts/seg2.ts").size)
+        assertArrayEquals(wholeVideo, files.partFile(id).readBytes())
+        assertEquals(wholeVideo.size.toLong(), store.get(id)!!.downloadedBytes)
+    }
+
+    @Test
+    fun aPauseKeepsThePartsThatCameInButNotWhatAClosedAppLeftUnsure() = runBlocking {
+        hls.mount("/ts", "ts", threeParts + "media.m3u8")
+        hls.slow("/ts/seg0.ts", 20_000)
+        val id = newStream("/ts/media.m3u8")
+        val dir = files.streamDir(id)
+        val job = launch(Dispatchers.IO) { task(id, RecordingRemuxer()).run() }
+        withTimeout(5_000) { while (hls.requestsFor("/ts/seg").size < 3 || dir.list().orEmpty().any { it.endsWith(".tmp") && it != "t0-0.tmp" }) delay(5) }
+        job.cancelAndJoin()
+
+        assertTrue(File(dir, "t0-1.seg").exists() && File(dir, "t0-2.seg").exists())
+        assertTrue(dir.list()!!.none { it.endsWith(".new") })
+        // As if the app had been closed before the last one was on disk.
+        File(dir, "t0-2.seg").renameTo(File(dir, "t0-2.new"))
+        hls.slow("/ts/seg0.ts", 0)
+        hls.requests.clear()
+
+        task(id, RecordingRemuxer()).run()
+
+        assertEquals(listOf("/ts/media.m3u8", "/ts/seg0.ts", "/ts/seg2.ts"), hls.requests.sorted())
+        assertArrayEquals(wholeVideo, files.partFile(id).readBytes())
+    }
+
     @Test
     fun aPartThatIsCutOffAtTheSamePlaceEveryTimeIsGivenUpOn() = runBlocking {
         // Every try starts the part over and gets no further than the last: that is not progress,
@@ -429,7 +560,7 @@ class StreamTaskTest {
     @Test
     fun aRestartBeforeEveryPartIsHereReadsThePlaylistsAgain() = runBlocking {
         hls.mount("/ts", "ts", listOf("media.m3u8", "seg0.ts", "seg1.ts", "seg2.ts"))
-        hls.fail("/ts/seg2.ts", 404)
+        hls.fail("/ts/seg2.ts", 404, times = 100)
         val id = newStream("/ts/media.m3u8")
         try {
             task(id, RecordingRemuxer()).run()

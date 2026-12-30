@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tailrace.app.engine.android.AndroidRemuxer
 import com.tailrace.app.engine.stream.GrowingFile
+import com.tailrace.app.engine.stream.PartContent
 import com.tailrace.app.engine.stream.TransportTail
 import com.tailrace.app.engine.stream.mux
 import com.tailrace.app.engine.stream.muxFiles
@@ -475,6 +476,20 @@ class RemuxerTest {
         AndroidRemuxer().mux(listOf(listOf(joinEnded("last-a.ts", *first), joinEnded("last-b.ts", *shifted))), out)
         assertEquals("pictures", 180, pictures(out).size)
         assertPlayable(out, seconds = 12.0)
+    }
+
+    /** Android's reader takes a packet that isn't where it should be for the end: only whole ones are joined. */
+    @Test
+    fun whatFollowsADamagedPartIsKept() {
+        val part = join("damaged-part.ts", "ts/seg1.ts").also { it.appendBytes(ByteArray(77) { 1 }) }
+        val (start, rest) = join("damaged-start.ts", "ts/seg0.ts") to join("damaged-rest.ts", "ts/seg2.ts")
+        val wanted = PartContent.packets(part).let { part.readBytes().copyOfRange(it.first.toInt(), it.last.toInt() + 1) }
+        val whole = File(dir, "damaged.ts").also { it.writeBytes(start.readBytes() + wanted + rest.readBytes()) }
+        whole.appendBytes(TransportTail.of(whole.readBytes(), whole.readBytes())!!)
+        val out = File(dir, "damaged.mp4")
+        AndroidRemuxer().muxFiles(listOf(whole), out)
+        assertEquals("pictures", 90, pictures(out).size)
+        assertPlayable(out)
     }
 
     @Test

@@ -107,7 +107,7 @@ internal class TrackJoiner(
         next = savedNext.toInt()
         kept = savedLength
         // Joined before the app stopped, and not deleted yet.
-        for (j in first until next) partFile(dir, k, j).delete()
+        for (j in first until next) deletePart(j)
     }
 
     private fun startOver() {
@@ -127,19 +127,19 @@ internal class TrackJoiner(
         try {
             while (next < end) {
                 currentCoroutineContext().ensureActive()
-                val part = partFile(dir, k, next)
+                val part = arrived(dir, k, next)
                 val run = runsBefore(next)
                 // A run's first part comes after the init part, which every run starts with.
                 val runStart = track.hasInit && next == starts[run]
-                if (!part.exists() || runStart && !partFile(dir, k, 0).exists()) break
+                val init = if (runStart) arrived(dir, k, 0) else null
+                if (part == null || runStart && init == null) break
                 val channel = out ?: RandomAccessFile(tmpOf(run), "rw").channel.also {
                     it.truncate(kept)
                     it.position(kept)
                     out = it
                 }
-                if (runStart) written += append(partFile(dir, k, 0), channel)
-                // Bare sound: the tag each part starts with would end the sound for whoever reads it (see [PackedAudio]).
-                written += append(part, channel, skip = if (track.hasInit || next == starts[run]) 0 else tagLength(part))
+                if (init != null) written += append(init, channel)
+                written += append(part, channel, wanted(part, startsRun = next == starts[run]))
                 appended += next
                 next++
                 if (next == starts[run + 1]) {
@@ -152,7 +152,7 @@ internal class TrackJoiner(
                     kept = 0L
                     written = 0L
                     if (!tmpOf(run).renameTo(joined.files[run])) throw IOException("Couldn't rename ${tmpOf(run).name}")
-                    appended.forEach { partFile(dir, k, it).delete() }
+                    appended.forEach(::deletePart)
                     appended.clear()
                 }
             }
@@ -161,7 +161,7 @@ internal class TrackJoiner(
                     channel.force(false)
                     save(next, written)
                     kept = written
-                    appended.forEach { partFile(dir, k, it).delete() }
+                    appended.forEach(::deletePart)
                 }
             }
         } catch (e: IOException) {
@@ -171,7 +171,7 @@ internal class TrackJoiner(
         }
         if (next == end) {
             if (!joined.done.createNewFile() && !joined.done.exists()) throw IOException("Couldn't mark ${joined.done.name}")
-            if (track.hasInit) partFile(dir, k, 0).delete()
+            if (track.hasInit) deletePart(0)
             record.delete()
         }
         report()
@@ -210,16 +210,34 @@ internal class TrackJoiner(
         PackedAudio.tagLength(head)
     }
 
-    /** Appends [part] but for its first [skip] bytes. Returns how much that was. */
-    private fun append(part: File, out: FileChannel, skip: Long = 0): Long = FileInputStream(part).channel.use { source ->
-        val size = source.size()
-        var copied = minOf(skip, size)
-        while (copied < size) {
-            val n = source.transferTo(copied, size - copied, out)
-            if (n <= 0) throw IOException("Couldn't copy ${part.name}")
-            copied += n
+    /** Which bytes of [part] are joined. */
+    private fun wanted(part: File, startsRun: Boolean): LongRange {
+        if (track.container == StreamContainer.TRANSPORT_STREAM && !track.hasInit) {
+            val packets = PartContent.packets(part)
+            if (startsRun || packets.first > 0) return packets
+            // Bare sound: the tag each part starts with would end the sound for whoever reads it (see [PackedAudio]).
+            val tag = tagLength(part)
+            return if (tag > 0) tag until part.length() else packets
         }
-        size - minOf(skip, size)
+        return 0 until part.length()
+    }
+
+    /** Appends the [wanted] bytes of [part]. Returns how much that was. */
+    private fun append(part: File, out: FileChannel, wanted: LongRange = 0 until part.length()): Long = FileInputStream(part).channel.use { source ->
+        val from = wanted.first
+        val end = wanted.last + 1
+        var at = from
+        while (at < end) {
+            val n = source.transferTo(at, end - at, out)
+            if (n <= 0) throw IOException("Couldn't copy ${part.name}")
+            at += n
+        }
+        maxOf(0, end - from)
+    }
+
+    private fun deletePart(index: Int) {
+        partFile(dir, k, index).delete()
+        freshFile(dir, k, index).delete()
     }
 
     private fun save(nextPart: Int, length: Long) {
@@ -242,6 +260,29 @@ internal class TrackJoiner(
 
 /** Where part [index] of [track] is kept until it is joined. */
 internal fun partFile(dir: File, track: Int, index: Int) = File(dir, "t$track-$index.seg")
+
+/**
+ * ...and where it is until it is known to be on disk. A phone that loses its power can leave such a
+ * file with its name and its size but not its bytes, so a start doesn't trust one: see [deleteFresh].
+ */
+internal fun freshFile(dir: File, track: Int, index: Int) = File(dir, "t$track-$index.new")
+
+/** Part [index] of [track], under either name; null while it isn't here. */
+internal fun arrived(dir: File, track: Int, index: Int): File? =
+    partFile(dir, track, index).takeIf { it.exists() } ?: freshFile(dir, track, index).takeIf { it.exists() }
+
+/** Makes sure that a part that came in is on disk, if it hasn't been joined yet. */
+internal fun keepFresh(dir: File, track: Int, index: Int) {
+    val fresh = freshFile(dir, track, index)
+    if (!fresh.exists()) return
+    FileChannel.open(fresh.toPath(), StandardOpenOption.READ).use { it.force(true) }
+    if (!fresh.renameTo(partFile(dir, track, index))) throw IOException("Couldn't rename ${fresh.name}")
+}
+
+/** The parts an app that was closed hadn't made sure of: a second's worth, fetched again. */
+internal fun deleteFresh(dir: File) {
+    dir.listFiles { _, name -> name.endsWith(".new") }?.forEach { it.delete() }
+}
 
 /**
  * Puts the renames and deletes in [dir] on disk. Not every file system lets a folder be opened

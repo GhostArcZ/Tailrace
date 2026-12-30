@@ -1,12 +1,14 @@
 package com.tailrace.app.engine.stream
 
 import com.tailrace.app.data.db.DownloadEntity
+import com.tailrace.app.domain.model.DownloadError
 import com.tailrace.app.domain.model.DownloadKind
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.FileCategory
 import com.tailrace.app.engine.FakeDownloadStore
 import com.tailrace.app.engine.RetryPolicy
 import com.tailrace.app.engine.TempPartFiles
+import com.tailrace.app.engine.TransferException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -85,9 +87,55 @@ class LiveMuxTest {
         assertEquals(1, remux.started.get())
         assertTrue("nothing left to combine", remux.whole.calls.isEmpty())
         val dir = files.streamDir(id)
-        assertArrayEquals(video, File(dir, StreamTask.MUXED_FILE).readBytes())
-        assertFalse(File(dir, "t0-g0.join").exists())
-        assertFalse(File(dir, StreamTask.LIVE_FILE).exists())
+        assertFalse("written where it is to be, not copied there", File(dir, StreamTask.MUXED_FILE).exists())
+        assertTrue("the joined track stays until the download is done", File(dir, "t0-g0.join").exists())
+    }
+
+    @Test
+    fun `a video combined during the download isn't combined again when saving it failed`() = runBlocking {
+        val id = newStream()
+        val remux = GrowingRemuxer()
+        task(id, remux).run()
+        hls.requests.clear()
+
+        val again = task(id, remux).run()
+
+        assertEquals(1, remux.started.get())
+        assertTrue(remux.whole.calls.isEmpty())
+        assertTrue("no network needed: ${hls.requests}", hls.requests.isEmpty())
+        assertArrayEquals(video, files.partFile(id).readBytes())
+        assertEquals(video.size.toLong(), again.totalBytes)
+    }
+
+    @Test
+    fun `a video lost from its place after it was combined is combined again from the joined tracks`() = runBlocking {
+        val id = newStream()
+        task(id, GrowingRemuxer()).run()
+        files.partFile(id).writeBytes(ByteArray(10))
+        val remux = GrowingRemuxer()
+
+        task(id, remux).run()
+
+        assertArrayEquals(video, remux.whole.calls.single().single())
+        assertArrayEquals(video, files.partFile(id).readBytes())
+    }
+
+    @Test
+    fun `a destination that can't be written only costs the time saved`() = runBlocking {
+        val id = newStream()
+        val remux = GrowingRemuxer()
+        var refused = 0
+        files = object : TempPartFiles(temp.newFolder()) {
+            override suspend fun prepare(download: DownloadEntity): String {
+                if (refused++ == 0) throw TransferException(DownloadError.SAVE_FAILED, retryable = false)
+                return super.prepare(download)
+            }
+        }
+
+        task(id, remux).run()
+
+        assertEquals(0, remux.started.get())
+        assertArrayEquals(video, files.partFile(id).readBytes())
     }
 
     @Test
@@ -117,7 +165,6 @@ class LiveMuxTest {
         assertEquals(1, remux.started.get())
         assertArrayEquals(video, remux.whole.calls.single().single())
         assertArrayEquals(video, files.partFile(id).readBytes())
-        assertFalse(File(files.streamDir(id), StreamTask.LIVE_FILE).exists())
     }
 
     @Test
@@ -197,7 +244,7 @@ class LiveMuxTest {
         withTimeout(2_000) { job.cancelAndJoin() }
 
         val dir = files.streamDir(id)
-        assertFalse("its file is gone", File(dir, StreamTask.LIVE_FILE).exists())
+        assertEquals("its room is free again", 0L, files.partFile(id).length())
         hls.slow("/ts/seg2.ts", 0)
         val asked = hls.requestsFor("/ts/seg0.ts").size
         task(id, remux).run()

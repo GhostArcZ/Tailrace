@@ -62,6 +62,9 @@ interface PartFiles {
     /** Free space available for [folder], including clearable system cache on Android. */
     fun availableBytes(folder: File): Long = Long.MAX_VALUE
 
+    /** Free space where [part] is, which can be another volume (an SD card) than the app's. */
+    fun availableBytes(part: PartHandle): Long = Long.MAX_VALUE
+
     /** Removes the download's unfinished data: its part and its stream pieces. Never the finished file. */
     fun delete(download: DownloadEntity)
 
