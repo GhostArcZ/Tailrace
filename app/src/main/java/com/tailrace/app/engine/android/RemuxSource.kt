@@ -75,14 +75,17 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
     /** It has the picture, which the others go by. */
     var leads = false
 
+    /** How long after the picture's file of the same run this one's starts, by the clock their packets have; null when that isn't known. */
+    var behind: (Int) -> Long? = { null }
+
     /** Called before this input waits for the picture's to get to the same run. */
     var onWait: (Int) -> Unit = {}
 
     /** Muxer track to the decoder settings its file begins with, for H.264 and HEVC pictures (see [ParameterSets]). */
     val pictureHeaders = HashMap<Int, PictureHeaders>()
 
-    /** The latest sample time written, with [shift] applied. */
-    var high = Long.MIN_VALUE
+    /** Muxer track to where what was read of it ends, with [shift] applied. */
+    val ends = HashMap<Int, TrackEnd>()
 
     /**
      * Offsets added on top of [shift] to the file being read: [0] is none, and each later one
@@ -341,41 +344,43 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
     /** Moves the file just opened to follow what was written, however its own clock reads. */
     private fun rebase() {
         val clock = clock
-        if (extractor.sampleTrackIndex < 0 || high == Long.MIN_VALUE) {
+        if (extractor.sampleTrackIndex < 0 || ends.isEmpty()) {
             if (leads) clock?.set(chunk, null)
             return
         }
-        val own = high + FRAME_GAP_US - firstSampleTime()
+        val own = ownShift()
         shift = when {
             clock == null -> own
-            leads -> own.also { clock.set(chunk, it) }
+            leads -> own.also { clock.set(chunk, RunClock.Move(it, it + extractor.sampleTime)) }
             else -> {
                 if (!clock.knows(chunk)) onWait(chunk)
+                // Each file of a transport stream is read from a zero of its own: what counts is when the picture starts, and how far from that this does.
+                val beside = clock.moveOf(chunk)?.let { move -> behind(chunk)?.let { move.start + it - extractor.sampleTime } ?: move.shift }
                 // Far from where this input itself would go on: the two don't share a clock (bare sound starts at zero).
-                clock.shiftOf(chunk)?.takeIf { Math.abs(it - own) < RESET_US } ?: own
+                beside?.takeIf { Math.abs(it - own) < RESET_US } ?: own
             }
         }
     }
 
     /**
-     * When the earliest of the copied tracks starts in the file just opened. Not simply the
-     * first sample in the file: a track's first picture can come later than its sound, and
-     * every track has to start after where it left off.
+     * The smallest move that starts none of the copied tracks of the file just opened before it left
+     * off: one of them goes on without a gap. Each is looked at by itself, as a track's first picture
+     * can come later than its sound.
      */
-    private fun firstSampleTime(): Long {
-        if (muxerTracks.size <= 1) return extractor.sampleTime
-        var first = Long.MAX_VALUE
-        for (index in muxerTracks.keys) {
+    private fun ownShift(): Long {
+        val moves = muxerTracks.mapNotNull { (index, track) ->
+            val end = ends[track]?.time() ?: return@mapNotNull null
+            if (muxerTracks.size == 1) return@mapNotNull end - extractor.sampleTime
             val one = MediaExtractor()
             try {
                 files[chunk].openIn(one)
                 one.selectTrack(index)
-                if (one.sampleTrackIndex >= 0) first = minOf(first, one.sampleTime)
+                if (one.sampleTrackIndex >= 0) end - one.sampleTime else null
             } finally {
                 one.release()
             }
         }
-        return if (first == Long.MAX_VALUE) extractor.sampleTime else first
+        return moves.maxOrNull() ?: (ends.values.mapNotNull { it.time() }.max() - extractor.sampleTime)
     }
 }
 
@@ -392,7 +397,7 @@ internal data class SoundSettings(val rate: Int, val channels: Int, val config: 
 
 internal class PictureHeaders(val bytes: ByteArray, val hevc: Boolean)
 
-/** A later file follows the one before by about a video frame. */
+/** How long a picture shows when there is nothing to go by. */
 private const val FRAME_GAP_US = 40_000L
 
 /** A clock that goes back by more than this has started over (B-frames reorder by well under it, an overlapping join by half of it). */

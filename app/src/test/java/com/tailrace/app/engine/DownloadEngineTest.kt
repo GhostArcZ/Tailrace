@@ -220,7 +220,7 @@ class DownloadEngineTest {
         awaitStatus(id, DownloadStatus.COMPLETED)
 
         val done = store.get(id)!!
-        val joined = (0..2).map { com.tailrace.app.engine.stream.HlsFixtures.bytes("ts/seg$it.ts") }.reduce { a, b -> a + b }.let(com.tailrace.app.engine.stream.HlsFixtures::ended)
+        val joined = com.tailrace.app.engine.stream.HlsFixtures.saved((0..2).map { com.tailrace.app.engine.stream.HlsFixtures.bytes("ts/seg$it.ts") })
         assertArrayEquals(joined, File(done.finalPath!!).readBytes())
         assertEquals(joined.size.toLong(), done.totalBytes)
         assertTrue("went through downloading: $statuses", DownloadStatus.DOWNLOADING in statuses || DownloadStatus.CONNECTING in statuses)
@@ -520,7 +520,7 @@ class DownloadEngineTest {
         awaitStatus(id, DownloadStatus.COMPLETED)
 
         assertEquals("nothing was fetched again", asked, hls.requests.size)
-        val joined = (0..2).map { com.tailrace.app.engine.stream.HlsFixtures.bytes("ts/seg$it.ts") }.reduce { a, b -> a + b }.let(com.tailrace.app.engine.stream.HlsFixtures::ended)
+        val joined = com.tailrace.app.engine.stream.HlsFixtures.saved((0..2).map { com.tailrace.app.engine.stream.HlsFixtures.bytes("ts/seg$it.ts") })
         assertArrayEquals(joined, File(store.get(id)!!.finalPath!!).readBytes())
         awaitStreamPiecesGone(id)
     }

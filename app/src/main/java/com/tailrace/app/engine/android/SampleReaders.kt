@@ -59,7 +59,7 @@ internal class SourceReader(val source: RemuxSource, bufferBytes: Int, private v
         // How far past its start this sample reaches: several AAC frames of one packet cover their length.
         val rate = source.aacRates[track]
         val span = if (rate != null && isAdts(sample.data, size)) forEachAdtsFrame(sample.data, size, rate) { _, _, _, _ -> } else 0L
-        source.high = maxOf(source.high, time + span)
+        source.ends.getOrPut(track) { TrackEnd() }.add(time, span)
         return true
     }
 

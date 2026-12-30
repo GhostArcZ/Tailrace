@@ -32,14 +32,14 @@ class ParameterSetsTest {
     fun theSoundWaitsForThePictureToGetToTheSameRun() {
         val clock = RunClock()
         assertFalse(clock.knows(1))
-        var got: Long? = null
-        val sound = thread { got = clock.shiftOf(1) }
-        clock.set(1, 500)
+        var got: RunClock.Move? = null
+        val sound = thread { got = clock.moveOf(1) }
+        clock.set(1, RunClock.Move(500, 600))
         sound.join(5_000)
-        assertEquals(500L, got)
+        assertEquals(RunClock.Move(500, 600), got)
         assertTrue(clock.knows(1))
         assertFalse(clock.knows(2))
         clock.end()
-        assertEquals("the picture ended before it", null, clock.shiftOf(2))
+        assertEquals("the picture ended before it", null, clock.moveOf(2))
     }
 }

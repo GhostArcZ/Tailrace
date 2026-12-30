@@ -19,10 +19,14 @@ import com.tailrace.app.engine.http.BurstReader
 import com.tailrace.app.engine.http.HttpHeaders
 import com.tailrace.app.engine.http.HttpProber
 import com.tailrace.app.engine.http.streamSession
+import com.tailrace.app.engine.writeAtomically
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +48,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -57,14 +62,15 @@ import kotlin.math.max
  * any other download.
  *
  * Each finished part is a file in [PartFiles.streamDir], written under a temporary name and
- * renamed when complete, so after a pause, a crash or a restart exactly the parts that exist are
- * done. A joined track is kept until the remux succeeds, so a failure there doesn't cost the
- * download; the pieces go only once the engine has moved the download on. The playlists are read
+ * renamed when complete, and once more when it is known to be on disk (see [freshFile]), so after a
+ * pause, a crash or a restart exactly the parts that exist are done. A joined track is kept until
+ * the remux succeeds, so a failure there doesn't cost the download; the pieces go only once the
+ * engine has moved the download on. The playlists are read
  * again on every start (their links may be signed and expire); a [Layout] written on the first
  * start says how the parts make up the tracks, and a different one later means the stream
  * changed. Once every part is here it is marked complete, and a start then needs neither playlist
- * nor network. The MP4 is remuxed in the stream's folder and copied into the destination as
- * `<name>.part`.
+ * nor network. The MP4 is made in the destination as `<name>.part` during the download ([LiveMux]);
+ * when that didn't work out, it is remuxed in the stream's folder at the end and copied there.
  *
  * The size is an estimate that sharpens as parts arrive; it is exact once the MP4 is written.
  */
@@ -106,8 +112,32 @@ class StreamTask(
     /** Per track, held while one answer fills all the pieces of its file (see [sweep]). */
     private val sweeps = ConcurrentHashMap<Int, Mutex>()
 
-    /** Lets the pieces of big files through as the server has room for them. The many small files of a playlist don't need it. */
-    private val gate by lazy { ConnectionGate(download.connections.coerceIn(1, MAX_PARALLEL)) }
+    private val parallel: Int get() = download.connections.coerceIn(1, MAX_PARALLEL)
+
+    /** Lets the pieces of big files through as the server has room for them, and the many small files of a playlist. */
+    private val gate by lazy { ConnectionGate(parallel) }
+    private val partGate by lazy { PartGate(parallel) }
+
+    /** The parts being fetched now, for the workers that have nothing left to begin (see [helpOut]). */
+    private val underWay = ConcurrentHashMap<Pair<Int, Int>, Fetch>()
+
+    /** Since when a part is being fetched, by whom, and whether by two already. */
+    private class Fetch(val since: Long) {
+        val jobs = CopyOnWriteArrayList<Job>()
+        @Volatile var helped = false
+    }
+
+    /** How long the parts took that came in without help, together, and how many they were. */
+    private val partNanos = AtomicLong(0)
+    private val partsTimed = AtomicInteger(0)
+
+    /** The parts that came in and may not be on disk yet: made sure of by whoever joins them (see [settle]). */
+    private val fresh: MutableSet<Pair<Int, Int>> = ConcurrentHashMap.newKeySet()
+
+    /** Held while the download's row is changed and kept, so that an older one never replaces a newer. */
+    private val rowLock = Mutex()
+
+    private suspend fun change(edit: (DownloadEntity) -> DownloadEntity) = rowLock.withLock { download = store.update(id, edit) ?: download }
     @Volatile private var estimate: Long? = null
 
     private val live = AtomicInteger(0)
@@ -177,10 +207,15 @@ class StreamTask(
             }
         }
         joinersOf(dir, layout, joins).forEach { it.finish() }
-        // The video ends up in the destination as <name>.part (remuxed in app storage, then copied).
-        val location = files.prepare(download)
-        if (location != download.partLocation) download = store.update(id) { it.copy(partLocation = location) } ?: download
-        val (assembled, size) = files.openPart(location).use { part -> assemble(dir, layout, joins, part) to part.channel.size() }
+        // The video ends up in the destination as <name>.part.
+        val location = destination()
+        val assembled = if (isCombined(dir, location) || finishedLive(dir, joins, location)) {
+            null
+        } else {
+            combinedMark(dir).delete()
+            files.openPart(location).use { part -> assemble(dir, layout, joins, part) }
+        }
+        val size = files.openPart(location).use { it.channel.size() }
         // VP9 with Opus (and the like) was written as a WebM: it is named as one, whatever the link said.
         val renamed = assembled ?: webmName(location)
         bytes.set(size)
@@ -195,14 +230,22 @@ class StreamTask(
         } ?: download
     }
 
+    /** Where the video is written, made when there is nothing yet. Not left half-way by a pause: nobody would know of the file. */
+    private suspend fun destination(): String = withContext(NonCancellable) {
+        val location = files.prepare(download)
+        if (location != download.partLocation) change { it.copy(partLocation = location) }
+        location
+    }
+
     /** Reads the playlists and fetches every part that isn't on disk yet. Returns how the parts make up the tracks, also kept on disk. */
     private suspend fun fetchParts(storedVideo: String, dir: File): StreamLayout {
         // The addresses of the qualities can be signed and expire before the master playlist does.
         val (videoUrl, audioUrl) = loader.refreshed(download.url, storedVideo, download.streamAudioUrl, download.session())
         if (videoUrl != storedVideo || audioUrl != download.streamAudioUrl) {
-            download = store.update(id) { it.copy(streamVideoUrl = videoUrl, streamAudioUrl = audioUrl) } ?: download
+            change { it.copy(streamVideoUrl = videoUrl, streamAudioUrl = audioUrl) }
         }
         dir.mkdirs()
+        deleteFresh(dir)
         val whole = planWithRetries(videoUrl, audioUrl)
         val sizes = pieceSizes(dir, whole)
         val plan = whole.inPieces(sizes)
@@ -234,8 +277,13 @@ class StreamTask(
                 }
             }
         } finally {
-            withContext(NonCancellable) { flush() }
+            withContext(NonCancellable) {
+                // Paused: what came in last is kept too. One that can't be is fetched again.
+                runCatching { settle(dir) }
+                flush()
+            }
         }
+        settle(dir)
         currentCoroutineContext().ensureActive()
         // The video's links ran out on the way, so the subtitles', from the same playlist, will have too.
         subtitles.fetch(download, dir, linksRanOut = addresses.generation > 0)
@@ -259,7 +307,7 @@ class StreamTask(
             storedVideo to download.streamAudioUrl
         }
         if (videoUrl != storedVideo || audioUrl != download.streamAudioUrl) {
-            download = store.update(id) { it.copy(streamVideoUrl = videoUrl, streamAudioUrl = audioUrl) } ?: download
+            change { it.copy(streamVideoUrl = videoUrl, streamAudioUrl = audioUrl) }
         }
         val before = StreamLayout.of(stale.plan)
         val plan = planWithRetries(videoUrl, audioUrl).inPieces(PieceSizes.read(files.streamDir(id)).orEmpty())
@@ -411,20 +459,20 @@ class StreamTask(
             val joining = launch {
                 for (signal in arrived) {
                     joiners.forEach { it.drain() }
+                    settle(dir)
                     muxLive(dir, joiners)
                     // Each time costs a few syncs, whatever it joins: small parts that come in quickly are joined by the second.
                     withTimeoutOrNull(JOIN_PAUSE_MS) { allIn.await() }
                 }
             }
+            val onArrived: () -> Unit = { arrived.trySend(Unit) }
+            val helping = launch { helpOut(dir, onArrived) }
             coroutineScope {
-                repeat(download.connections.coerceIn(1, MAX_PARALLEL)) {
+                repeat(parallel) {
                     launch {
                         live.incrementAndGet()
                         try {
-                            for ((k, j) in queue) {
-                                fetchPart(dir, k, j) { arrived.trySend(Unit) }
-                                arrived.trySend(Unit)
-                            }
+                            for (at in queue) fetchTimed(dir, at, onArrived)
                         } finally {
                             live.decrementAndGet()
                             // Remaining workers may all be waiting on a retry now.
@@ -433,9 +481,74 @@ class StreamTask(
                     }
                 }
             }
+            helping.cancelAndJoin()
             allIn.complete(Unit)
+            arrived.trySend(Unit)
             arrived.close()
             joining.join()
+        }
+    }
+
+    /** One part of the queue: by this worker, or by another that helped and was quicker. */
+    private suspend fun fetchTimed(dir: File, at: Pair<Int, Int>, onArrived: () -> Unit) = coroutineScope {
+        val fetch = Fetch(System.nanoTime())
+        underWay[at] = fetch
+        val work = launch(start = CoroutineStart.LAZY) { fetchPart(dir, at.first, at.second, onSwept = onArrived) }
+        fetch.jobs += work
+        try {
+            work.join()
+        } finally {
+            underWay.remove(at)
+        }
+        if (!work.isCancelled && !fetch.helped) {
+            partNanos.addAndGet(System.nanoTime() - fetch.since)
+            partsTimed.incrementAndGet()
+        }
+        onArrived()
+    }
+
+    /**
+     * One connection can crawl while the others are quick, and at the end everything waits for it.
+     * Once there is nothing left to begin, a part that takes far longer than they usually do is asked
+     * for a second time beside it, and whichever is here first is kept. Not under a speed limit,
+     * which makes everything slow.
+     */
+    private suspend fun helpOut(dir: File, onArrived: () -> Unit) = coroutineScope {
+        while (true) {
+            delay(HELP_CHECK_MS)
+            if (limiter?.limited == true || partsTimed.get() == 0) continue
+            val usual = partNanos.get() / partsTimed.get()
+            val late = System.nanoTime() - maxOf(HELP_AFTER_NANOS, usual * HELP_AFTER_TIMES)
+            underWay.entries.filter { (at, fetch) -> !fetch.helped && fetch.since < late && sweeps[at.first]?.isLocked != true }
+                .sortedBy { it.value.since }
+                .take((parallel - live.get()).coerceAtLeast(0))
+                .forEach { (at, fetch) ->
+                    fetch.helped = true
+                    fetch.jobs += launch {
+                        live.incrementAndGet()
+                        try {
+                            fetchPart(dir, at.first, at.second, helps = true, onSwept = onArrived)
+                        } catch (e: TransferException) {
+                            // The one it helps goes on.
+                        } catch (e: IOException) {
+                            // As well.
+                        } finally {
+                            live.decrementAndGet()
+                        }
+                    }
+                }
+        }
+    }
+
+    /** Makes sure that what has come in is on disk. What has been joined meanwhile already is. */
+    private fun settle(dir: File) {
+        for (at in fresh.toList()) {
+            try {
+                keepFresh(dir, at.first, at.second)
+            } catch (e: IOException) {
+                throw diskErrorOf(e) ?: e
+            }
+            fresh -= at
         }
     }
 
@@ -445,12 +558,15 @@ class StreamTask(
      */
     private suspend fun muxLive(dir: File, joiners: List<TrackJoiner>) {
         val mux = liveMux
-        if (mux == null && (liveSettled || joiners.none { it.joinedBytes > 0 })) return
+        if (mux == null && (liveSettled || LiveMux.isFull || joiners.none { it.joinedBytes > 0 })) return
         if (mux != null && mux.isOver) return
         val total = estimate ?: return
-        // What is still to come, and as much of the MP4 as isn't written.
-        val needed = (total - bytes.get()).coerceAtLeast(0) + (total - File(dir, LIVE_FILE).length()).coerceAtLeast(0) + MUX_HEADROOM_BYTES
-        if (freeSpace(dir) < needed) {
+        // What is still to come, and as much of the MP4 as isn't written. That one can be on another volume.
+        val output = mux?.output
+        val written = output?.let { runCatching { it.channel.size() }.getOrNull() } ?: 0L
+        val unwritten = (total - written).coerceAtLeast(0) + MUX_HEADROOM_BYTES
+        val needed = (total - bytes.get()).coerceAtLeast(0) + unwritten
+        if (freeSpace(dir) < needed || output != null && files.availableBytes(output) < unwritten) {
             if (mux != null) {
                 mux.stop()
                 liveMux = null
@@ -459,7 +575,15 @@ class StreamTask(
             return
         }
         if (mux != null) return
-        val started = LiveMux.start(remuxer, File(dir, LIVE_FILE), joiners.map { it.names() }) ?: return
+        val location = try {
+            destination()
+        } catch (e: TransferException) {
+            // Said at the end, when there is no way around it: the parts can still come in.
+            liveSettled = true
+            return
+        }
+        combinedMark(dir).delete()
+        val started = LiveMux.start(remuxer, joiners.map { it.names() }) { files.openPart(location) } ?: return
         liveSettled = true
         liveMux = started
         joiners.forEach { it.report() }
@@ -467,12 +591,15 @@ class StreamTask(
 
     /**
      * One part, with the same silent retries as a segment of a file. When its link has expired it is
-     * tried again with a fresh one (see [refreshAddresses]). [onSwept]: other parts came in with it
-     * (see [sweep]).
+     * tried again with a fresh one (see [refreshAddresses]). [helps]: another worker is at it as well
+     * (see [helpOut]), so this one has one try. [onSwept]: other parts came in with it (see [sweep]).
      */
-    private suspend fun fetchPart(dir: File, track: Int, index: Int, onSwept: () -> Unit) {
-        val tmp = File(dir, "t$track-$index.tmp")
+    private suspend fun fetchPart(dir: File, track: Int, index: Int, helps: Boolean = false, onSwept: () -> Unit) {
+        val tmp = File(dir, if (helps) "t$track-$index.again" else "t$track-$index.tmp")
         var retries = 0
+        // How often this part was turned away for want of room, and how often a final answer was asked for again.
+        var turnedAway = 0
+        var doubts = 0
         var waiting = false
         // The most any try at this part received. A part starts over at its first byte each time,
         // so only a try that gets further than every one before it is progress.
@@ -503,14 +630,15 @@ class StreamTask(
                 var counted = 0L
                 var swept = false
                 var accepted = false
-                if (piece) gate.enter()
+                var company = false
+                if (piece) gate.enter() else company = partGate.enter(index)
                 val failure = try {
                     val size = fetchInto(
                         part,
                         tmp,
                         onAccepted = {
                             accepted = true
-                            if (piece) gate.accepted()
+                            if (piece) gate.accepted() else partGate.accepted()
                         },
                         onWholeFile = { source ->
                             if (sweeping.tryLock()) {
@@ -530,7 +658,14 @@ class StreamTask(
                     }
                     // Null: this part came with the whole file, or will with another worker's.
                     if (size == null) continue
-                    if (!keep(dir, track, index, part, tmp, size)) bytes.addAndGet(-counted)
+                    checkContent(part, tmp, size, doubts)
+                    if (keep(dir, track, index, part, tmp, size)) {
+                        // The other one at it isn't needed any more.
+                        val own = currentCoroutineContext()[Job]
+                        underWay[track to index]?.jobs?.forEach { if (it !== own) it.cancel() }
+                    } else {
+                        bytes.addAndGet(-counted)
+                    }
                     return
                 } catch (e: CancellationException) {
                     bytes.addAndGet(-counted)
@@ -549,8 +684,9 @@ class StreamTask(
                     currentCoroutineContext().ensureActive()
                     TransferException(DownloadError.CONNECTION_LOST, retryable = true, message = causeOf(e), cause = e)
                 } finally {
-                    if (piece) gate.leave(accepted)
+                    if (piece) gate.leave(accepted) else partGate.leave(accepted)
                 }
+                if (helps) return
                 if (swept) retries = 0
                 // Further than before means this problem is over and the next gets its own tries. A
                 // server that cuts the part off at the same place every time gets no further: the
@@ -559,16 +695,30 @@ class StreamTask(
                     furthest = counted
                     retries = 0
                 }
+                // A server known to have little room says so in many ways: it is asked again first.
+                val crowded = !piece && partGate.isLimited && turnedAway < FIRST_TURNS
                 // Refused with a link just read as well: it isn't the link's age, and asking on won't help.
-                val expired = failure.error == DownloadError.LINK_EXPIRED && refreshes < MAX_REFRESHES
+                val expired = failure.error == DownloadError.LINK_EXPIRED && refreshes < MAX_REFRESHES && !crowded
                 // Turned away while other pieces are being served, and not for the link's age: the
                 // server has no more room. It waits for a slot instead of using up its tries.
-                val noRoom = piece && !accepted && !expired && (failure.retryable || failure.error == DownloadError.LINK_EXPIRED)
-                if (noRoom && gate.serverRefused()) {
+                val refused = !accepted && !expired
+                if (piece && refused && (failure.retryable || failure.error == DownloadError.LINK_EXPIRED) && gate.serverRefused()) {
                     waitBeforeRetry(NO_ROOM_PAUSE_MS, since)
                     continue
                 }
-                if (!expired && !retry.shouldRetry(retries, failure)) throw failure
+                // Only an answer says so for a small part, not a connection that broke, and not without
+                // end: one that is refused however few are asked for is refused for itself.
+                val mayBeRoom = failure.busy || failure.error == DownloadError.LINK_EXPIRED
+                if (company && refused && mayBeRoom && turnedAway < MAX_TURNED_AWAY && partGate.refused()) {
+                    turnedAway++
+                    waitBeforeRetry(failure.retryAfterMs?.let { retry.delayMs(0, failure) } ?: NO_ROOM_PAUSE_MS, since)
+                    continue
+                }
+                // One of many servers behind an address may not have the part yet, or have it damaged:
+                // a whole video isn't given up for one such answer.
+                val doubtful = !failure.retryable && (failure.error == DownloadError.NOT_FOUND || failure.error == DownloadError.UNKNOWN) &&
+                    doubts < minOf(MAX_DOUBTS, retry.maxRetries)
+                if (!expired && !doubtful && !retry.shouldRetry(retries, failure)) throw failure
                 if (!waiting) {
                     waiting = true
                     if (retrying.incrementAndGet() >= live.get()) onConnecting()
@@ -576,6 +726,10 @@ class StreamTask(
                 if (expired) {
                     refreshes++
                     refreshAddresses(current)
+                    continue
+                }
+                if (doubtful) {
+                    waitBeforeRetry(retry.delayMs(doubts++), since)
                     continue
                 }
                 waitBeforeRetry(retry.delayMs(retries, failure), since)
@@ -587,14 +741,26 @@ class StreamTask(
         }
     }
 
+    /**
+     * Throws when [tmp] is no part of a video, though the server said it was: joined, it could end the
+     * video there. Nothing at all is taken for an answer once it was given a few times ([doubts]).
+     */
+    private fun checkContent(part: StreamPart, tmp: File, size: Long, doubts: Int) {
+        if (size == 0L && part.length == null && doubts < minOf(MAX_DOUBTS, retry.maxRetries)) {
+            throw TransferException(DownloadError.UNKNOWN, retryable = false, message = "The server sent an empty part")
+        }
+        if (PartContent.isWebPage(tmp)) throw TransferException(DownloadError.SERVER_ERROR, retryable = true, message = "The server sent a page instead of a part")
+    }
+
     /** Puts a fetched part in its place. False when it got there another way meanwhile: [tmp] isn't needed. */
     private fun keep(dir: File, track: Int, index: Int, part: StreamPart, tmp: File, size: Long): Boolean {
         val at = track to index
         if (!have.add(at)) return false
-        if (!tmp.renameTo(partFile(dir, track, index))) {
+        if (!tmp.renameTo(freshFile(dir, track, index))) {
             have.remove(at)
             throw IOException("Couldn't rename ${tmp.name}")
         }
+        fresh += at
         if (track !in sizedTracks) {
             finishedBytes.addAndGet(size)
             finishedMillis.addAndGet((part.durationSec * 1000).toLong())
@@ -720,8 +886,6 @@ class StreamTask(
                         onBytes(rest.size.toLong())
                     }
                 }
-                out.flush()
-                out.fd.sync()
             } catch (e: IOException) {
                 throw diskErrorOf(e) ?: e
             }
@@ -733,8 +897,8 @@ class StreamTask(
         layout.tracks.mapIndexed { k, track -> TrackJoiner(dir, k, track, joins[k]) { liveMux } }
 
     /**
-     * Writes [part] from the joined tracks. They are remuxed into [MUXED_FILE] in the stream's folder
-     * first and that is copied into [part] in one go: the muxer writes a little at a time, and into
+     * Writes [part] from the joined tracks, when that wasn't done during the download
+     * ([finishedLive]). They are remuxed into [MUXED_FILE] in the stream's folder first and that is copied into [part] in one go: the muxer writes a little at a time, and into
      * the shared folders every write goes through the system's storage layer, while app storage
      * takes them directly (7–14% faster on the emulator, the copy included). Once the MP4
      * is complete (synced, renamed, the folder synced) the joined tracks go: joined tracks and MP4,
@@ -752,11 +916,6 @@ class StreamTask(
         if (!muxed.exists()) {
             val joined = joins.flatMap { it.files }
             if (joined.any { !it.exists() }) throw lostJoined(dir, joins)
-            if (finishedLive(dir, joined)) {
-                keepMuxed(dir, File(dir, LIVE_FILE), joins)
-                copyInto(part, listOf(muxed))
-                return null
-            }
             if (freeSpace(dir) < joined.sumOf { it.length() } + MUX_HEADROOM_BYTES) return muxStraight(layout, joins, part)
             val tmp = File(dir, "$MUXED_FILE.tmp")
             try {
@@ -790,16 +949,27 @@ class StreamTask(
         joins.forEach { track -> track.files.forEach { it.delete() } }
     }
 
-    /** Waits for the MP4 that was made during the download; false when there is none to use. */
-    private suspend fun finishedLive(dir: File, joined: List<File>): Boolean {
+    /**
+     * Waits for the MP4 that was made at [location] during the download; false when there is none to
+     * use. The joined tracks stay until the download is done.
+     */
+    private suspend fun finishedLive(dir: File, joins: List<JoinedTrack>, location: String): Boolean {
         val mux = liveMux ?: return false
         if (!mux.await()) return false
         // Repackaging changes a stream's size by a few percent. Far less means that the system
         // stopped reading early without a word: the usual way says why, or gets it right.
-        val made = File(dir, LIVE_FILE)
-        if (made.length() >= joined.sumOf { it.length() } / 2) return true
-        made.delete()
-        return false
+        val size = files.partSize(location) ?: return false
+        if (size < joins.sumOf { track -> track.files.sumOf { it.length() } } / 2) return false
+        combinedMark(dir).writeAtomically("$size $location".toByteArray())
+        return true
+    }
+
+    /** Says that the MP4 at a place is complete, and how big it is: a save that fails is done again without combining again. */
+    private fun combinedMark(dir: File) = File(dir, COMBINED_FILE)
+
+    private fun isCombined(dir: File, location: String): Boolean {
+        val size = files.partSize(location) ?: return false
+        return size > 0 && runCatching { combinedMark(dir).readText() }.getOrNull() == "$size $location"
     }
 
     /** The MP4 written straight into [part]: when app storage has no room for it beside the joined tracks. */
@@ -894,7 +1064,10 @@ class StreamTask(
         /** The remuxed video in a stream's folder, until the download is done (see [assemble]). */
         const val MUXED_FILE = "combined.out"
 
-        /** The MP4 while it is made during the download. */
+        /** Its size and place, once it was made in the destination during the download. */
+        const val COMBINED_FILE = "combined.at"
+
+        /** The MP4 while 0.9.4 and before made it during the download. */
         const val LIVE_FILE = "combined.live"
 
         /** Room to spare in app storage beyond the joined tracks' size before the MP4 is made there. */
@@ -913,6 +1086,18 @@ class StreamTask(
 
         /** Before a piece the server had no room for asks again. */
         private const val NO_ROOM_PAUSE_MS = 250L
+
+        /** How often a part waits for room, and how often before its link is suspected, when others had to wait too. */
+        private const val MAX_TURNED_AWAY = 10
+        private const val FIRST_TURNS = 3
+
+        /** How often an answer that would end the download ("not found") is asked for again. */
+        private const val MAX_DOUBTS = 3
+
+        /** A part is asked for a second time when it takes this long, and this many times as long as they usually do. */
+        private const val HELP_CHECK_MS = 250L
+        private const val HELP_AFTER_NANOS = 2_000_000_000L
+        private const val HELP_AFTER_TIMES = 3
         private val EBML_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
 
         /** Every part of the stream kept in [dir] is on disk: what is left (joining, remuxing) needs no network. */

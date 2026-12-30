@@ -216,9 +216,7 @@ class AndroidPartFiles @Inject constructor(
         } catch (e: IOException) {
             // Some filesystems can't preallocate; fall back to the free space of the volume the
             // part is on (an SD card is not the one app storage is on).
-            val allocatable = runCatching { Os.fstatvfs(part.fd).let { it.f_bavail * it.f_frsize } }
-                .getOrDefault(Long.MAX_VALUE)
-            if (allocatable < needed) {
+            if (availableBytes(part) < needed) {
                 throw TransferException(DownloadError.STORAGE_FULL, retryable = false, cause = e)
             }
         }
@@ -231,6 +229,9 @@ class AndroidPartFiles @Inject constructor(
             .recoverCatching { Os.statvfs(target.path).let { it.f_bavail * it.f_frsize } }
             .getOrDefault(Long.MAX_VALUE)
     }
+
+    override fun availableBytes(part: PartHandle): Long =
+        runCatching { Os.fstatvfs(part.fd).let { it.f_bavail * it.f_frsize } }.getOrDefault(Long.MAX_VALUE)
 
     override fun delete(download: DownloadEntity) {
         val id = download.id

@@ -231,9 +231,18 @@ result without re-encoding.
 - **Qualities** are offered only if Android's muxer can save them: H.264, H.265 and, from Android 14,
   AV1 with AAC as MP4; VP8 and VP9 with Opus or Vorbis as WebM.
 - **Expiring links.** The playlist is read again on every start, and when a part is refused midway.
+- **How many at once.** As many parts as the download's connections allow, until the server turns some
+  away while it serves others (`PartGate`): then they take turns, and one more is tried now and then. Once
+  nothing is left to begin, a part that takes far longer than the others is asked for a second time beside
+  it, and the first to arrive is kept.
+- **Bad answers.** "Not found", an empty part or a web page in place of a part is asked for a few times more
+  before it is believed. Android's extractor ends at the first packet of a transport stream that isn't where
+  it should be, so only whole packets are joined (`PartContent`).
 - **Joining goes on during the download.** A part is deleted only after the bytes it was joined into are
-  flushed and recorded. `LiveMux` also makes the MP4 as the parts come in. That is only a head start: a
-  pause or any doubt throws it away, and the joined tracks are combined at the end.
+  flushed and recorded. Parts are flushed together once a second, not each by the connection that fetched
+  it; until then they have a name (`.new`) that the next start doesn't trust. `LiveMux` also makes the MP4
+  as the parts come in, in its destination. That is only a head start: a pause or any doubt empties it, and
+  the joined tracks, kept until the download is done, are combined at the end.
 - **Remuxing** (`AndroidRemuxer`) uses `MediaExtractor` and `MediaMuxer`. It handles packed AAC frames,
   clocks that start over between parts, and streams whose sound is in a file of its own. A transport
   stream that can't be repackaged is saved as `.ts`. If the extractor silently reads only a small part of
@@ -241,15 +250,24 @@ result without re-encoding.
 - **Breaks.** After an advertisement the clock starts over, and the picture may have other parameter sets.
   Runs that belong together share a `RunClock`, so sound and picture are moved by the same amount. The
   MP4 has one set of sound settings, so it gets those most of the stream has: the show's, not an advert's.
-- **The last picture.** Android's extractor drops the last picture of a transport stream, because only the
-  next one tells it where that ends. `TransportTail` puts an empty start of a picture behind each run.
+- **Nothing lost at the joins.** The MP4 has every picture and every frame of sound the parts have. Android's
+  extractor needs help for that. It takes a jump in the numbers of a transport stream's packets for lost data
+  and drops the picture and the sound it is reading, and many servers number each part from 0: so the packets
+  are numbered on from part to part, except inside a part or where something really is cut short
+  (`PacketNumbers`). A packet that is sent twice counts once. The extractor also drops the last picture and
+  sound of a file, because only the next tells it where they end: so an empty start of each is put behind
+  every run (`TransportTail`). And it moves whatever is earlier than the first time it sees, often the first
+  sound, onto that time: so every run begins with an empty piece of sound that is earlier than all
+  (`TransportHead`). Android's MP4 writer ends a picture that starts after the sound too soon, so the last one
+  is given that time back (`PictureEnd`). After a break the stream goes on where its last picture or sound is
+  over (`TrackEnd`). Only sound that overlaps the sound before it is left out.
 - **Subtitles** are saved as one WebVTT file, with each piece's lines at the time the piece plays.
 - **Bare sound** (`PackedAudio`). HLS may send AAC or MP3 without a container, each part behind an ID3 tag
-  with its start time. Those tags would end the sound early, so only the first is kept; it lines the
-  sound up with the picture.
-- **Where.** Parts and the finished video are kept in app storage and then copied to the destination,
-  which is faster than muxing straight into shared storage. If there is no room for that, the video is
-  written straight to its destination.
+  with its start time. Those tags would end the sound early, so only the first is kept; it lines the sound up
+  with the picture. Sound in a transport stream of its own is lined up by the times in its packets.
+- **Where.** Parts and joined tracks are kept in app storage. The video made during the download is written
+  straight to its destination. One combined at the end is made in app storage and then copied, which is
+  faster than muxing at full speed into shared storage, unless there is no room for that.
 
 ## Torrents
 

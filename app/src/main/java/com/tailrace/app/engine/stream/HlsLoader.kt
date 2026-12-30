@@ -328,16 +328,21 @@ class HlsLoader(private val client: OkHttpClient) {
      * can't be read, can't be saved, or [expectedParts] says it changed since the download began.
      */
     suspend fun plan(videoUrl: String, audioUrl: String?, session: BrowserSession?): StreamPlan {
-        val video = mediaPlaylist(videoUrl, session)
-        val tracks = mutableListOf<StreamTrack>()
         if (audioUrl == null) {
-            tracks += StreamTrack(TrackKind.MUXED, video.container, video.init, video.parts)
-        } else {
-            val audio = mediaPlaylist(audioUrl, session)
-            tracks += StreamTrack(TrackKind.VIDEO, video.container, video.init, video.parts)
-            tracks += StreamTrack(TrackKind.AUDIO, audio.container, audio.init, audio.parts)
+            val video = mediaPlaylist(videoUrl, session)
+            return StreamPlan(listOf(StreamTrack(TrackKind.MUXED, video.container, video.init, video.parts)))
         }
-        return StreamPlan(tracks)
+        return coroutineScope {
+            val sound = async { mediaPlaylist(audioUrl, session) }
+            val video = mediaPlaylist(videoUrl, session)
+            val audio = sound.await()
+            StreamPlan(
+                listOf(
+                    StreamTrack(TrackKind.VIDEO, video.container, video.init, video.parts),
+                    StreamTrack(TrackKind.AUDIO, audio.container, audio.init, audio.parts),
+                ),
+            )
+        }
     }
 
     private suspend fun mediaPlaylist(url: String, session: BrowserSession?): HlsPlaylist.Media {
