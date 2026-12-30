@@ -1,6 +1,7 @@
 package com.tailrace.app.ui.browser
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ScrollState
@@ -89,7 +90,7 @@ private fun TextFieldState.showFromStart(address: String) = edit {
 }
 
 /**
- * The bar: the address box, then the open tabs, a new private tab and the menu; on the start screen
+ * The bar: the address box, then the open tabs, private browsing and the menu; on the start screen
  * too, so everything is where it is on a page. While something is typed the box has the whole width.
  * A wide window has Back and Forward before the box.
  */
@@ -108,6 +109,7 @@ internal fun BrowserBar(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var siteSettings by remember(state.tabId) { mutableStateOf(false) }
+    var leavingPrivate by rememberSaveable(state.tabId) { mutableStateOf(false) }
     val site = remember(state.url) { state.url?.toHttpUrlOrNull()?.host }
     if (siteSettings && site != null) {
         SiteSettingsDialog(
@@ -123,6 +125,16 @@ internal fun BrowserBar(
                 actions.onClearSiteData()
             },
             onDismiss = { siteSettings = false },
+        )
+    }
+    if (leavingPrivate && state.private) {
+        PrivateOffDialog(
+            tabs = state.privateCount,
+            onConfirm = {
+                leavingPrivate = false
+                actions.onClosePrivateTabs()
+            },
+            onDismiss = { leavingPrivate = false },
         )
     }
     val wide = currentWindowLayout().useRail
@@ -141,7 +153,7 @@ internal fun BrowserBar(
             AddressBox(state, text, focused, onFocusChange, actions, onSite = { siteSettings = true }, modifier = Modifier.weight(1f))
             if (!alone) {
                 TabsButton(state.tabCount, actions.onShowTabs)
-                PrivateButton(active = state.private, onClick = actions.onNewPrivateTab)
+                PrivateButton(active = state.private, onClick = { if (state.private) leavingPrivate = true else actions.onNewPrivateTab() })
                 Box {
                     BarButton(R.drawable.ic_more_vert, stringResource(R.string.action_more), onClick = { menuOpen = true })
                     DropdownMenu(
@@ -365,7 +377,7 @@ private fun BarButton(@DrawableRes icon: Int, label: String, onClick: () -> Unit
     }
 }
 
-/** Opens a new private tab, from anywhere in the Browser; filled while a private tab is shown ([active]). */
+/** Opens a new private tab; while one is shown ([active]) it is filled, and turns private browsing off. */
 @Composable
 internal fun PrivateButton(active: Boolean, onClick: () -> Unit) {
     val here = stringResource(R.string.browser_private_title)
@@ -374,7 +386,7 @@ internal fun PrivateButton(active: Boolean, onClick: () -> Unit) {
         modifier = Modifier.semantics { if (active) stateDescription = here },
         colors = if (active) IconButtonDefaults.filledTonalIconButtonColors() else IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
     ) {
-        Icon(painterResource(R.drawable.ic_private), contentDescription = stringResource(R.string.browser_new_private_tab))
+        Icon(painterResource(R.drawable.ic_private), contentDescription = stringResource(if (active) R.string.browser_private_turn_off else R.string.browser_new_private_tab))
     }
 }
 

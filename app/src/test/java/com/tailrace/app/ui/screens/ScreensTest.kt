@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import com.tailrace.app.ui.browser.TabSwitcher
 import com.tailrace.app.ui.browser.TabInfo
 import com.tailrace.app.ui.browser.StartMenuContent
+import com.tailrace.app.ui.browser.PrivateOffDialog
+import com.tailrace.app.ui.browser.PrivateTheme
 import com.tailrace.app.ui.browser.SiteSettingsDialog
 import com.tailrace.app.ui.browser.PageFailure
 import com.tailrace.app.ui.browser.Connection
@@ -192,6 +194,7 @@ class ScreensTest(private val language: String, private val fontScale: Float) {
         "browserinsecure" to { BrowserScreen(openPage.copy(url = "http://a-very-long-name-before-it.mirror.example.org/iso", loading = true, failure = PageFailure.NO_ANSWER), BrowserActions()) { PageStandIn(it) } },
         "browserprivate" to { BrowserScreen(openPage.copy(private = true), BrowserActions()) { PageStandIn(it) } },
         "browserprivatestart" to { BrowserScreen(BrowserUiState(tabId = 7, tabCount = 3, private = true), BrowserActions()) { Box(it) } },
+        "browserprivateoff" to { PrivateTheme(true) { PrivateOffDialog(tabs = 3, onConfirm = {}, onDismiss = {}) } },
         "browserhistory" to {
             val days = listOf(0L to "Example files", 0L to "Mirror downloads", 1L to "Weather on the ridge", 40L to "Ridge walks in autumn")
             val history = days.mapIndexed { i, (ago, title) -> HistoryEntry("https://site$i.example.com/", title, "site$i.example.com", now.minus(java.time.Duration.ofDays(ago))) }

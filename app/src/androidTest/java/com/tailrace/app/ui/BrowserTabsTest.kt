@@ -366,6 +366,26 @@ class BrowserTabsTest {
     }
 
     @Test
+    fun turningPrivateBrowsingOffGoesBackToThePageBefore() {
+        val vm = newModel()
+        assumeTrue("needs a WebView with profiles", vm.privateTabs)
+        compose.runOnUiThread {
+            val page = vm.openTab("https://a.example/", select = true)
+            vm.openTab("https://b.example/", select = false)
+            vm.newTab(private = true)
+            vm.openTab("https://c.example/", select = true, private = true)
+            vm.closeAllTabs(onlyPrivate = true)
+            assertEquals(listOf("https://a.example/", "https://b.example/"), vm.tabs.value.map { it.url })
+            assertEquals(page.id, vm.current.value?.id)
+            // Turned on from the start screen: back there.
+            vm.showStartScreen()
+            vm.newTab(private = true)
+            vm.closeAllTabs(onlyPrivate = true)
+            assertNull(vm.current.value)
+        }
+    }
+
+    @Test
     fun privateTabsKeepNothing() {
         val saved = SavedStateHandle()
         val vm = newModel(saved)

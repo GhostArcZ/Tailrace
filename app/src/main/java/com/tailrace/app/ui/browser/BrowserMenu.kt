@@ -31,7 +31,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * The open page's menu: what is done most with the page itself as a row of buttons, then its videos,
- * then the tabs, then the rest. A new private tab has its own button beside it. [onDismiss] closes it,
+ * then the tabs, then the rest. The button for private browsing is beside it; on a private tab, where that turns it off, another one is opened here. [onDismiss] closes it,
  * before what was picked is done.
  */
 @Composable
@@ -72,6 +72,7 @@ internal fun BrowserMenuContent(
         HorizontalDivider(Modifier.padding(vertical = Spacing.xs))
     }
     MenuItem(R.drawable.ic_add, stringResource(R.string.browser_new_tab)) { pick(actions.onNewTab) }
+    if (state.private) MenuItem(R.drawable.ic_private, stringResource(R.string.browser_new_private_tab)) { pick(actions.onNewPrivateTab) }
     MenuItem(R.drawable.ic_close, stringResource(R.string.browser_close_tab)) { pick(actions.onClose) }
     if (state.canReopen) MenuItem(R.drawable.ic_refresh, stringResource(R.string.browser_reopen_tab)) { pick(actions.onReopenTab) }
     HorizontalDivider(Modifier.padding(vertical = Spacing.xs))

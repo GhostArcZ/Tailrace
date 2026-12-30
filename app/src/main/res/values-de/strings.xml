@@ -619,6 +619,13 @@
         <item quantity="one">%1$d Tab geschlossen</item>
         <item quantity="other">%1$d Tabs geschlossen</item>
     </plurals>
+    <string name="browser_private_turn_off">Privates Surfen beenden</string>
+    <string name="browser_private_off_title">Privates Surfen beenden?</string>
+    <string name="browser_private_off">Beenden</string>
+    <plurals name="browser_private_off_body">
+        <item quantity="one">%1$d privater Tab wird geschlossen, seine Cookies und Websitedaten werden gelöscht. Downloads und Lesezeichen bleiben.</item>
+        <item quantity="other">Alle %1$d privaten Tabs werden geschlossen, ihre Cookies und Websitedaten werden gelöscht. Downloads und Lesezeichen bleiben.</item>
+    </plurals>
     <plurals name="browser_private_closed">
         <item quantity="one">%1$d privater Tab geschlossen</item>
         <item quantity="other">%1$d private Tabs geschlossen</item>

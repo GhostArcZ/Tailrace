@@ -660,6 +660,14 @@
         <item quantity="many">%1$d guias fechadas</item>
         <item quantity="other">%1$d guias fechadas</item>
     </plurals>
+    <string name="browser_private_turn_off">Desativar a navegação privada</string>
+    <string name="browser_private_off_title">Desativar a navegação privada?</string>
+    <string name="browser_private_off">Desativar</string>
+    <plurals name="browser_private_off_body">
+        <item quantity="one">%1$d guia privada será fechada, e os cookies e dados de sites dela serão apagados. Os downloads e favoritos ficam.</item>
+        <item quantity="many">As %1$d guias privadas serão fechadas, e os cookies e dados de sites delas serão apagados. Os downloads e favoritos ficam.</item>
+        <item quantity="other">As %1$d guias privadas serão fechadas, e os cookies e dados de sites delas serão apagados. Os downloads e favoritos ficam.</item>
+    </plurals>
     <plurals name="browser_private_closed">
         <item quantity="one">%1$d guia privada fechada</item>
         <item quantity="many">%1$d guias privadas fechadas</item>

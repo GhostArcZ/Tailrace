@@ -659,6 +659,14 @@
         <item quantity="many">%1$d pestañas cerradas</item>
         <item quantity="other">%1$d pestañas cerradas</item>
     </plurals>
+    <string name="browser_private_turn_off">Desactivar la navegación privada</string>
+    <string name="browser_private_off_title">¿Desactivar la navegación privada?</string>
+    <string name="browser_private_off">Desactivar</string>
+    <plurals name="browser_private_off_body">
+        <item quantity="one">Se cerrará %1$d pestaña privada y se borrarán sus cookies y datos de sitios. Las descargas y los marcadores se conservan.</item>
+        <item quantity="many">Se cerrarán las %1$d pestañas privadas y se borrarán sus cookies y datos de sitios. Las descargas y los marcadores se conservan.</item>
+        <item quantity="other">Se cerrarán las %1$d pestañas privadas y se borrarán sus cookies y datos de sitios. Las descargas y los marcadores se conservan.</item>
+    </plurals>
     <plurals name="browser_private_closed">
         <item quantity="one">%1$d pestaña privada cerrada</item>
         <item quantity="many">%1$d pestañas privadas cerradas</item>

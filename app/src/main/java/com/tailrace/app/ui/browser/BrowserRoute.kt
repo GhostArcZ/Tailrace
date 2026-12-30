@@ -449,6 +449,7 @@ private fun browserUiState(
         previousTab = tabs.getOrNull(index - 1),
         nextTab = if (index >= 0) tabs.getOrNull(index + 1) else null,
         private = private,
+        privateCount = tabs.count { it.private },
         badCertificate = site != null && site.isHttps && (site.host to private) in certificateExceptions,
         canReopen = canReopen,
         searchEngine = searchEngine,

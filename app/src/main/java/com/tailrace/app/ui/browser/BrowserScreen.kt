@@ -106,8 +106,9 @@ data class BrowserUiState(
     val tabId: Long? = null,
     val previousTab: TabInfo? = null,
     val nextTab: TabInfo? = null,
-    /** The shown tab is a private one. */
+    /** The shown tab is a private one, and how many of them are open. */
     val private: Boolean = false,
+    val privateCount: Int = 0,
     /** The page is shown although its certificate is wrong: the user chose to go on. */
     val badCertificate: Boolean = false,
     /** A tab closed before can be brought back. */
@@ -193,6 +194,8 @@ data class BrowserActions(
     /** The start screen, to open something in a new tab (the page stays open in its own). */
     val onNewTab: () -> Unit = {},
     val onNewPrivateTab: () -> Unit = {},
+    /** Closes every private tab and goes back to where private browsing was turned on. */
+    val onClosePrivateTabs: () -> Unit = {},
     /** Brings back the tab closed last, and shows it. */
     val onReopenTab: () -> Unit = {},
     /** A sideways swipe on the bar has begun: the page is about to slide (a picture of it is taken first). */

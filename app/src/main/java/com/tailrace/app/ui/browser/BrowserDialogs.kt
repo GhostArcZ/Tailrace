@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -196,6 +197,19 @@ internal fun SavePageFileDialog(file: PageFile, site: String?, onSave: (String) 
             }
         },
         confirmButton = { TextButton(onClick = save) { Text(stringResource(R.string.action_save)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
+}
+
+/** Private browsing is about to be turned off: its [tabs] are closed with it, and don't come back. */
+@Composable
+internal fun PrivateOffDialog(tabs: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painterResource(R.drawable.ic_private), contentDescription = null) },
+        title = { Text(stringResource(R.string.browser_private_off_title)) },
+        text = { Text(pluralStringResource(R.plurals.browser_private_off_body, tabs, tabs)) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.browser_private_off)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

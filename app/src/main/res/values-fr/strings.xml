@@ -660,6 +660,14 @@
         <item quantity="many">%1$d onglets fermés</item>
         <item quantity="other">%1$d onglets fermés</item>
     </plurals>
+    <string name="browser_private_turn_off">Quitter la navigation privée</string>
+    <string name="browser_private_off_title">Quitter la navigation privée ?</string>
+    <string name="browser_private_off">Quitter</string>
+    <plurals name="browser_private_off_body">
+        <item quantity="one">%1$d onglet privé sera fermé, et ses cookies et données de sites effacés. Les téléchargements et favoris restent.</item>
+        <item quantity="many">Les %1$d onglets privés seront fermés, et leurs cookies et données de sites effacés. Les téléchargements et favoris restent.</item>
+        <item quantity="other">Les %1$d onglets privés seront fermés, et leurs cookies et données de sites effacés. Les téléchargements et favoris restent.</item>
+    </plurals>
     <plurals name="browser_private_closed">
         <item quantity="one">%1$d onglet privé fermé</item>
         <item quantity="many">%1$d onglets privés fermés</item>

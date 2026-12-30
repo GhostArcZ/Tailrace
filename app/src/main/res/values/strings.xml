@@ -661,6 +661,13 @@
         <item quantity="one">%1$d tab closed</item>
         <item quantity="other">%1$d tabs closed</item>
     </plurals>
+    <string name="browser_private_turn_off">Turn off private browsing</string>
+    <string name="browser_private_off_title">Turn off private browsing?</string>
+    <string name="browser_private_off">Turn off</string>
+    <plurals name="browser_private_off_body">
+        <item quantity="one">%1$d private tab will be closed, and its cookies and site data cleared. Downloads and bookmarks stay.</item>
+        <item quantity="other">All %1$d private tabs will be closed, and their cookies and site data cleared. Downloads and bookmarks stay.</item>
+    </plurals>
     <plurals name="browser_private_closed">
         <item quantity="one">%1$d private tab closed</item>
         <item quantity="other">%1$d private tabs closed</item>

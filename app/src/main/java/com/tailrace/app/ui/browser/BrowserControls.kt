@@ -316,6 +316,7 @@ internal class BrowserControls(
         onClearSiteData = ::clearSite,
         onNewTab = { leaveTab { newTab() } },
         onNewPrivateTab = { leaveTab { newPrivateTab() } },
+        onClosePrivateTabs = ::closePrivateTabs,
         onReopenTab = { leaveTab { viewModel.reopen(select = true) } },
         // The page is pictured before it slides, for its card and for coming back to it.
         onSwipeStart = { leaveTab {} },

@@ -307,11 +307,15 @@ class BrowserViewModel @Inject constructor(
         return tab
     }
 
+    /** What was shown before the private tabs were (null: the start screen), to go back to once they are closed. */
+    private var beforePrivate: Long? = null
+
     /** Shows [tab] (null: the start screen); a tab closed meanwhile is not shown. */
     fun select(tab: BrowserTab?) {
         if (tab != null && tab !in open) return
         val before = shown.value
         if (before != null && before !== tab) before.pageSnapshot = null
+        if (tab?.private == true && before?.private != true) beforePrivate = before?.id
         shown.value = tab
         publish()
     }
@@ -391,14 +395,15 @@ class BrowserViewModel @Inject constructor(
         tabOf(view)?.let(::closeTab)
     }
 
-    /** Closes every tab, or every private one. */
+    /** Closes every tab, or every private one: then what was shown before those is shown again. */
     fun closeAllTabs(onlyPrivate: Boolean = false): List<ClosedTab> {
         // All of them can come back, however many they were.
         closingAll = true
+        val privateShown = shown.value?.private == true
         val closed = open.filter { it.private || !onlyPrivate }.mapNotNull(::closeTab)
         closingAll = false
         closedTabs.keepLast(maxOf(MAX_CLOSED, closed.size))
-        if (!onlyPrivate) shown.value = null
+        if (!onlyPrivate) shown.value = null else if (privateShown) shown.value = beforePrivate?.let(::tab)
         publish()
         return closed
     }
