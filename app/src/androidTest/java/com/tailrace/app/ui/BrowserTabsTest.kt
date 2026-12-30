@@ -1,5 +1,6 @@
 package com.tailrace.app.ui
 
+import androidx.compose.ui.test.hasContentDescription
 import android.os.Build
 import android.os.Process
 import android.webkit.RenderProcessGoneDetail
@@ -314,15 +315,15 @@ class BrowserTabsTest {
         compose.runOnUiThread { second = vm.newTab() }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("2 tabs open").assertExists()
-        val box = compose.onNodeWithContentDescription("Search or enter address")
+        val box = compose.onNodeWithContentDescription("Search or type a link")
         box.performClick()
         box.performTextInput("127.0.0.1:9/typed")
         box.performImeAction()
         compose.waitForIdle()
         assertEquals("http://127.0.0.1:9/typed", second.url)
         assertEquals(2, vm.tabs.value.size)
-        // The page is shown (its bar has the close button), not the start screen.
-        compose.onNodeWithContentDescription("Close tab").assertExists()
+        // The page is shown (its bar loads it again, or stops it), not the start screen.
+        compose.onNode(hasContentDescription("Reload page") or hasContentDescription("Stop loading")).assertExists()
     }
 
     @Test
@@ -361,6 +362,26 @@ class BrowserTabsTest {
             vm.reopen(closed, select = false)
             assertEquals(listOf("https://a.example/", "https://b.example/", "https://c.example/"), vm.tabs.value.map { it.url })
             assertTrue(a.id != c.id)
+        }
+    }
+
+    @Test
+    fun turningPrivateBrowsingOffGoesBackToThePageBefore() {
+        val vm = newModel()
+        assumeTrue("needs a WebView with profiles", vm.privateTabs)
+        compose.runOnUiThread {
+            val page = vm.openTab("https://a.example/", select = true)
+            vm.openTab("https://b.example/", select = false)
+            vm.newTab(private = true)
+            vm.openTab("https://c.example/", select = true, private = true)
+            vm.closeAllTabs(onlyPrivate = true)
+            assertEquals(listOf("https://a.example/", "https://b.example/"), vm.tabs.value.map { it.url })
+            assertEquals(page.id, vm.current.value?.id)
+            // Turned on from the start screen: back there.
+            vm.showStartScreen()
+            vm.newTab(private = true)
+            vm.closeAllTabs(onlyPrivate = true)
+            assertNull(vm.current.value)
         }
     }
 

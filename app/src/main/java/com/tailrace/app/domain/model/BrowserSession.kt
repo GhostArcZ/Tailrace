@@ -47,12 +47,12 @@ data class BrowserSession(
 
     companion object {
         /**
-         * [pageUrl] becomes the referrer without its fragment, as browsers send it. Values a
+         * [pageUrl] becomes the referrer without its fragment, or a name and password in it, as browsers send it. Values a
          * header can't carry are left out rather than failing every request.
          */
         fun of(userAgent: String?, pageUrl: String?, pageTitle: String? = null): BrowserSession = BrowserSession(
             userAgent = userAgent?.takeIf { it.isNotBlank() && it.all(::isHeaderChar) }?.trim(),
-            referer = pageUrl?.toHttpUrlOrNull()?.newBuilder()?.fragment(null)?.build()?.toString(),
+            referer = pageUrl?.toHttpUrlOrNull()?.newBuilder()?.username("")?.password("")?.fragment(null)?.build()?.toString(),
             pageTitle = pageTitle?.trim()?.takeIf { it.isNotEmpty() },
         )
 

@@ -18,9 +18,11 @@ import com.tailrace.app.domain.model.SortOrder
 import com.tailrace.app.domain.model.StorageSummary
 import com.tailrace.app.domain.model.StoredFile
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -166,10 +168,6 @@ class FilesViewModel @Inject constructor(
         delete(file, deleteFile = true, afterConsent = true)
     }
 
-    fun onConsentDenied() {
-        pendingConsentFile = null
-    }
-
     val state: StateFlow<FilesUiState> =
         combine(
             combine(repository.storage, repository.recentFiles, query, category, selected) { storage, files, query, category, selected ->
@@ -178,7 +176,7 @@ class FilesViewModel @Inject constructor(
             sort,
         ) { build, sort ->
             build(sort)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), FilesUiState.Loading)
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), FilesUiState.Loading)
 
     fun setQuery(value: String) {
         query.value = value
@@ -214,6 +212,8 @@ class FilesViewModel @Inject constructor(
 
     /** Long press: start selecting, with this file checked. */
     fun startSelection(id: Long) {
+        // Found by the search, which looks in all of them: a category it isn't in would hide it, checked.
+        if (ready()?.recent?.none { it.downloadId == id } == true) category.value = null
         selected.value = setOf(id)
     }
 

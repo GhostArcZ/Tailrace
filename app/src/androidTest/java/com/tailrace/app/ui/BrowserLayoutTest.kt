@@ -70,7 +70,7 @@ class BrowserLayoutTest {
     @Test
     fun theAddressBoxIsAboveTheOpenPage() {
         show(BrowserUiState(url = "https://www.example.com"))
-        val box = compose.onNodeWithContentDescription("Search or enter address").getBoundsInRoot()
+        val box = compose.onNodeWithContentDescription("Search or type a link").getBoundsInRoot()
         val page = compose.onNodeWithTag("page").getBoundsInRoot()
         assertTrue("box ${box.bottom} above page ${page.top}", box.bottom <= page.top)
     }
@@ -79,12 +79,12 @@ class BrowserLayoutTest {
     fun theKeyboardDoesNotResizeOrMoveAnythingOnAnOpenPage() {
         show(BrowserUiState(url = "https://www.example.com"))
         val pageBefore = compose.onNodeWithTag("page").getUnclippedBoundsInRoot()
-        val boxBefore = compose.onNodeWithContentDescription("Search or enter address").getBoundsInRoot()
+        val boxBefore = compose.onNodeWithContentDescription("Search or type a link").getBoundsInRoot()
 
         showKeyboard(heightPx = 800)
 
         val pageAfter = compose.onNodeWithTag("page").getUnclippedBoundsInRoot()
-        val boxAfter = compose.onNodeWithContentDescription("Search or enter address").getBoundsInRoot()
+        val boxAfter = compose.onNodeWithContentDescription("Search or type a link").getBoundsInRoot()
         assertEquals("page height", pageBefore.height.value, pageAfter.height.value, 0.5f)
         assertEquals("box top", boxBefore.top.value, boxAfter.top.value, 0.5f)
     }
@@ -101,13 +101,13 @@ class BrowserLayoutTest {
             }
         }
         compose.waitForIdle()
-        val boxShown = compose.onNodeWithContentDescription("Search or enter address").getBoundsInRoot()
+        val boxShown = compose.onNodeWithContentDescription("Search or type a link").getBoundsInRoot()
         val pageShown = compose.onNodeWithTag("page").getBoundsInRoot()
         val pageSize = compose.onNodeWithTag("page").getUnclippedBoundsInRoot().height.value
 
         compose.runOnUiThread { navHidden = true }
         compose.waitForIdle()
-        val boxHidden = compose.onNodeWithContentDescription("Search or enter address").getBoundsInRoot()
+        val boxHidden = compose.onNodeWithContentDescription("Search or type a link").getBoundsInRoot()
         val pageHidden = compose.onNodeWithTag("page").getBoundsInRoot()
         assertTrue("box moved up ${boxShown.top} -> ${boxHidden.top}", boxHidden.top.value < boxShown.top.value - 40)
         assertTrue("page moved up ${pageShown.top} -> ${pageHidden.top}", pageHidden.top.value < pageShown.top.value - 40)
@@ -116,7 +116,7 @@ class BrowserLayoutTest {
 
         compose.runOnUiThread { navHidden = false }
         compose.waitForIdle()
-        assertEquals(boxShown.top.value, compose.onNodeWithContentDescription("Search or enter address").getBoundsInRoot().top.value, 0.5f)
+        assertEquals(boxShown.top.value, compose.onNodeWithContentDescription("Search or type a link").getBoundsInRoot().top.value, 0.5f)
     }
 
     @Test
@@ -133,7 +133,7 @@ class BrowserLayoutTest {
                 PreviewTheme { BrowserScreen(state, BrowserActions()) { Box(it.testTag("page")) } }
             }
         }
-        val box = compose.onNodeWithContentDescription("Search or enter address")
+        val box = compose.onNodeWithContentDescription("Search or type a link")
         fun picture() = compose.waitForIdle().let { box.captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false) }
         val neverTypedIn = picture()
 

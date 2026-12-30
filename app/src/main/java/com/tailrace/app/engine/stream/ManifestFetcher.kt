@@ -5,7 +5,13 @@ import com.tailrace.app.engine.http.HttpHeaders
 import com.tailrace.app.engine.http.HttpProber
 import com.tailrace.app.engine.http.executeCancellable
 import com.tailrace.app.engine.http.streamSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,7 +21,39 @@ import java.io.InputStream
  * A manifest's text, and the address it was served from (after redirects), which its links resolve
  * against. [tooLarge]: it was bigger than the app reads, so [text] is null.
  */
-class FetchedManifest(val code: Int, val finalUrl: String, val text: String?, val tooLarge: Boolean = false)
+class FetchedManifest(val code: Int, val finalUrl: String, val text: String?, val tooLarge: Boolean = false) {
+    /** It as an HLS playlist and as a DASH manifest, null when it is none; worked out once, as long ones take a while. */
+    val hls: HlsPlaylist? by lazy { HlsParser.parse(text.orEmpty(), finalUrl) }
+    val dash: DashManifest? by lazy { DashParser.parse(text.orEmpty(), finalUrl) }
+}
+
+/** Where a master playlist's own playlists are read from: the network, or what was read of them already (see [ManifestReads]). */
+fun interface ManifestSource {
+    /** Throws as [ManifestFetcher.fetch] does. */
+    suspend fun read(url: String): FetchedManifest
+}
+
+/** Reads each playlist once, however often it is asked for, and several at a time when told [ahead]. In [scope], from one coroutine. */
+internal class ManifestReads(private val scope: CoroutineScope, private val source: ManifestSource) : ManifestSource {
+    private val reads = LinkedHashMap<String, Deferred<FetchedManifest>>()
+    private val places = Semaphore(AT_ONCE)
+
+    override suspend fun read(url: String): FetchedManifest = start(url).await()
+
+    /** They will be asked for: read from now on. */
+    fun ahead(urls: Collection<String>) = urls.forEach { start(it) }
+
+    /** What has been read so far, by address. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun done(): Map<String, FetchedManifest> = reads.filterValues { it.isCompleted && it.getCompletionExceptionOrNull() == null }.mapValues { it.value.getCompleted() }
+
+    private fun start(url: String): Deferred<FetchedManifest> = reads.getOrPut(url) { scope.async { places.withPermit { source.read(url) } } }
+
+    private companion object {
+        /** What a browser asks of one server at once. */
+        const val AT_ONCE = 6
+    }
+}
 
 /** Reads a manifest from the network, as the browser that found it would ask. */
 class ManifestFetcher(private val client: OkHttpClient) {

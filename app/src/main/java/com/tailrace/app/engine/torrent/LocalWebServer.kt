@@ -1,5 +1,6 @@
 package com.tailrace.app.engine.torrent
 
+import com.tailrace.app.data.network.Newcomers
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -24,7 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * libtorrent takes as "this server doesn't have that file" and goes on without it.
  *
  * Only this phone can reach it (127.0.0.1), and only by a path that holds a random token made for
- * one torrent's run, so another app can't use it to fetch through the user's links. It answers
+ * one torrent's run, so another app can't use it to fetch through the user's links. Connections that
+ * haven't named a token are few and short-lived ([MAX_STRANGERS], [HEAD_MS]). It answers
  * nothing while web sources aren't allowed ([allowed]: "VPN only" without a VPN).
  */
 internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
@@ -40,6 +42,9 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
     private val routes = ConcurrentHashMap<String, Route>()
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "local-web").apply { isDaemon = true } }
     private var socket: ServerSocket? = null
+
+    /** Connections that haven't asked for a route yet. */
+    private val strangers = Newcomers(MAX_STRANGERS)
 
     @Volatile
     var port: Int = 0
@@ -59,6 +64,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
                 } catch (e: IOException) {
                     break
                 }
+                strangers.add(client)
                 pool.execute { serve(client) }
             }
         }
@@ -88,13 +94,15 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
         try {
             client.use {
                 client.tcpNoDelay = true
-                client.soTimeout = IDLE_MS
+                client.soTimeout = HEAD_MS
                 val input = BufferedInputStream(client.getInputStream(), 8192)
                 val out = client.getOutputStream()
                 while (true) {
                     val head = readHead(input) ?: break
                     val outcome = answer(head, out) { route ->
                         if (counted == null) {
+                            strangers.remove(client)
+                            client.soTimeout = IDLE_MS
                             counted = route
                             route.connections.incrementAndGet()
                         }
@@ -108,6 +116,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             // This request's own trouble, never the app's: libtorrent sees it closed and asks again.
             android.util.Log.w("LocalWebServer", "request failed", e)
         } finally {
+            strangers.remove(client)
             counted?.connections?.decrementAndGet()
         }
     }
@@ -210,6 +219,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
     private fun readHead(input: BufferedInputStream): String? {
         val bytes = ByteArrayOutputStream()
         var state = 0
+        var started = 0L
         while (true) {
             val b = try {
                 input.read()
@@ -220,7 +230,9 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             }
             if (b < 0) return null
             bytes.write(b)
-            if (bytes.size() > MAX_HEAD) return null
+            // Sent a byte at a time, it would hold its thread for as long as it likes.
+            if (started == 0L) started = System.nanoTime()
+            if (bytes.size() > MAX_HEAD || System.nanoTime() - started > HEAD_MS * 1_000_000L) return null
             // "\r\n\r\n" ends it.
             state = when {
                 b == '\r'.code && (state == 0 || state == 2) -> state + 1
@@ -239,6 +251,10 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
         private const val CHUNK = 64 * 1024
         private const val MAX_HEAD = 16 * 1024
         private const val IDLE_MS = 120_000
+
+        /** How long a request's head may take, and the first one to come. */
+        private const val HEAD_MS = 10_000
+        private const val MAX_STRANGERS = 64
 
         private val LOCAL_SEED = Regex("""^http://127\.0\.0\.1:\d+/$PATH/""")
 

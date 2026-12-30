@@ -80,6 +80,8 @@ class ZipExtractorTest {
         assertNull(ZipExtractor.safePath("a/../../b"))
         assertEquals(listOf("a", "b.txt"), ZipExtractor.safePath("./a//b.txt"))
         assertEquals(listOf("a_b.txt"), ZipExtractor.safePath("a:b.txt"))
+        assertNull("deeper than folders go", ZipExtractor.safePath("a/".repeat(5_000) + "b"))
+        assertNull("nothing left out may make it climb", ZipExtractor.safePath("a/.\u202e./b"))
         assertEquals("photos", ZipExtractor.folderName("photos.zip"))
         assertEquals("photos", ZipExtractor.folderName("photos.ZiP"))
     }

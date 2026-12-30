@@ -7,6 +7,7 @@ import com.tailrace.app.data.db.SiteSettingsEntity
 import com.tailrace.app.domain.model.HistoryEntry
 import com.tailrace.app.engine.TimeSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -56,17 +57,17 @@ class RoomBookmarksRepository @Inject constructor(
 
     override val popupBlocked: Flow<Set<String>> = dao.observeSites().map { rows ->
         rows.filter { it.blockPopups }.mapTo(HashSet()) { it.host }
-    }
+    }.distinctUntilChanged()
 
     override val adsAllowed: Flow<Set<String>> = dao.observeSites().map { rows ->
         rows.filter { it.allowAds }.mapTo(HashSet()) { it.host }
-    }
+    }.distinctUntilChanged()
 
     override suspend fun add(url: String, title: String?) {
         val page = historyKey(url) ?: return
         val host = page.toHttpUrlOrNull()?.host ?: return
         db.withTransaction {
-            dao.upsert(BookmarkEntity(page, title?.trim().orEmpty().ifEmpty { host }, host, time.nowMs(), folder = dao.get(page)?.folder))
+            dao.upsert(BookmarkEntity(page, pageTitle(title, host), host, time.nowMs(), folder = dao.get(page)?.folder))
         }
     }
 

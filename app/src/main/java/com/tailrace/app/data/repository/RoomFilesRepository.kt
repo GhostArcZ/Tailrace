@@ -4,7 +4,6 @@ import android.os.Environment
 import android.os.StatFs
 import com.tailrace.app.data.db.AppDatabase
 import com.tailrace.app.domain.model.CategoryUsage
-import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.StorageSummary
 import com.tailrace.app.domain.model.StoredFile
 import com.tailrace.app.util.savedPath
@@ -23,17 +22,11 @@ class RoomFilesRepository @Inject constructor(
     db: AppDatabase,
     private val torrents: com.tailrace.app.engine.torrent.TorrentSession,
 ) : FilesRepository {
-    private val completed = db.downloadDao().observeAll()
-        .map { list ->
-            list.filter {
-                it.status == DownloadStatus.COMPLETED || (it.status == DownloadStatus.SEEDING && it.finalPath != null)
-            }
-        }
-        .distinctUntilChanged()
+    private val completed = db.downloadDao().observeFinished().distinctUntilChanged()
 
     override val recentFiles: Flow<List<StoredFile>> = completed.map { list ->
         list.map {
-            val openable = if (it.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.openable(it) else null
+            val openable = if (it.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.records.openable(it) else null
             StoredFile(
                 downloadId = it.id,
                 name = it.fileName,

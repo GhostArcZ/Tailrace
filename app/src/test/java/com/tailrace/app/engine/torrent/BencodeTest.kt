@@ -1,9 +1,9 @@
 package com.tailrace.app.engine.torrent
 
-import com.tailrace.app.engine.DownloadEngine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class BencodeTest {
@@ -40,14 +40,14 @@ class BencodeTest {
 
     @Test
     fun peersAndTrackersInMagnetLinks() {
-        assertEquals("203.0.113.5" to 6881, DownloadEngine.parsePeer(" 203.0.113.5:6881 "))
-        assertEquals("2001:db8::1" to 51413, DownloadEngine.parsePeer("[2001:db8::1]:51413"))
-        assertNull(DownloadEngine.parsePeer("203.0.113.5"))
-        assertNull(DownloadEngine.parsePeer("203.0.113.5:0"))
-        assertNull(DownloadEngine.parsePeer("2001:db8::1:6881"))
+        assertEquals("203.0.113.5" to 6881, parsePeer(" 203.0.113.5:6881 "))
+        assertEquals("2001:db8::1" to 51413, parsePeer("[2001:db8::1]:51413"))
+        assertNull(parsePeer("203.0.113.5"))
+        assertNull(parsePeer("203.0.113.5:0"))
+        assertNull(parsePeer("2001:db8::1:6881"))
         val magnet = "magnet:?xt=urn:btih:abc&dn=x&tr=udp%3A%2F%2Ft1%3A1337%2Fannounce&tr=https://t2/announce"
-        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=https://t2/announce", DownloadEngine.withoutTracker(magnet, "udp://t1:1337/announce"))
-        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=udp%3A%2F%2Ft1%3A1337%2Fannounce", DownloadEngine.withoutTracker(magnet, "https://t2/announce"))
+        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=https://t2/announce", withoutTracker(magnet, "udp://t1:1337/announce"))
+        assertEquals("magnet:?xt=urn:btih:abc&dn=x&tr=udp%3A%2F%2Ft1%3A1337%2Fannounce", withoutTracker(magnet, "https://t2/announce"))
     }
 
     @Test
@@ -76,6 +76,24 @@ class BencodeTest {
         expected.forEach { (root, hashes) -> assertArrayEquals(hashes as ByteArray, layers[root] as ByteArray) }
         // The info dictionary byte for byte: the same info-hashes (v1 and v2).
         assertArrayEquals(Bencode.rawValues(javaClass.getResourceAsStream("/torrent/hybrid.torrent")!!.readBytes())["info"], Bencode.rawValues(written)["info"])
+    }
+
+    /** Read by a function that calls itself: a file of nothing but "l" would run it out of stack. */
+    @Test
+    fun aFileNestedWithoutEndIsRefused() {
+        val deep = "l".repeat(1_000_000).toByteArray()
+        assertThrows(Bencode.FormatException::class.java) { Bencode.decode(deep) }
+        assertThrows(Bencode.FormatException::class.java) { Bencode.rawValues("d1:a".toByteArray() + deep) }
+        Bencode.decode(("l".repeat(100) + "e".repeat(100)).toByteArray())
+        // Side by side is no nesting.
+        Bencode.decode(("l" + "le".repeat(1_000) + "e").toByteArray())
+    }
+
+    @Test
+    fun aTreeSmallerThanItsFileIsRefusedBeforeItIsRead() {
+        val tree = mapOf("hashes" to ByteArray(32), "mask" to ByteArray(1))
+        assertNull(PieceLayers.layerOf(tree, leaves = 1 shl 29, blocksPerPiece = 4, pieces = 1, root = ByteArray(32)))
+        assertNull(PieceLayers.layerOf(tree - "mask", leaves = 1 shl 29, blocksPerPiece = 4, pieces = 1, root = ByteArray(32)))
     }
 
     @Test

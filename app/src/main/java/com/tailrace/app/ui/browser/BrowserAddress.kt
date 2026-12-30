@@ -19,6 +19,11 @@ object BrowserAddress {
     fun resolve(input: String, engine: SearchEngine = SearchEngine.DUCKDUCKGO): String? {
         val text = input.trim()
         if (text.isEmpty()) return null
+        return addressIn(text) ?: engine.baseUrl.toHttpUrl().newBuilder().addQueryParameter(engine.queryParam, text).build().toString()
+    }
+
+    private fun addressIn(text: String): String? {
+        if (text.isEmpty()) return null
         Links.normalize(text)?.let { return it }
         if (text.none { it.isWhitespace() } && !schemePrefix.containsMatchIn(text) && '@' !in text) {
             val withScheme = "https://$text".toHttpUrlOrNull()
@@ -26,12 +31,50 @@ object BrowserAddress {
                 return if (isLocal(withScheme.host)) "http://$text" else "https://$text"
             }
         }
-        return engine.baseUrl.toHttpUrl().newBuilder().addQueryParameter(engine.queryParam, text).build().toString()
+        return null
     }
 
-    /** The address as the bar shows it while it isn't being edited: no scheme, no "www.". */
-    fun display(url: String): String =
-        url.removePrefix("https://").removePrefix("http://").removePrefix("www.").removeSuffix("/")
+    /** Whether Go opens [input] as a page, and doesn't search for it. */
+    fun isAddress(input: String): Boolean = addressIn(input.trim()) != null
+
+    /**
+     * The address as the bar shows it while it isn't being edited: no scheme, no "www.". Whose page it
+     * is has to be plain: a name and password before the host ("bank.example@other.example") are left
+     * out, a host in another script is shown as it is asked for, and nothing in it turns the text around.
+     */
+    fun display(url: String): String {
+        val text = if (isPlain(url)) url else canonical(url)
+        return text.withoutScheme().removePrefix("www.").removeSuffix("/")
+    }
+
+    /** How much of [shown], an address as [display] or [inBar] gives it, is the host: the rest matters less. */
+    fun hostLength(shown: String): Int = shown.indexOfFirst { it in HOST_ENDS }.let { if (it < 0) shown.length else it }
+
+    /** [url] without a name and password in it. */
+    fun withoutLogin(url: String): String {
+        if ('@' !in authority(url)) return url
+        return url.toHttpUrlOrNull()?.newBuilder()?.username("")?.password("")?.build()?.toString() ?: url
+    }
+
+    /** What nearly every address is: nothing in it could pass for something else. */
+    private fun isPlain(url: String): Boolean = '@' !in authority(url) && url.all { it.code in 0x21..0x7E && it != '\\' }
+
+    private fun canonical(url: String): String {
+        val parsed = withoutLogin(url).toHttpUrlOrNull() ?: return url.filterNot(::turnsText)
+        return parsed.toString()
+    }
+
+    private fun turnsText(c: Char): Boolean = c.isISOControl() || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' || c == '\u200E' || c == '\u200F' || c == '\u061C'
+
+    private fun authority(url: String): String = url.withoutScheme().takeWhile { it !in HOST_ENDS }
+
+    private fun String.withoutScheme(): String = when {
+        startsWith("https://", ignoreCase = true) -> substring("https://".length)
+        startsWith("http://", ignoreCase = true) -> substring("http://".length)
+        else -> this
+    }
+
+    private const val HOST_ENDS = "/?#\\"
 
     /**
      * [display] for the narrow bar, which shows the beginning only: of a long host its end stays,
@@ -39,7 +82,7 @@ object BrowserAddress {
      */
     fun inBar(url: String): String {
         val shown = display(url)
-        val host = shown.takeWhile { it != '/' && it != '?' && it != '#' }
+        val host = shown.take(hostLength(shown))
         if (host.length <= MAX_HOST_SHOWN || host.startsWith('[')) return shown
         val labels = host.split('.')
         // A site's name takes two labels, three where the last ones are like "co.uk".

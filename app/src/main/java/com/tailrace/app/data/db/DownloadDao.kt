@@ -12,6 +12,10 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE deletedAt IS NULL ORDER BY queueOrder, id")
     fun observeAll(): Flow<List<DownloadEntity>>
 
+    /** Downloads whose file is where it belongs: finished ones, and torrents shared on after they were saved. */
+    @Query("SELECT * FROM downloads WHERE deletedAt IS NULL AND (status = 'COMPLETED' OR (status = 'SEEDING' AND finalPath IS NOT NULL)) ORDER BY queueOrder, id")
+    fun observeFinished(): Flow<List<DownloadEntity>>
+
     @Query("SELECT * FROM downloads WHERE id = :id AND deletedAt IS NULL")
     fun observe(id: Long): Flow<DownloadEntity?>
 

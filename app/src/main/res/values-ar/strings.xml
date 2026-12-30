@@ -372,7 +372,7 @@
     <string name="batch_connections_hint">الرابط الذي لا يدعم خادمه الاستئناف يحصل على اتصال واحد.</string>
     <string name="batch_quality">جودة الفيديو</string>
     <string name="batch_quality_best">الأفضل</string>
-    <string name="batch_quality_hint">الفيديو غير المتوفر بالجودة التي تختارها يُحفظ بالجودة الأدنى التالية</string>
+    <string name="batch_quality_hint">إذا لم يتوفر الفيديو بهذه الجودة، تُستخدم الجودة الأدنى التالية</string>
     <string name="batch_size_unknown">الحجم غير معروف</string>
     <string name="batch_stream">بث</string>
     <string name="batch_duplicate">موجود بالفعل في تنزيلاتك</string>
@@ -384,9 +384,9 @@
     <string name="queue_move_down">نقل لأسفل</string>
     <string name="queue_start_next">البدء تاليًا</string>
     <string name="speed_limit_this_title">حد السرعة لهذا التنزيل</string>
-    <string name="speed_limit_this_body">ينطبق على هذا التنزيل فقط، ضمن حد السرعة في الإعدادات عند تفعيله. الحقل الفارغ أو الصفر يعني عدم وجود حد خاص به.</string>
+    <string name="speed_limit_this_body">لهذا التنزيل فقط. ويظل حد السرعة في الإعدادات ساريًا. الحقل الفارغ أو الصفر يعني عدم وجود حد خاص به.</string>
     <string name="speed_limit_upload_title">حد الرفع لهذا التورنت</string>
-    <string name="speed_limit_upload_body">ينطبق على هذا التورنت فقط، ضمن حد الرفع في الإعدادات عند تفعيله. الحقل الفارغ أو الصفر يعني عدم وجود حد خاص به.</string>
+    <string name="speed_limit_upload_body">لهذا التورنت فقط. ويظل حد الرفع في الإعدادات ساريًا. الحقل الفارغ أو الصفر يعني عدم وجود حد خاص به.</string>
     <string name="speed_limit_this_remove">بلا حد</string>
     <string name="folder_access_failed">لا يمكن لتطبيق Tailrace الاحتفاظ بالوصول إلى هذا المجلد · اختر مجلدًا آخر</string>
     <string name="folder_picker_missing">لا يوجد منتقي مجلدات على هذا الجهاز</string>
@@ -515,6 +515,7 @@
     <string name="files_empty_body">تظهر التنزيلات المكتملة هنا.</string>
     <string name="files_no_results">لا توجد ملفات تطابق «%1$s».</string>
     <string name="files_none_in_category">لا توجد تنزيلات في هذه الفئة بعد.</string>
+    <string name="files_show_all">عرض الكل</string>
     <string name="channel_progress">التنزيلات الجارية</string>
     <string name="channel_progress_body">التقدم، مع الإيقاف المؤقت والإلغاء</string>
     <string name="channel_finished">التنزيلات المكتملة</string>
@@ -569,7 +570,7 @@
     <string name="link_error_not_found">لا يوجد ملف على الخادم عند هذا الرابط (HTTP 404).</string>
     <string name="settings_title">الإعدادات</string>
     <string name="settings_default_folder">المجلد الافتراضي</string>
-    <string name="settings_folder_lost">%1$s · لم يعد بالإمكان استخدام المجلد المختار سابقًا</string>
+    <string name="settings_folder_lost">%1$s · المجلد الذي اخترته سابقًا لم يعد متاحًا</string>
     <string name="settings_organize">الترتيب في مجلدات</string>
     <string name="backup_export">تصدير التنزيلات والإعدادات</string>
     <string name="backup_export_body">إلى ملف تختاره: القائمة والإشارات المرجعية والإعدادات، دون سجل التصفح</string>
@@ -585,8 +586,8 @@
     <string name="notif_backup_failed">فشل النسخ الاحتياطي التلقائي</string>
     <string name="notif_backup_failed_body">لا يمكن الكتابة في المجلد. تحقق منه في الإعدادات ← بياناتك.</string>
     <string name="backup_password_title">هل تريد القفل بكلمة مرور؟</string>
-    <string name="backup_password_body">بدون كلمة المرور لا يمكن قراءة النسخة، ولا حتى من قبلك: لا توجد طريقة لاستعادتها.</string>
-    <string name="backup_password_auto_body">للنسخ التي تُنشأ من الآن فصاعدًا، أما الموجودة في المجلد فتبقى كما هي. بدون كلمة المرور لا يمكن قراءة النسخة، ولا حتى من قبلك: لا توجد طريقة لاستعادتها.</string>
+    <string name="backup_password_body">لا يمكن فتح النسخة بدون كلمة المرور هذه، ولا حتى من قِبلك. ولا يمكن استعادة كلمة المرور إذا نسيتها.</string>
+    <string name="backup_password_auto_body">تُستخدم للنسخ التي تُنشأ من الآن فصاعدًا. أما الموجودة في المجلد فلا تتغير. لا يمكن فتح النسخة بدون كلمة مرورها، ولا يمكن استعادة كلمة المرور إذا نسيتها.</string>
     <string name="backup_password">كلمة المرور</string>
     <string name="backup_password_again">كلمة المرور مرة أخرى</string>
     <plurals name="backup_password_short">
@@ -597,7 +598,7 @@
         <item quantity="many">%1$d حرفًا على الأقل</item>
         <item quantity="other">%1$d حرف على الأقل</item>
     </plurals>
-    <string name="backup_password_differs">الكلمتان غير متطابقتين</string>
+    <string name="backup_password_differs">كلمتا المرور غير متطابقتين</string>
     <string name="backup_lock">قفل</string>
     <string name="backup_no_password">بدون كلمة مرور</string>
     <string name="backup_unlock_title">هذه النسخة الاحتياطية مقفلة</string>
@@ -707,14 +708,14 @@
     <string name="settings_charging_only">أثناء الشحن فقط</string>
     <string name="settings_charging_only_body">تنتظر التنزيلات حتى توصيل الهاتف بالشاحن</string>
     <string name="settings_min_battery">الإيقاف المؤقت عندما تقل البطارية عن</string>
-    <string name="settings_min_battery_body">ليس أثناء الشحن. وتُستأنف تلقائيًا عند بدء الشحن.</string>
+    <string name="settings_min_battery_body">لا ينطبق أثناء الشحن. تُستأنف التنزيلات عند توصيل الهاتف بالشاحن.</string>
     <string name="settings_min_battery_off">إيقاف</string>
     <string name="settings_open_when_done">فتح الملفات المكتملة</string>
-    <string name="settings_open_when_done_body">عندما يكون Tailrace على الشاشة. لا يُفتح التطبيق، بل يمكن عرضه في الملفات.</string>
+    <string name="settings_open_when_done_body">عندما يكون Tailrace على الشاشة. لا تُفتح ملفات التطبيقات (APK)، ولكن يمكنك عرضها في الملفات.</string>
     <string name="settings_extract_zips">استخراج أرشيفات ZIP</string>
-    <string name="settings_extract_zips_body">في مجلد بجانب الأرشيف مع الاحتفاظ به</string>
+    <string name="settings_extract_zips_body">في مجلد بجانب الأرشيف. يُحتفظ بالأرشيف.</string>
     <string name="settings_reset_folder">إعادة الضبط</string>
-    <string name="settings_max_simultaneous">أقصى عدد للتنزيلات المتزامنة</string>
+    <string name="settings_max_simultaneous">التنزيلات في الوقت نفسه</string>
     <string name="settings_speed_limit">حد السرعة</string>
     <string name="settings_speed_limit_off_body">متوقف · تستخدم التنزيلات كل السرعة المتاحة</string>
     <string name="settings_speed_limit_unset_body">مفعّل · اكتب سرعة أكبر من الصفر لتحديدها</string>
@@ -737,7 +738,7 @@
     <string name="settings_speed_format_body">تُستخدم لكل السرعات ولحد السرعة. ‏MB/⁠s واحد يساوي ثمانية Mbps.</string>
     <string name="settings_default_connections">الاتصالات الافتراضية</string>
     <string name="settings_wifi_only">عبر Wi-Fi فقط افتراضيًا</string>
-    <string name="settings_wifi_only_body">تنتظر التنزيلات الجديدة شبكة غير محدودة البيانات</string>
+    <string name="settings_wifi_only_body">تنتظر التنزيلات الجديدة شبكة Wi-Fi أو شبكة أخرى غير محدودة البيانات</string>
     <string name="settings_auto_verify">التحقق تلقائيًا</string>
     <string name="settings_auto_verify_body">فحص التجزئة فور اكتمال التنزيل</string>
     <string name="settings_wallpaper_colors">استخدام ألوان الخلفية</string>
@@ -759,7 +760,6 @@
     <string name="theme_dark">داكن</string>
     <string name="browser_title">المتصفح</string>
     <string name="browser_search_hint">ابحث أو اكتب رابطًا</string>
-    <string name="browser_address">ابحث أو أدخل عنوانًا</string>
     <string name="browser_close_tab">إغلاق علامة التبويب</string>
     <string name="browser_new_tab">علامة تبويب جديدة</string>
     <string name="browser_new_private_tab">علامة تبويب خاصة جديدة</string>
@@ -778,6 +778,25 @@
         <item quantity="few">تم إغلاق %1$d علامات تبويب</item>
         <item quantity="many">تم إغلاق %1$d علامة تبويب</item>
         <item quantity="other">تم إغلاق %1$d علامة تبويب</item>
+    </plurals>
+    <string name="browser_private_turn_off">إيقاف التصفح الخاص</string>
+    <string name="browser_private_off_title">هل تريد إيقاف التصفح الخاص؟</string>
+    <string name="browser_private_off">إيقاف</string>
+    <plurals name="browser_private_off_body">
+        <item quantity="zero">ستُغلق علامات التبويب الخاصة (%1$d)، وتُمحى ملفات تعريف الارتباط وبيانات المواقع الخاصة بها. وتبقى التنزيلات والإشارات المرجعية.</item>
+        <item quantity="one">ستُغلق علامة التبويب الخاصة، وتُمحى ملفات تعريف الارتباط وبيانات المواقع الخاصة بها. وتبقى التنزيلات والإشارات المرجعية.</item>
+        <item quantity="two">ستُغلق علامتا التبويب الخاصتان، وتُمحى ملفات تعريف الارتباط وبيانات المواقع الخاصة بهما. وتبقى التنزيلات والإشارات المرجعية.</item>
+        <item quantity="few">ستُغلق علامات التبويب الخاصة كلها (%1$d)، وتُمحى ملفات تعريف الارتباط وبيانات المواقع الخاصة بها. وتبقى التنزيلات والإشارات المرجعية.</item>
+        <item quantity="many">ستُغلق علامات التبويب الخاصة كلها (%1$d)، وتُمحى ملفات تعريف الارتباط وبيانات المواقع الخاصة بها. وتبقى التنزيلات والإشارات المرجعية.</item>
+        <item quantity="other">ستُغلق علامات التبويب الخاصة كلها (%1$d)، وتُمحى ملفات تعريف الارتباط وبيانات المواقع الخاصة بها. وتبقى التنزيلات والإشارات المرجعية.</item>
+    </plurals>
+    <plurals name="browser_private_closed">
+        <item quantity="zero">تم إغلاق %1$d علامة تبويب خاصة</item>
+        <item quantity="one">تم إغلاق علامة تبويب خاصة واحدة</item>
+        <item quantity="two">تم إغلاق علامتي تبويب خاصتين</item>
+        <item quantity="few">تم إغلاق %1$d علامات تبويب خاصة</item>
+        <item quantity="many">تم إغلاق %1$d علامة تبويب خاصة</item>
+        <item quantity="other">تم إغلاق %1$d علامة تبويب خاصة</item>
     </plurals>
     <plurals name="browser_tabs_button">
         <item quantity="zero">%1$d علامة تبويب مفتوحة</item>
@@ -811,7 +830,6 @@
     <string name="browser_copy_link">نسخ رابط الصفحة</string>
     <string name="browser_page_progress">جارٍ تحميل الصفحة</string>
     <string name="browser_history">السجل</string>
-    <string name="browser_clear_data">مسح البيانات</string>
     <string name="browser_history_no_match">لا يوجد موقع مطابق تمت زيارته</string>
     <string name="browser_history_remove">إزالة %1$s من السجل</string>
     <string name="browser_clear_title">محو بيانات التصفح</string>
@@ -842,6 +860,10 @@
     <string name="browser_video_playing">قيد التشغيل</string>
     <string name="browser_page_crashed">توقفت الصفحة عن العمل وأُعيد تحميلها.</string>
     <string name="browser_page_crashed_closed">تتوقف الصفحة عن العمل باستمرار، لذا أُغلقت.</string>
+    <string name="browser_failed_title">تعذّر فتح هذه الصفحة</string>
+    <string name="browser_failed_not_found">لم يُعثر على موقع باسم %1$s. تحقّق من العنوان ومن اتصالك.</string>
+    <string name="browser_failed_no_answer">لم يستجب %1$s. تحقّق من اتصالك، ثم حاول مجددًا.</string>
+    <string name="browser_failed_other">حدث خطأ أثناء فتح %1$s. حاول مجددًا بعد قليل.</string>
     <string name="browser_download_started">بدأ التنزيل</string>
     <string name="browser_download_view">عرض</string>
     <string name="browser_video_one">تنزيل الفيديو</string>
@@ -857,7 +879,7 @@
     <string name="browser_folder_new">مجلد جديد</string>
     <string name="browser_folder_name">الاسم</string>
     <string name="browser_folder_rename">إعادة تسمية المجلد</string>
-    <string name="browser_folder_joins">يوجد مجلد بهذا الاسم: سيُدمج المجلدان في واحد.</string>
+    <string name="browser_folder_joins">يوجد مجلد بهذا الاسم بالفعل. سيُدمج المجلدان.</string>
     <string name="browser_folder_remove">إزالة المجلد مع الاحتفاظ بالإشارات المرجعية</string>
     <string name="browser_folder_open">مفتوح</string>
     <string name="browser_folder_closed">مغلق</string>
@@ -876,12 +898,12 @@
     <string name="browser_find_close">إغلاق البحث</string>
     <string name="browser_desktop_site">إصدار سطح المكتب</string>
     <string name="browser_site_settings">إعدادات الموقع</string>
-    <string name="browser_block_popups">حظر النوافذ الجديدة</string>
-    <string name="browser_block_popups_body">لا تُفتح في هذا الموقع الروابط التي تفتح نافذة جديدة</string>
+    <string name="browser_block_popups">حظر النوافذ المنبثقة</string>
+    <string name="browser_block_popups_body">لا يمكن لهذا الموقع فتح نوافذ جديدة</string>
     <string name="browser_clear_site">محو بيانات هذا الموقع</string>
     <string name="browser_site_cleared">تم محو ملفات تعريف الارتباط وبيانات هذا الموقع</string>
     <string name="browser_site_done">تم</string>
-    <string name="browser_popup_blocked">تم حظر نافذة جديدة من %1$s</string>
+    <string name="browser_popup_blocked">تم حظر نافذة منبثقة من %1$s</string>
     <string name="browser_popup_allow">سماح</string>
     <string name="browser_app_link">يفتح هذا الزر تطبيقًا آخر.</string>
     <string name="browser_app_none">لا يوجد تطبيق على هذا الهاتف يمكنه فتحه.</string>
@@ -926,7 +948,7 @@
     <string name="torrent_swarm_count">%1$d (من %2$d)</string>
     <string name="torrent_peer_sources">البحث عن الأقران</string>
     <string name="torrent_source_dht">أقران وُجدوا بلا متتبع (جدول التجزئة الموزّع)</string>
-    <string name="torrent_source_pex">أقران ذكرهم أقران آخرون (تبادل الأقران)</string>
+    <string name="torrent_source_pex">أقران عُثر عليهم عبر أقران آخرين (تبادل الأقران)</string>
     <string name="torrent_source_lsd">أقران على هذه الشبكة (الاكتشاف المحلي)</string>
     <string name="torrent_source_on">مفعّل</string>
     <string name="torrent_source_off">متوقف</string>
@@ -1056,7 +1078,7 @@
     <string name="proxy_failed">تعذّر الاتصال عبر الوكيل</string>
     <string name="proxy_save">حفظ</string>
     <string name="proxy_invalid_server">اكتب اسم الخادم أو عنوانه</string>
-    <string name="proxy_invalid_port">من 1 إلى 65535</string>
+    <string name="proxy_invalid_port">أدخل منفذًا من 1 إلى 65535</string>
     <string name="proxy_torrents_http">عبر وكيل HTTP يصل التورنت إلى الأقران عبر TCP فقط: بدون DHT.</string>
     <string name="proxy_for_torrent_peers">استخدام الوكيل لاتصالات الأقران</string>
     <string name="proxy_for_torrent_peers_body">إرسال حركة الأقران عبر الوكيل أيضًا. عند الإيقاف تستخدم المتتبعات وحدها الوكيل ويتصل الأقران مباشرة.</string>
@@ -1179,7 +1201,7 @@
     <string name="web_seed_problem_size">حجم الملف على الخادم مختلف</string>
     <string name="web_seed_problem_ranges">يرسل الخادم الملف كاملًا فقط لا أجزاء منه</string>
     <string name="web_seed_problem_unreachable">الرابط لا يعمل</string>
-    <string name="web_seed_problem_bad_data">لم تتطابق قطعه مع التورنت: ملف آخر</string>
+    <string name="web_seed_problem_bad_data">ما أرسله لا يطابق التورنت: إنه ملف مختلف</string>
     <string name="web_seed_problem_proxy">لا يُستخدم ما دام اتصال الأقران يمر عبر وكيل</string>
     <string name="web_seed_add_title">إضافة رابط ويب</string>
     <string name="web_seed_add_body">رابط إلى أحد ملفات هذا التورنت على خادم ويب، أو إلى مجلد يضمها كلها. تُجلب قطعه إلى جانب الأقران فيكتمل التورنت أسرع.</string>
@@ -1199,6 +1221,9 @@
     <string name="browser_share_page">مشاركة</string>
     <string name="browser_connection_secure">الاتصال آمن</string>
     <string name="browser_connection_insecure">الاتصال غير آمن</string>
+    <string name="browser_connection_secure_body">لا يمكن لأحد قراءة ما ترسله هنا في الطريق، مثل كلمات المرور.</string>
+    <string name="browser_connection_insecure_body">يمكن لآخرين على الشبكة قراءة ما ترسله هنا أو تغييره. لا تُدخل كلمات مرور.</string>
+    <string name="browser_connection_accepted_body">شهادة هذا الموقع غير صحيحة، وقد اخترت المتابعة. لا تُدخل كلمات مرور هنا.</string>
     <string name="browser_ssl_title">الاتصال غير آمن</string>
     <string name="browser_ssl_body">تعذّر التحقق من شهادة %1$s ‏(%2$s). قد يكون اتصالك معترَضًا.</string>
     <string name="browser_ssl_go_back">رجوع</string>
@@ -1367,7 +1392,7 @@
         <item quantity="other">تمت جدولة %1$d تنزيل</item>
     </plurals>
     <string name="settings_video_quality">جودة الفيديو المبدئية</string>
-    <string name="settings_video_quality_body">الجودة التي يبدأ بها التنزيل الجديد لفيديو من صفحة. إن لم تتوفر، فالأدنى منها مباشرة.</string>
+    <string name="settings_video_quality_body">تُحدَّد أولاً عند تنزيل فيديو من صفحة. وإذا لم تتوفر، تُحدَّد الجودة الأدنى التالية.</string>
     <string name="video_quality_playing">مثل المشغّل</string>
     <string name="video_quality_best">أفضل جودة متاحة</string>
     <string name="video_quality_up_to">حتى %1$s</string>

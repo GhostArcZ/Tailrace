@@ -1,0 +1,14 @@
+# Compiled ahead of time as the app is installed, beside the generated profile (src/release/generated),
+# which names single methods and misses those moved to another file since it was made.
+HSPLcom/tailrace/app/*;->**(**)**
+HSPLcom/tailrace/app/background/**;->**(**)**
+HSPLcom/tailrace/app/data/settings/**;->**(**)**
+HSPLcom/tailrace/app/data/repository/**;->**(**)**
+HSPLcom/tailrace/app/ui/browser/**;->**(**)**
+HSPLcom/tailrace/app/ui/components/**;->**(**)**
+HSPLcom/tailrace/app/ui/downloads/**;->**(**)**
+HSPLcom/tailrace/app/ui/navigation/**;->**(**)**
+HSPLcom/tailrace/app/ui/newdownload/**;->**(**)**
+HSPLcom/tailrace/app/ui/theme/**;->**(**)**
+Lcom/tailrace/app/*;
+Lcom/tailrace/app/ui/**;

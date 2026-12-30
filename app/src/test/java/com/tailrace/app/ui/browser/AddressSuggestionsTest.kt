@@ -40,6 +40,12 @@ class AddressSuggestionsTest {
     }
 
     @Test
+    fun aWordThatBeginsWithWhatIsTypedComesBeforeOneThatOnlyHasIt() {
+        val places = AddressSuggestions.of("art", null, listOf(entry("https://a.example/", "How to start")), listOf(entry("https://b.example/", "Modern art"), entry("https://art.example/", "Pictures"))).places
+        assertEquals(listOf("https://art.example/", "https://b.example/", "https://a.example/"), places.map { it.entry.url })
+    }
+
+    @Test
     fun beforeAnythingIsTypedAFewOfEachWithoutTheOpenPage() {
         val page = "https://news.example.org/"
         val open = AddressSuggestions.of(page, page, marks, visited)

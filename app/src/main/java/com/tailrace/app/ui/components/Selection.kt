@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.style.TextOverflow
 import com.tailrace.app.R
 import com.tailrace.app.data.repository.BatchDeleteEffect
 import com.tailrace.app.data.repository.BatchDeleteState
@@ -305,10 +304,7 @@ fun rememberBatchDeleteHandler(
             files.reportLeftOnDevice("$message. ${resources.getQuantityString(R.plurals.files_left, left, left)}")
             return
         }
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(message)
-        }
+        scope.launch { snackbar.showNow(message) }
     }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->

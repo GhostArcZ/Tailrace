@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -50,7 +52,8 @@ sealed interface Verdict {
 
 /** Checks an address with the server (the user's session goes along). Never throws but for cancellation. */
 fun interface VideoVerifier {
-    suspend fun verify(request: VerifyRequest): Verdict
+    /** [early]: told once what is known already is enough to offer it; all of it is in the answer. */
+    suspend fun verify(request: VerifyRequest, early: (Verdict) -> Unit): Verdict
 }
 
 /** An offered video and what checking it found. */
@@ -75,7 +78,13 @@ data class Found(val video: VideoSource, val details: VideoDetails)
  * cookies); what is over the budget waits its turn rather than being dropped. A file a script
  * fetched is checked after a moment, and not while playlists are being read (it is most likely one
  * of their pieces, and reading them says so). A failed check is tried again a little later, and
- * whenever [retryFailed] is called (the download button).
+ * whenever [retryFailed] is called (the download button). One that takes long makes way for the next,
+ * and is given up after a while.
+ *
+ * Adverts never hold up the video under them, however many addresses they name and however slow their
+ * servers are: one site gets only some of the places for checks, one that has had few is let through
+ * when the minute's budget is spent, and the oldest check goes when all places are taken. A video an
+ * ad server's answer names ([PageReport.Kind.ADVERT]) is never offered, nor taken for the one in the player.
  *
  * Requests are reported from the WebView's network threads: anything here may be called from
  * any thread, and [onChange] is too.
@@ -111,6 +120,20 @@ class VideoDetector(
         var details: VideoDetails? = null
         var stream = false
 
+        /** Offered, and still being checked: again, or for more than is known of it. It stays on offer meanwhile. */
+        var again = false
+
+        /** An ad server named it. */
+        var advert = false
+
+        /** What the user sees. */
+        val shown: Boolean get() = !advert && (state == State.OFFERED || (again && (state == State.WAITING || state == State.CHECKING)))
+
+        val site = siteOf(key)
+
+        /** What it shares the minute's checks with: its site's playlists, or its files. */
+        val kind: String get() = if (maybePlaylist) "$site stream" else site
+
         /** The check said it is a video, whatever its size. */
         var video = false
 
@@ -143,14 +166,24 @@ class VideoDetector(
     private val series = HashMap<String, MutableSet<String>>()
     private val pieceSeries = HashSet<String>()
 
-    /** Checks running now; of them, playlists being read. */
-    private var checking = 0
-    private var playlistsChecking = 0
+    /** The videos ad servers named, with when. */
+    private val adverts = HashMap<String, Long>()
 
-    /** When the checks of the last minute started, for [BUDGET]. */
-    private val started = ArrayDeque<Long>()
+    /** A check running now. */
+    private class Check(val candidate: Candidate, val at: Long, val playlist: Boolean) {
+        /** It is known to be a video: the rest of the check holds nobody up. */
+        var early = false
+        @Volatile var job: Job? = null
+    }
+    private val running = ArrayList<Check>()
+
+    /** When the checks of the last minute started, and for which kind of address (see [Candidate.kind]), for [BUDGET]. */
+    private val started = ArrayDeque<Pair<Long, String>>()
 
     private var reading = false
+
+    /** Since when there has been something to check, without a break. */
+    private var pendingSince: Long? = null
     private var lastOffers: List<Found> = emptyList()
     private var wake: Job? = null
     private var wakeAt = Long.MAX_VALUE
@@ -167,6 +200,9 @@ class VideoDetector(
 
     /** When the page took another address without loading anew (see [moved]). */
     private var movedAt: Long? = null
+
+    /** Streams taken off the list as the page seemed to have moved on: one it goes on playing comes back. */
+    private val left = LinkedHashMap<String, Candidate>()
 
     /** The one in the player then. */
     private var activeAtMove: String? = null
@@ -196,17 +232,28 @@ class VideoDetector(
     /** No page any more (the site closed, its renderer gone): nothing is kept. */
     fun clear() = reset(keepNewPage = false)
 
-    private fun reset(keepNewPage: Boolean) = change {
+    private fun reset(keepNewPage: Boolean) {
+        change { forget(keepNewPage) }
+        // The checks of the page that was left would only be in the way of the new one's.
+        val left = synchronized(lock) { running.filter { candidates[it.candidate.key] !== it.candidate }.also { running.removeAll(it) } }
+        left.forEach { it.job?.cancel() }
+    }
+
+    /** Called inside [change]. */
+    private fun forget(keepNewPage: Boolean) {
         val now = clock()
         val requested = mainFrameAt?.takeIf { keepNewPage && now - it in 0..PENDING_NS }
         mainFrameAt = null
         movedAt = null
+        pendingSince = null
+        left.clear()
         least = MIN_BYTES
         cutoff = requested ?: if (keepNewPage) now else now + 1
         candidates.values.removeAll { it.foundAt < cutoff }
         owned.values.removeAll { it.at < cutoff }
         qualityOf.keys.retainAll(owned.keys)
         pieceFolders.values.removeAll { it < cutoff }
+        adverts.values.removeAll { it < cutoff }
         series.values.forEach { keys -> keys.retainAll(candidates.keys) }
         series.values.removeAll { it.isEmpty() }
         pieceSeries.retainAll(series.keys)
@@ -233,10 +280,15 @@ class VideoDetector(
         val at = movedAt ?: return
         // What the page shows now is known once it has been looked at since.
         if (scannedAt < at) return
-        val offered = candidates.values.filter { it.state == State.OFFERED }
+        val offered = candidates.values.filter { it.shown }
         val another = active != activeAtMove && activeAt >= at && offered.any { it.key == active }
         if (!another && offered.none { it.foundAt >= at && (it.requested || it.strength == Strength.STRONG) }) return
-        candidates.values.removeAll { it.state != State.REJECTED && it.state != State.CHECKING && it.foundAt < at && it.usedAt < at && it.key != active && it.key !in inPage }
+        val old = candidates.values.filter { it.state != State.REJECTED && it.state != State.CHECKING && it.foundAt < at && it.usedAt < at && it.key != active && it.key !in inPage }
+        for (c in old) {
+            candidates.remove(c.key)
+            // What came instead may only be an advert before it.
+            if (c.stream && c.state == State.OFFERED && left.size < MAX_OFFERED) left[c.key] = c
+        }
     }
 
     // ---- Where candidates come from ----
@@ -246,11 +298,13 @@ class VideoDetector(
      * [mediaLoad]: a `<video>` or `<audio>` element loading it (see [VideoSources.isMediaLoad]).
      */
     fun fromRequest(url: String, referer: String?, mediaLoad: Boolean = false) {
-        touch(url)
+        // Every request of the page comes by here: its address is taken apart once.
+        val parsed = url.toHttpUrlOrNull() ?: return
+        touchKey(keyOf(parsed))
         when {
-            StreamAddress.mightBeStream(url) -> offer(url, referer, Strength.PLAYLIST, requested = true)
-            mediaLoad && VideoSources.isSavableMediaUrl(url) -> offer(url, referer, Strength.STRONG, requested = true)
-            VideoSources.isVideoFileUrl(url) -> offer(url, referer, Strength.WEAK, requested = true)
+            StreamAddress.mightBeStream(parsed) -> offer(url, referer, Strength.PLAYLIST, requested = true)
+            mediaLoad && VideoSources.isSavableMediaUrl(parsed) -> offer(url, referer, Strength.STRONG, requested = true)
+            VideoSources.isVideoFileUrl(parsed) -> offer(url, referer, Strength.WEAK, requested = true)
         }
     }
 
@@ -309,9 +363,23 @@ class VideoDetector(
             }
             // A video file plays from its own address; for one a script feeds, its requests tell which it is.
             PageReport.Kind.PLAYING -> touch(report.url)
+            PageReport.Kind.ADVERT -> advert(report.url)
             // Not videos: the tab's own (see BrowserTab.reported).
             PageReport.Kind.TEXT, PageReport.Kind.FORM, PageReport.Kind.WINDOW -> Unit
         }
+    }
+
+    /** An ad server named the video at [url]: it is an advert, whether the page has asked for it yet or not. */
+    private fun advert(url: String) = change {
+        val key = keyOf(url) ?: return@change
+        if (adverts.size < MAX_CANDIDATES) adverts.putIfAbsent(key, clock())
+        val c = candidates[key] ?: return@change
+        c.advert = true
+        if (active != key) return@change
+        // The video under it is the one meant.
+        val under = candidates.values.filter { it.shown }.maxByOrNull { it.usedAt }
+        active = under?.key
+        activeAt = under?.usedAt ?: Long.MIN_VALUE
     }
 
     /**
@@ -323,11 +391,14 @@ class VideoDetector(
             val now = clock()
             for (c in candidates.values) {
                 if (c.state == State.FAILED || (c.state == State.OFFERED && c.details?.failed == true)) {
+                    c.again = c.state == State.OFFERED
                     c.state = State.WAITING
                     c.notBefore = now
                     c.tries = 0
                 }
             }
+            // The user asked: shown again, however long it went on before.
+            pendingSince = null
         }
         pump()
     }
@@ -338,7 +409,7 @@ class VideoDetector(
      */
     fun includeSmall() {
         change {
-            if (candidates.values.any { it.state == State.OFFERED }) return@change
+            if (candidates.values.any { it.shown }) return@change
             least = SMALL_BYTES
             for (c in candidates.values) {
                 val bytes = c.bytes ?: continue
@@ -384,7 +455,7 @@ class VideoDetector(
 
     fun activity(): Activity = synchronized(lock) {
         val one = active?.let { candidates[it] }
-        Activity(active?.takeIf { one?.state == State.OFFERED }, HashMap(activeVariant), HashMap(activeVariantAt), one?.refusal)
+        Activity(active?.takeIf { one?.shown == true }, HashMap(activeVariant), HashMap(activeVariantAt), one?.refusal)
     }
 
     /** What couldn't be saved is checked again, now: a live broadcast may be over. */
@@ -409,16 +480,22 @@ class VideoDetector(
 
     /** The page asked for [url]: when it is an offered video or one of its own addresses, that video is the one in the player. */
     private fun touch(url: String) {
-        val key = keyOf(url) ?: return
-        synchronized(lock) {
+        touchKey(keyOf(url) ?: return)
+    }
+
+    private fun touchKey(key: String) {
+        val back = synchronized(lock) {
             // A candidate not offered yet keeps it for when it is; a piece of nothing offered says nothing.
             val own = candidates[key]
-            if (own != null && own.state != State.OFFERED && own.refusal == null && key !in owned) {
+            if (own != null && !own.shown && own.refusal == null && key !in owned) {
                 own.requestedAt = clock()
                 own.usedAt = own.requestedAt
                 return
             }
             val owner = if (own != null && key !in owned) key else owned[key]?.stream ?: return
+            if (candidates[owner]?.advert == true) return
+            val back = if (owner in candidates) null else left.remove(owner)
+            if (back != null) candidates[owner] = back
             active = owner
             activeAt = clock()
             candidates[owner]?.usedAt = activeAt
@@ -427,7 +504,9 @@ class VideoDetector(
                 activeVariant[owner] = quality
                 activeVariantAt[owner] = activeAt
             }
+            back != null
         }
+        if (back) change {}
     }
 
     // ---- Candidates ----
@@ -453,6 +532,7 @@ class VideoDetector(
                     // Its answer turned out to be a playlist: read again as one.
                     existing.maybePlaylist = true
                     existing.strength = Strength.PLAYLIST
+                    existing.again = existing.state == State.OFFERED
                     existing.state = State.WAITING
                     existing.notBefore = now
                 } else if (strength < existing.strength) {
@@ -467,6 +547,8 @@ class VideoDetector(
             if (candidates.size >= MAX_CANDIDATES) evict()
             val c = Candidate(key, referer, strength, now, playlist || strength == Strength.PLAYLIST, requested)
             c.bytes = bytes
+            c.advert = key in adverts
+            left.remove(key)
             candidates[key] = c
             judgeBeforeChecking(c, now)
         }
@@ -488,7 +570,7 @@ class VideoDetector(
             State.REJECTED -> {
                 // Rejected as a piece or as too small for what a script fetched: a `<video>` playing
                 // it, or the page naming it, says otherwise, unless a stream owns it.
-                if (c.key !in owned) {
+                if (c.key !in owned && !c.advert) {
                     val bytes = c.bytes
                     if (bytes == null) {
                         c.state = State.WAITING
@@ -504,7 +586,8 @@ class VideoDetector(
 
     /** Called inside [change]: what can be said of a new candidate without asking the server. */
     private fun judgeBeforeChecking(c: Candidate, now: Long) {
-        if (c.key in owned) {
+        // An advert's file needs no check; its playlist does, to know its pieces.
+        if (c.key in owned || (c.advert && !c.maybePlaylist)) {
             c.state = State.REJECTED
             return
         }
@@ -537,7 +620,7 @@ class VideoDetector(
     private fun evict() {
         val victim = candidates.values.firstOrNull { it.state == State.REJECTED }
             ?: candidates.values.firstOrNull { it.state == State.WAITING && it.strength == Strength.WEAK }
-            ?: candidates.values.firstOrNull { it.state == State.FAILED || it.state == State.WAITING }
+            ?: candidates.values.firstOrNull { !it.shown && (it.state == State.FAILED || it.state == State.WAITING) }
             ?: return
         candidates.remove(victim.key)
     }
@@ -548,31 +631,59 @@ class VideoDetector(
     private fun pump() {
         val verifier = verifier ?: return
         val scope = scope ?: return
-        val toStart = ArrayList<Candidate>()
-        var nextAt = Long.MAX_VALUE
+        val toStart = ArrayList<Check>()
+        val given = ArrayList<Check>()
         synchronized(lock) {
             val now = clock()
-            while (started.isNotEmpty() && now - started.first() > MINUTE_NS) started.removeFirst()
+            var nextAt = Long.MAX_VALUE
+            fun again(at: Long) {
+                nextAt = minOf(nextAt, at)
+            }
+            while (started.isNotEmpty() && now - started.first().first > MINUTE_NS) started.removeFirst()
+            val asked = started.groupingBy { it.second }.eachCountTo(HashMap())
+            // Whose server keeps the app waiting already waits for the others.
+            val slow = running.filter { !it.early && now - it.at >= SLOW_NS }.mapTo(HashSet()) { it.candidate.site }
             val waiting = candidates.values.filter { it.state == State.WAITING }
-                .sortedWith(compareBy<Candidate> { it.strength }.thenBy { it.foundAt })
+                .sortedWith(compareBy<Candidate> { it.advert }.thenBy { it.strength }.thenBy { it.tries }.thenBy { !it.requested }.thenBy { it.site in slow }.thenBy { it.foundAt })
             for (c in waiting) {
                 val readyAt = readyAt(c)
                 if (readyAt > now) {
-                    nextAt = minOf(nextAt, readyAt)
+                    again(readyAt)
                     continue
                 }
-                if (checking >= MAX_CHECKING) break
-                if (started.size >= BUDGET) {
-                    nextAt = minOf(nextAt, started.first() + MINUTE_NS + 1)
+                // Those that take long don't count: an advert's slow server would keep the video waiting.
+                val quick = running.filter { !it.early && now - it.at < SLOW_NS }
+                if (quick.size >= MAX_CHECKING) {
+                    again(quick.minOf { it.at } + SLOW_NS)
                     break
                 }
+                val ofSite = quick.filter { it.candidate.site == c.site }
+                if (ofSite.size >= MAX_OF_SITE) {
+                    again(ofSite.minOf { it.at } + SLOW_NS)
+                    continue
+                }
+                // Many of one kind don't use up the minute for another that has had few.
+                val room = if (asked.getOrDefault(c.kind, 0) < FEW) BUDGET + SPARE else BUDGET
+                if (started.size >= room) {
+                    again(started[started.size - room].first + MINUTE_NS + 1)
+                    continue
+                }
+                if (running.size >= MAX_RUNNING) {
+                    // The one that has taken longest makes way; tried again later as any that failed.
+                    val oldest = running.minBy { it.at }
+                    given += oldest
+                    settle(oldest, Verdict.Failed)
+                }
                 c.state = State.CHECKING
-                checking++
-                if (c.maybePlaylist) playlistsChecking++
-                started.addLast(now)
-                toStart += c
+                val check = Check(c, now, c.maybePlaylist)
+                running += check
+                started.addLast(now to c.kind)
+                asked.merge(c.kind, 1, Int::plus)
+                toStart += check
             }
             updateReading()
+            // Woken to say that it has been long enough.
+            if (reading) pendingSince?.let { again(it + READING_NS) }
             if (nextAt != Long.MAX_VALUE && (wake?.isActive != true || nextAt < wakeAt)) {
                 wake?.cancel()
                 wakeAt = nextAt
@@ -584,57 +695,127 @@ class VideoDetector(
                 }
             }
         }
-        for (c in toStart) {
-            val request = VerifyRequest(c.key, c.referer, c.strength, c.maybePlaylist)
-            scope.launch {
-                val verdict = try {
-                    verifier.verify(request)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // A page decides what is checked here: anything going wrong means "not now".
-                    Verdict.Failed
-                }
-                change { settle(c, request, verdict) }
-                pump()
-            }
+        if (given.isNotEmpty()) {
+            given.forEach { it.job?.cancel() }
+            // One that plays may be offered unchecked now.
+            change {}
         }
+        for (check in toStart) check.job = scope.launch { run(check, verifier) }
+    }
+
+    private suspend fun run(check: Check, verifier: VideoVerifier) {
+        val c = check.candidate
+        val verdict = try {
+            withTimeoutOrNull(CHECK_MS) {
+                verifier.verify(VerifyRequest(c.key, c.referer, c.strength, check.playlist)) { known ->
+                    val ready = Ready(known)
+                    change { offerEarly(check, ready) }
+                    pump()
+                }
+            } ?: Verdict.Failed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A page decides what is checked here: anything going wrong means "not now".
+            Verdict.Failed
+        }
+        val ready = Ready(verdict)
+        change { settle(check, verdict, ready) }
+        pump()
     }
 
     /** When [c] may be checked: a file a script fetched waits a moment, and for the playlists being read. */
     private fun readyAt(c: Candidate): Long {
         if (c.strength != Strength.WEAK) return c.notBefore
-        if (playlistsChecking > 0) return maxOf(c.notBefore, c.foundAt + HOLD_NS)
+        if (running.any { it.playlist }) return maxOf(c.notBefore, c.foundAt + HOLD_NS)
         return c.notBefore
     }
 
-    /** Called inside [change]: what checking [c] found. */
-    private fun settle(c: Candidate, request: VerifyRequest, verdict: Verdict) {
-        checking--
-        if (request.maybePlaylist) playlistsChecking--
+    /**
+     * What a verdict says belongs to its stream, as it is kept: worked out before the lock is taken, as
+     * a long film has thousands of pieces and the page's own requests wait for the lock.
+     */
+    private class Ready(val verdict: Verdict) {
+        class Own(val key: String, val quality: String?)
+        val own: List<Own>
+        val folders: Set<String>
+
+        init {
+            val hide = when (verdict) {
+                is Verdict.Stream -> verdict.hide
+                is Verdict.NotVideo -> verdict.hide
+                else -> emptySet()
+            }
+            val qualities = HashMap<String, String>()
+            val folders = LinkedHashSet<String>()
+            own = hide.asSequence().take(MAX_OWNED).mapNotNull { url ->
+                val parsed = url.toHttpUrlOrNull() ?: return@mapNotNull null
+                val key = keyOf(parsed)
+                if (verdict is Verdict.Stream && !StreamAddress.mightBeStream(parsed) && folders.size < MAX_PIECE_FOLDERS) folderOf(parsed)?.let(folders::add)
+                val quality = (verdict as? Verdict.Stream)?.qualityOf?.get(url)
+                Own(key, quality?.let { qualities.getOrPut(it) { keyOf(it) ?: it } })
+            }.toList()
+            this.folders = folders
+        }
+    }
+
+    /** Called inside [change]: [check] isn't over, but [ready] is enough to offer its video. */
+    private fun offerEarly(check: Check, ready: Ready) {
+        if (check !in running) return
+        check.early = true
+        val c = check.candidate
+        if (candidates[c.key] !== c || c.state != State.CHECKING) return
+        judge(c, ready.verdict, ready)
+        c.again = c.state == State.OFFERED
+        c.state = State.CHECKING
+        if (c.again) nowActive(c)
+    }
+
+    /** Called inside the lock: what [check] found. */
+    private fun settle(check: Check, verdict: Verdict, ready: Ready? = null) {
+        // Given up meanwhile.
+        if (!running.remove(check)) return
+        val c = check.candidate
         // Gone meanwhile (a new page), or found again as something else.
         if (candidates[c.key] !== c || c.state != State.CHECKING) return
-        val now = clock()
-        when (verdict) {
-            Verdict.Failed -> {
-                if (c.tries < retryDelaysMs.size) {
-                    c.state = State.WAITING
-                    c.notBefore = now + retryDelaysMs[c.tries] * 1_000_000L
-                    c.tries++
-                } else {
-                    c.state = State.FAILED
-                }
-                // What a `<video>` element plays is offered even unchecked, once no try is left (it may be checked when chosen).
-                if (c.state == State.FAILED && c.strength == Strength.STRONG) offerUnchecked(c)
+        when {
+            verdict != Verdict.Failed -> judge(c, verdict, ready ?: Ready(verdict))
+            // What was known early is enough.
+            check.early -> c.state = if (c.again && c.key !in owned) State.OFFERED else State.REJECTED
+            c.tries < retryDelaysMs.size -> {
+                c.state = State.WAITING
+                c.notBefore = clock() + retryDelaysMs[c.tries] * 1_000_000L
+                c.tries++
             }
+            else -> {
+                c.state = State.FAILED
+                // What a `<video>` element plays is offered even unchecked, once no try is left (it may be checked when chosen).
+                if (c.strength == Strength.STRONG) offerUnchecked(c)
+            }
+        }
+        if (c.state != State.WAITING) c.again = false
+        if (c.state == State.OFFERED || c.refusal != null) nowActive(c)
+    }
+
+    /** Called inside [change]: asked for by the page since what it asked for last, [c] is the one in its player. */
+    private fun nowActive(c: Candidate) {
+        if (c.advert || c.requestedAt == Long.MIN_VALUE || c.requestedAt < activeAt) return
+        active = c.key
+        activeAt = c.requestedAt
+    }
+
+    /** Called inside [change]: whether [c] is offered, now that the server has answered. */
+    private fun judge(c: Candidate, verdict: Verdict, ready: Ready) {
+        when (verdict) {
+            Verdict.Failed -> Unit
             is Verdict.NotVideo -> {
-                own(verdict.hide, emptyMap(), c.key, now, pieces = false)
+                own(ready, c.key, pieces = false)
                 c.state = State.REJECTED
                 // One of another stream's playlists says nothing of its own.
-                c.refusal = verdict.refusal.takeIf { c.key !in owned }
+                c.refusal = verdict.refusal.takeIf { c.key !in owned && !c.advert }
             }
             is Verdict.Stream -> {
-                own(verdict.hide, verdict.qualityOf, c.key, now, pieces = true)
+                own(ready, c.key, pieces = true)
                 c.stream = true
                 c.details = verdict.details
                 c.bytes = verdict.details.sizeBytes
@@ -650,28 +831,23 @@ class VideoDetector(
                 c.state = if (verdict.video && big && !piece && c.key !in owned) State.OFFERED else State.REJECTED
             }
         }
-        // Asked for by the page since what it asked for last: the one in its player.
-        if ((c.state == State.OFFERED || c.refusal != null) && c.requestedAt != Long.MIN_VALUE && c.requestedAt >= activeAt) {
-            active = c.key
-            activeAt = c.requestedAt
-        }
     }
 
-    /** Called inside [change]: [hide] belong to [stream]; any of them found on their own goes. */
-    private fun own(hide: Set<String>, qualities: Map<String, String>, stream: String, now: Long, pieces: Boolean) {
-        for (url in hide) {
+    /** Called inside [change]: what is in [ready] belongs to [stream]; any of it found on its own goes. */
+    private fun own(ready: Ready, stream: String, pieces: Boolean) {
+        val now = clock()
+        val owner = Owner(stream, now)
+        for (one in ready.own) {
             if (owned.size >= MAX_OWNED) break
-            val key = keyOf(url) ?: continue
-            if (key == stream) continue
-            owned[key] = Owner(stream, now)
-            qualities[url]?.let { qualityOf[key] = keyOf(it) ?: it }
-            if (pieces && !StreamAddress.mightBeStream(key) && pieceFolders.size < MAX_PIECE_FOLDERS) {
-                folderOf(key)?.let { pieceFolders.putIfAbsent(it, now) }
-            }
-            candidates[key]?.let { other ->
+            if (one.key == stream) continue
+            owned[one.key] = owner
+            if (one.quality != null) qualityOf[one.key] = one.quality
+            candidates[one.key]?.let { other ->
+                other.again = false
                 if (other.state != State.CHECKING) other.state = State.REJECTED
             }
         }
+        for (folder in ready.folders) if (pieceFolders.size < MAX_PIECE_FOLDERS) pieceFolders.putIfAbsent(folder, now)
         // Files a script fetched from the folders its pieces are in.
         if (pieces) {
             for (other in candidates.values) {
@@ -682,9 +858,15 @@ class VideoDetector(
         }
     }
 
-    /** Called inside the lock. */
+    /**
+     * Called inside the lock. An advert can go on naming new addresses for as long as it plays: after
+     * [READING_NS] without a break nothing is said to be read any more, though it goes on.
+     */
     private fun updateReading() {
-        val now = candidates.values.any { it.strength != Strength.WEAK && (it.state == State.WAITING || it.state == State.CHECKING) }
+        val pending = candidates.values.any { it.strength != Strength.WEAK && !it.advert && (it.state == State.WAITING || it.state == State.CHECKING) }
+        val since = if (pending) pendingSince ?: clock() else null
+        pendingSince = since
+        val now = since != null && clock() - since < READING_NS
         if (now != reading) {
             reading = now
             onReading(now)
@@ -697,7 +879,7 @@ class VideoDetector(
             block()
             leaveOld()
             updateReading()
-            val offered = candidates.values.filter { it.state == State.OFFERED }
+            val offered = candidates.values.filter { it.shown }
             // Never too many: the biggest.
             val kept = if (offered.size <= MAX_OFFERED) offered else offered.sortedByDescending { it.bytes ?: -1 }.take(MAX_OFFERED).toSet().let { keep -> offered.filter { it in keep } }
             val now = kept.map { Found(VideoSource(it.key, it.referer, it.stream), it.details ?: VideoDetails()) }
@@ -719,8 +901,25 @@ class VideoDetector(
         const val SMALL_BYTES = 48L * 1024
 
         val RETRY_DELAYS_MS = listOf(2_000L, 6_000L)
-        const val MAX_CHECKING = 4
+        const val MAX_CHECKING = 6
+
+        /** ...of them for one site. */
+        const val MAX_OF_SITE = 4
+
+        /** ...and with those that take longer than [SLOW_NS]. */
+        const val MAX_RUNNING = 16
+        const val SLOW_NS = 2_000_000_000L
+
+        /** A check that has said nothing by now failed. */
+        const val CHECK_MS = 30_000L
+
+        /** How long, without a break, addresses are said to be read (see [onReading]). */
+        const val READING_NS = 10_000_000_000L
         const val BUDGET = 60
+
+        /** Checks beyond [BUDGET], for kinds of address (see [Candidate.kind]) that have had fewer than [FEW] in the minute. */
+        const val SPARE = 20
+        const val FEW = 5
         const val MAX_CANDIDATES = 300
         const val MAX_OFFERED = 30
         const val MAX_OWNED = 50_000
@@ -734,7 +933,7 @@ class VideoDetector(
         const val WEAK_DELAY_NS = 1_500_000_000L
 
         /** ...and at most this long for playlists being read. */
-        const val HOLD_NS = 15_000_000_000L
+        const val HOLD_NS = 8_000_000_000L
 
         /** A main-frame request older than this did not lead to the page now starting (it was a download, say). */
         const val PENDING_NS = 10_000_000_000L
@@ -748,7 +947,11 @@ class VideoDetector(
          * `bytestart=`/`byteend=`): a player asking for a file in parts asks for the same file.
          */
         fun keyOf(url: String): String? {
-            val parsed = url.toHttpUrlOrNull() ?: return null
+            return keyOf(url.toHttpUrlOrNull() ?: return null)
+        }
+
+        private fun keyOf(parsed: HttpUrl): String {
+            if (parsed.querySize == 0 && parsed.encodedFragment == null) return parsed.toString()
             val b = parsed.newBuilder().fragment(null)
             for (name in parsed.queryParameterNames) {
                 val lower = name.lowercase()
@@ -761,11 +964,17 @@ class VideoDetector(
 
         /** The folder an address is in: scheme, host, port and path up to its name; null when it has none. */
         fun folderOf(url: String): String? {
-            val parsed = url.toHttpUrlOrNull() ?: return null
+            return folderOf(url.toHttpUrlOrNull() ?: return null)
+        }
+
+        private fun folderOf(parsed: HttpUrl): String? {
             val path = parsed.encodedPath
             if (path.endsWith('/')) return null
             return "${parsed.scheme}://${parsed.host}:${parsed.port}${path.substringBeforeLast('/')}/"
         }
+
+        /** Which addresses have the same owner, near enough to share out checks: the end of the server's name. */
+        private fun siteOf(url: String): String = url.toHttpUrlOrNull()?.host.orEmpty().split('.').takeLast(2).joinToString(".")
 
         /** "folder/seg-#.mp4" for a numbered name; null for a name without a number. */
         fun seriesOf(url: String): String? {

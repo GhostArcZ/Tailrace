@@ -45,6 +45,9 @@ data class PageReport(
 
         /** The page opens a window for [url]. */
         WINDOW,
+
+        /** An advert's own video: an ad server's answer (VAST) names it. */
+        ADVERT,
     }
 
     companion object {
@@ -68,6 +71,7 @@ data class PageReport(
                     "t" -> Kind.TEXT
                     "f" -> Kind.FORM
                     "w" -> Kind.WINDOW
+                    "a" -> Kind.ADVERT
                     else -> return null
                 }
                 PageReport(
@@ -98,6 +102,7 @@ data class PageReport(
  *   (a piece of a stream is small and whole; a part of a file is a range);
  * - media addresses inside a JSON or text answer (a player's settings, an API's answer), as yt-dlp
  *   finds them in a page;
+ * - the videos an ad server's answer (VAST) names, so that an advert isn't taken for the page's video;
  * - a `<video>` that begins to play, so a player in another site's frame, which the page's scan
  *   can't look into, is known to have played;
  * - a playlist with no address to read it from: written in one of the frame's scripts, put together
@@ -147,7 +152,10 @@ function looks(s){s=(s||'').replace(/^\uFEFF/,'').replace(/^\s+/,'');
 return s.indexOf('#EXTM3U')===0||(s.charAt(0)==='<'&&s.slice(0,4000).indexOf('<MPD')>=0);}
 var LINKS=/https?:(?:\\?\/){2}[^"'\s<>]+?\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:\?[^"'\s<>]*)?(?=["'\s<>,\]}]|$)/gi;
 function scan(t){if(!/m3u8|\.mpd|\.mp4|\.webm|\.m4v|\.mov/i.test(t))return;LINKS.lastIndex=0;var m,n=0;
-while((m=LINKS.exec(t))&&n<30){n++;post('u',m[0].replace(/\\\//g,'/').replace(/\\u0026/gi,'&'));}}
+while((m=LINKS.exec(t))&&n<30){n++;post('u',m[0].replace(/\\\//g,'/').replace(/\\u0026/gi,'&').replace(/&amp;/g,'&'));}}
+function vast(t){return t.charAt(0)==='<'&&/<(VAST|(vmap:)?VMAP)[\s>]/i.test(t.slice(0,2000));}
+function adverts(t){if(!/<MediaFile\b/i.test(t))return;t=t.replace(/\\[nrt]/g,' ').replace(/\\\//g,'/').replace(/\\u0026/gi,'&');
+var re=/<MediaFile\b[^>]*>\s*(?:<!\[CDATA\[)?\s*(https?:[^\]<\s]+)/gi,m,n=0;while((m=re.exec(t))&&n++<60)post('a',m[1].replace(/&amp;/g,'&'));}
 var LIMIT=2000000,texts=0,told={};
 function text(t,u){if(!t||t.length>LIMIT||texts>=60)return;t=t.replace(/^\uFEFF/,'').replace(/^\s+/,'');
 var id=(u||'')+'|'+t.length+t.slice(0,300)+t.slice(-300);if(told[id])return;told[id]=1;texts++;
@@ -157,7 +165,7 @@ if(!u)return;var n=parseInt(len||'-1',10),plain=/^https?:/i.test(u)&&/^(get)?$/i
 if(typed(ct)){if(plain)post('m',u);else body(function(t){if(looks((t||'').slice(0,4096)))text(t,u);});return;}
 if(media(ct)||(generic(ct)&&MEXT.test(u))){post('v',u,{t:ct||'',n:isNaN(n)?-1:n,s:status,r:(ranged||status===206)?1:0});return;}
 if(!texty(ct)||n>LIMIT||/event-stream|ndjson|jsonl|jsonlines/i.test(ct||''))return;if(n<0&&!/json|text|javascript|xml|mpegurl/i.test(ct||''))return;
-body(function(t){if(!t)return;t=t.slice(0,LIMIT);if(looks(t.slice(0,4096))){if(plain)post('m',u);else text(t,u);}else scan(t);});}
+body(function(t){if(!t)return;t=t.slice(0,LIMIT);if(looks(t.slice(0,4096))){if(plain)post('m',u);else text(t,u);}else{var x=t.replace(/^\uFEFF?\s+/,'');adverts(x);if(!vast(x))scan(t);}});}
 function hasRange(h){try{if(!h)return false;if(typeof h.get==='function')return !!h.get('range');
 if(Array.isArray(h))return h.some(function(x){return /^range$/i.test(x[0]);});
 for(var k in h)if(/^range$/i.test(k))return true;}catch(e){}return false;}

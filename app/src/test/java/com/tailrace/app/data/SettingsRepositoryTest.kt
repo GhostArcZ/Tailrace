@@ -16,8 +16,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +42,18 @@ class SettingsRepositoryTest {
     @Test
     fun filesGoToTheDownloadFolderItselfByDefault() = runBlocking {
         assertEquals("Download", repository.settings.first().defaultFolder)
+    }
+
+    @Test
+    fun whatIsNoSettingChangesNoSetting() = runBlocking {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val following = scope.launch { repository.settings.collect { seen += it.defaultFolder } }
+        withTimeout(5_000) { while (seen.isEmpty()) delay(5) }
+        repeat(3) { repository.setDownloadsFilter("filter $it") }
+        repository.setDefaultFolder("Download/ISOs")
+        withTimeout(5_000) { while (seen.last() != "Download/ISOs") delay(5) }
+        following.cancel()
+        assertEquals(listOf("Download", "Download/ISOs"), seen)
     }
 
     @Test

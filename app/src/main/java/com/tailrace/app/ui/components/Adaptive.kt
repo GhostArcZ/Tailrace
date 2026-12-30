@@ -1,5 +1,8 @@
 package com.tailrace.app.ui.components
 
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.lazy.LazyListState
@@ -62,6 +65,41 @@ class NavScrimState {
 }
 
 val LocalNavScrim = staticCompositionLocalOf { NavScrimState() }
+
+/**
+ * The colour of a screen that has one of its own (the Browser's private tabs), for what the app draws
+ * around it: behind the clock, and under the floating nav. While one screen gives way to another both
+ * are there for a moment; the one that came last counts.
+ */
+@Stable
+class ScreenColorState(private val around: ScreenColorState? = null) {
+    private val shown = mutableStateListOf<Color>()
+
+    /** Null: the theme's surface, as almost every screen. */
+    val color: Color? get() = shown.lastOrNull()
+
+    fun show(color: Color) {
+        shown += color
+        around?.show(color)
+    }
+
+    fun leave(color: Color) {
+        shown -= color
+        around?.leave(color)
+    }
+}
+
+val LocalScreenColor = staticCompositionLocalOf { ScreenColorState() }
+
+/** While this is shown the app draws [color] around the screen; null: the theme's surface. */
+@Composable
+fun OwnScreenColor(color: Color?) {
+    val state = LocalScreenColor.current
+    DisposableEffect(state, color) {
+        color?.let(state::show)
+        onDispose { color?.let(state::leave) }
+    }
+}
 
 /** Shows the floating nav again after scrolling hid it. */
 val LocalShowMainNav = staticCompositionLocalOf<() -> Unit> { {} }

@@ -52,6 +52,12 @@ class LinksTest {
 
 class SharedTextTest {
     @Test
+    fun aLinkTooLongToKeepIsNoLink() {
+        assertNull(Links.normalize("https://e.example/" + "a".repeat(1_000_000)))
+        assertEquals(10_018, Links.normalize("https://e.example/" + "a".repeat(10_000))?.length)
+    }
+
+    @Test
     fun findsTheLinkInSharedText() {
         assertEquals("https://example.com/a.iso", Links.firstUrlIn("Grab it here: https://example.com/a.iso."))
         assertEquals("http://x.org/f?id=1&k=2", Links.firstUrlIn("(see http://x.org/f?id=1&k=2)"))
@@ -87,6 +93,17 @@ class SharedTextTest {
         // A name that isn't encoded cuts the link short; its trackers still aren't links.
         val raw = "magnet:?xt=urn:btih:$hash&dn=Don't Look Up&tr=http://tracker.example/announce&ws.1=https://seed.example/a"
         assertEquals(1, Links.allLinksIn(raw).size)
+    }
+
+    @Test
+    fun aBracketAfterALinkIsItsOwnOnlyWhenOpenedThere() {
+        assertEquals("https://e.example/Foo_(bar)", Links.firstUrlIn("(see https://e.example/Foo_(bar))."))
+        assertEquals("https://e.example/a[1]{2}", Links.firstUrlIn("https://e.example/a[1]{2}]}!"))
+    }
+
+    @Test(timeout = 5_000)
+    fun veryLongPunctuationIsReadAtOnce() {
+        assertEquals("https://e.example/a", Links.firstUrlIn("https://e.example/a" + ")".repeat(200_000)))
     }
 
     @Test

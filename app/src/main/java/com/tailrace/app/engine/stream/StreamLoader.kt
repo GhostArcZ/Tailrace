@@ -29,28 +29,26 @@ class StreamLoader(client: OkHttpClient) {
     }
 
     /**
-     * Reads a playlist a page asked for. One whose address says what it is goes to its own reader;
-     * one that only might be a stream ([StreamAddress.mightBeStream], an address a page's player
-     * reported) is read once and told apart by what it holds.
+     * Reads a playlist a page asked for, told apart by what it holds: whether it can be saved (as [probe]
+     * says) and what else belongs to it, each of its playlists read once. [early] hears as soon as it is known that it can be saved, before all that belongs to it is.
      */
-    suspend fun classify(url: String, session: BrowserSession?): StreamClassification = when {
-        StreamAddress.isDash(url) -> dash.classify(url, session)
-        StreamAddress.isHls(url) -> hls.classify(url, session)
-        else -> try {
-            val fetched = fetcher.fetch(url, session)
-            val text = fetched.text.orEmpty()
-            when {
-                fetched.code !in 200..299 -> StreamClassification.Failed
-                HlsParser.looksLikePlaylist(text) -> hls.classify(fetched, session)
-                DashParser.looksLikeManifest(text) -> dash.classify(fetched)
-                else -> StreamClassification.NotAPlaylist
-            }
+    suspend fun look(url: String, session: BrowserSession?, early: (StreamLook) -> Unit = {}): StreamLook {
+        val fetched = try {
+            fetcher.fetch(url, session)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: java.io.IOException) {
-            StreamClassification.Failed
+            return StreamLook(StreamProbe.Unreachable, StreamClassification.Failed)
         } catch (e: IllegalArgumentException) {
-            StreamClassification.Unusable
+            return StreamLook(StreamProbe.Unreachable, StreamClassification.Unusable)
+        }
+        if (fetched.code !in 200..299) return StreamLook(StreamProbe.HttpError(fetched.code), StreamClassification.Failed)
+        val text = fetched.text.orEmpty()
+        return when {
+            fetched.tooLarge -> StreamLook(StreamProbe.Refused(StreamRefusal.UNSUPPORTED), StreamClassification.Unusable)
+            HlsParser.looksLikePlaylist(text) -> hls.look(fetched, session, early)
+            DashParser.looksLikeManifest(text) -> StreamLook(dash.probe(fetched), dash.classify(fetched))
+            else -> StreamLook(StreamProbe.NotAStream, StreamClassification.NotAPlaylist)
         }
     }
 

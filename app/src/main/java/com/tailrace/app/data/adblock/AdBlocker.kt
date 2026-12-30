@@ -37,7 +37,10 @@ class OkHttpDohLookup(private val client: OkHttpClient) : DohLookup {
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body.bytes()
+            // A DNS message is no longer than this, whatever is sent in its place.
+            val source = response.body.source()
+            if (source.request(MAX_MESSAGE_BYTES + 1)) throw IOException("Too long for a DNS answer")
+            val body = source.readByteArray()
             return try {
                 DnsMessage.parse(body)
             } catch (e: IllegalArgumentException) {
@@ -52,6 +55,7 @@ class OkHttpDohLookup(private val client: OkHttpClient) : DohLookup {
 
     private companion object {
         const val DNS_MESSAGE = "application/dns-message"
+        const val MAX_MESSAGE_BYTES = 65_535L
     }
 }
 

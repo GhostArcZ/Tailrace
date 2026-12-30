@@ -180,7 +180,8 @@ from the background.
 - **Scheduled starts** use an exact alarm if the user has allowed it, else an inexact one that still
   fires while the phone sleeps. They are set again whenever the engine starts, as a force stop drops them.
 - **Notifications** are posted again only when their content changes; Android limits how often an app may
-  update them. Cancel opens the app and asks first.
+  update them. While the screen is off, progress is redrawn every 15 seconds; a download that ends or
+  stops still shows at once. Cancel opens the app and asks first.
 
 ## Storage
 
@@ -254,8 +255,9 @@ result without re-encoding.
 
 Torrents use [libtorrent](https://libtorrent.org) through libtorrent4j. `TorrentSession` owns the one
 session. A `TorrentTask` adds its torrent when it starts, and saves resume data and removes it when it
-stops. Resume data and the file list are in `files/torrents/`; the list of downloads reads only the
-latter, never native code.
+stops. Resume data and the file list are in `files/torrents/` (`TorrentRecords`); the list of downloads
+reads only the latter, never native code. `TorrentSettings` turns the app's settings, the proxy and the
+VPN into libtorrent's.
 
 **Disk settings.** One disk thread, files kept open, plain reads and writes, no memory mapping. Android's
 shared storage has crashed when many threads opened and mapped files at once.
@@ -296,7 +298,8 @@ for later, the task dials the known peers again, and clears and adds them afresh
 
 **Only over a VPN.** `AndroidVpnMonitor` follows the app's own default network, so a VPN that leaves the
 app out doesn't count. Without a VPN, torrents wait. The session is bound to the VPN's addresses; when
-there are none it is sealed to loopback, with DHT, UPnP and local discovery off.
+there are none it is sealed to loopback, with DHT, UPnP and local discovery off. Web links are fetched
+from the VPN's addresses too, so one opened just as the VPN drops fails instead of going around it.
 
 **Proxy.** HTTP or SOCKS5, for downloads, the Browser and torrents separately.
 
@@ -305,9 +308,11 @@ there are none it is sealed to loopback, with DHT, UPnP and local discovery off.
 - "Use proxy for peer connections" is on by default. With it, µTP, port mapping and local discovery are
   off, and DHT works only through SOCKS5. Web links aren't used then, as a proxy can't reach the phone's
   own loopback address.
+- At start the setting is announced before anything else runs, and what wants to connect waits until it
+  has been read. The engine, the database and the network client are then made off the main thread.
 - A WebView can't sign in to every kind of proxy. `BrowserRelay` is a small proxy inside the app that
   does it. It asks for a password made up for each run, since other apps can reach loopback ports too,
-  and it never connects directly.
+  and it never connects directly. Connections that haven't given it are few: the oldest makes way.
 - WebRTC can reveal the public address around any proxy, so it is removed from pages, and the frames and
   windows they open, while the Browser uses one.
 - If the WebView can't use a proxy, or the saved proxy can't be read, nothing is loaded. OkHttp would
@@ -324,17 +329,32 @@ older ones save their state and are rebuilt when shown. All WebViews share one r
 can crash or be ended for memory: each tab then drops its view and loads again, rather than taking the
 app down with it. A WebView is made with the activity's context, because password managers rely on it.
 
+**The screen.** `BrowserRoute` puts the parts together: `BrowserControls` does what the bar, the menus and
+the switcher ask for, `PageState` holds what is shown of a page, `PageLinks` takes the links that are no
+page (files, magnet links, other apps), `PageVideoButton` is the round button and `SwitcherState` the tab
+switcher. Every WebView's client is a `TabClient`, so a page's requests go through `PageRequests` (proxy, ad
+blocker, videos) whether it is on screen, a new window or waiting.
+
+**Questions a page asks.** A wrong certificate and a site's sign-in go through `PagePrompts`: only the tab on
+screen may ask, only for the site of its page, and a question goes away with its tab, so it never stands
+over another site's page. The address box shows no name or password from an address, and keeps the end of a
+long host in view.
+
 **Out of sight.** Pages' timers stop while the Browser isn't on screen, unless a page is handing over a
 file. They stop for all WebViews together; Android has no way to stop them for one.
 
 **Private tabs** use a WebView profile of their own. Its cookies and storage are cleared when the last
-one closes, and nothing is written to the history.
+one closes, and nothing is written to the history. They have colours of their own
+(`PrivateTheme`), whatever the app's theme.
 
 **Downloads that need a sign-in.** A download from a page keeps the user agent and the referrer. Cookies
 are never stored with it: they are read from the WebView for each request, and only for that host.
 
 **Finding videos.** `VideoDetector` combines a script that looks at the page's players with the requests
-the page makes, which also covers players inside frames of other sites. `PageVideos` groups what was
+the page makes, which also covers players inside frames of other sites. Each address is checked with its
+server, away from the screen's thread. A stream is read once (`StreamLoader.look`) and offered as soon as
+its best quality is known; the rest follows. Adverts name many addresses, often on slow servers, so one
+site gets only a share of the checks, and what an ad server names is never offered. `PageVideos` groups what was
 found into videos as the user sees them. The quality the player is on is known from the parts it asks
 for, and the height of the picture.
 
@@ -376,7 +396,9 @@ import adds what is missing. The browser history and the proxy are never include
 - With a password, the file is encrypted with AES-256-GCM, using a key from PBKDF2-HMAC-SHA256 (600,000
   rounds). A lost password can't be recovered.
 - Automatic backups keep the newest five, and delete only files they made themselves.
-- An older backup never turns off "Only over a VPN": a setting it doesn't know keeps its current value.
+- An import never turns off "Only over a VPN", and a setting an older backup doesn't know keeps its current value.
+- A backup may come from anywhere: entries too long for a database row, bookmarks that aren't web pages
+  and headers a request can't carry are left out.
 - Android's own backup leaves out the database, torrents' data and the proxy. A restored list would point
   at files the new install doesn't own.
 

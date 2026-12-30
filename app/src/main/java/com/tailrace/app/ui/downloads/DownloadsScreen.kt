@@ -1,54 +1,17 @@
 package com.tailrace.app.ui.downloads
 
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.text.BasicText
-import com.tailrace.app.ui.components.CookieShape
-import androidx.compose.ui.platform.LocalContext
-import android.provider.Settings
-import android.content.Intent
-import com.tailrace.app.ui.components.ListCacheWindow
-import com.tailrace.app.ui.components.AppLoadingIndicator
-import com.tailrace.app.ui.components.rememberBatchDeleteHandler
-import com.tailrace.app.ui.components.SelectionAction
-import com.tailrace.app.ui.components.SelectionBar
-import com.tailrace.app.ui.components.DeleteDownloadDialog
-import com.tailrace.app.ui.components.DeleteSelectedDialog
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.material3.Checkbox
-import androidx.compose.foundation.layout.size
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.slideInVertically
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.ReportDrawnWhen
-import kotlinx.coroutines.launch
-import com.tailrace.app.ui.components.ShowMainNavAtTop
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.foundation.lazy.rememberLazyListState
-import com.tailrace.app.ui.components.rememberHaptics
-import com.tailrace.app.ui.components.LocalBottomChromePadding
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -57,55 +20,37 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SwipeToDismissBoxDefaults
-import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,41 +58,24 @@ import com.tailrace.app.R
 import com.tailrace.app.data.sample.SampleData
 import com.tailrace.app.domain.model.Download
 import com.tailrace.app.domain.model.DownloadStatus
-import com.tailrace.app.domain.model.SortOrder
-import com.tailrace.app.ui.components.SortMenuButton
-import com.tailrace.app.ui.components.FileTile
-import com.tailrace.app.ui.components.RetryButton
-import com.tailrace.app.ui.components.RowText
-import com.tailrace.app.ui.components.SpeedGraph
-import com.tailrace.app.ui.components.rowText
-import com.tailrace.app.ui.components.thumbnail
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.ui.layout.Layout
-import com.tailrace.app.ui.components.DownloadProgressBar
-import com.tailrace.app.ui.components.TailraceFilterChip
+import com.tailrace.app.ui.components.AppLoadingIndicator
+import com.tailrace.app.ui.components.DeleteDownloadDialog
+import com.tailrace.app.ui.components.DeleteSelectedDialog
 import com.tailrace.app.ui.components.EmptyState
-import com.tailrace.app.ui.components.GroupedItem
-import com.tailrace.app.ui.components.LabeledField
-import com.tailrace.app.ui.components.PauseResumeButton
+import com.tailrace.app.ui.components.ListCacheWindow
+import com.tailrace.app.ui.components.LocalBottomChromePadding
 import com.tailrace.app.ui.components.PreviewTheme
 import com.tailrace.app.ui.components.ScreenPreviews
 import com.tailrace.app.ui.components.SectionHeader
-import com.tailrace.app.ui.components.LocalSpeedFormat
-import com.tailrace.app.ui.components.currentLocale
-import com.tailrace.app.ui.components.durationText
+import com.tailrace.app.ui.components.SelectionAction
+import com.tailrace.app.ui.components.SelectionBar
+import com.tailrace.app.ui.components.ShowMainNavAtTop
+import com.tailrace.app.ui.components.rememberBatchDeleteHandler
 import com.tailrace.app.ui.components.rememberFileActions
 import com.tailrace.app.ui.theme.Dimens
-import com.tailrace.app.ui.theme.GroupPosition
-import com.tailrace.app.ui.theme.ShapeTokens
 import com.tailrace.app.ui.theme.Spacing
-import com.tailrace.app.ui.theme.extendedColors
 import com.tailrace.app.ui.theme.groupPosition
-import com.tailrace.app.ui.theme.shape
-import com.tailrace.app.util.Formatters
 import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 
 @Composable
@@ -511,682 +439,6 @@ private fun SectionKind.titleRes(): Int = when (this) {
     SectionKind.EARLIER -> R.string.section_earlier
     SectionKind.COMPLETED -> R.string.section_completed
 }
-
-private fun DownloadFilter.labelRes(): Int = when (this) {
-    DownloadFilter.ALL -> R.string.filter_all
-    DownloadFilter.ACTIVE -> R.string.filter_active
-    DownloadFilter.DONE -> R.string.filter_done
-    DownloadFilter.FAILED -> R.string.filter_failed
-}
-
-@Composable
-private fun DownloadsHeader(
-    searching: Boolean,
-    query: String,
-    onSearchingChange: (Boolean) -> Unit,
-    onQueryChange: (String) -> Unit,
-    onOpenSettings: () -> Unit,
-    /** Opens the Queue sheet; null while fewer than two downloads wait (no order to choose). */
-    onOpenQueue: (() -> Unit)? = null,
-    /** Covered by the selection bar: its buttons must not peek out below it, or be reachable. */
-    selecting: Boolean = false,
-) {
-    val hidden = Modifier
-        .graphicsLayer { alpha = if (selecting) 0f else 1f }
-        .then(if (selecting) Modifier.clearAndSetSemantics { } else Modifier)
-    AnimatedContent(
-        targetState = searching,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
-        label = "header",
-    ) { isSearching ->
-        if (isSearching) {
-            val focus = remember { FocusRequester() }
-            val focusManager = LocalFocusManager.current
-            val keyboard = LocalSoftwareKeyboardController.current
-            // Only as it opens: the list lets go of its header when scrolled away, and coming back to it
-            // would bring the keyboard up again.
-            var asked by rememberSaveable { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
-                if (!asked) focus.requestFocus()
-                asked = true
-            }
-            LabeledField(
-                value = query,
-                onValueChange = onQueryChange,
-                label = stringResource(R.string.downloads_search),
-                placeholder = stringResource(R.string.downloads_search_hint),
-                leadingIcon = R.drawable.ic_search,
-                enabled = !selecting,
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Search,
-                onKeyboardAction = {
-                    keyboard?.hide()
-                    focusManager.clearFocus()
-                },
-                trailing = {
-                    IconButton(onClick = { onSearchingChange(false) }, enabled = !selecting) {
-                        Icon(painterResource(R.drawable.ic_close), stringResource(R.string.downloads_close_search))
-                    }
-                },
-                modifier = Modifier
-                    .then(hidden)
-                    .padding(horizontal = Dimens.ScreenGutter, vertical = Spacing.s)
-                    .focusRequester(focus),
-            )
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = Spacing.xxl, end = Spacing.l, top = Spacing.xxl, bottom = Spacing.s),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-            ) {
-                // One line always: with every button showing (the Queue one too) the title gets
-                // smaller rather than breaking into "Download / s".
-                val titleStyle = MaterialTheme.typography.headlineLargeEmphasized
-                BasicText(
-                    text = stringResource(R.string.downloads_title),
-                    style = titleStyle.copy(color = MaterialTheme.colorScheme.onSurface),
-                    maxLines = 1,
-                    softWrap = false,
-                    autoSize = TextAutoSize.StepBased(minFontSize = TitleMinSize, maxFontSize = titleStyle.fontSize, stepSize = 1.sp),
-                    modifier = Modifier
-                        .weight(1f)
-                        // Its lower edge would show under the selection bar (Arabic letters reach further down).
-                        .graphicsLayer { alpha = if (selecting) 0f else 1f }
-                        .semantics { heading() },
-                )
-                IconButton(onClick = { onSearchingChange(true) }, enabled = !selecting, modifier = hidden) {
-                    Icon(
-                        painterResource(R.drawable.ic_search),
-                        contentDescription = stringResource(R.string.downloads_search),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (onOpenQueue == null) {
-                    // The only thing the menu would have: one tap instead of two.
-                    IconButton(onClick = onOpenSettings, enabled = !selecting, modifier = hidden) {
-                        Icon(painterResource(R.drawable.ic_tune), stringResource(R.string.settings_open), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else DownloadsMenu(onOpenSettings, onOpenQueue, enabled = !selecting, modifier = hidden)
-            }
-        }
-    }
-}
-
-/** What is needed less often, while there is an order to choose for what waits: that, and the settings. */
-@Composable
-private fun DownloadsMenu(onOpenSettings: () -> Unit, onOpenQueue: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    val choose = { action: () -> Unit ->
-        open = false
-        action()
-    }
-    Box(modifier) {
-        IconButton(onClick = { open = true }, enabled = enabled) {
-            Icon(
-                painterResource(R.drawable.ic_more_vert),
-                contentDescription = stringResource(R.string.action_more),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.queue_open)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_reorder), contentDescription = null) },
-                onClick = { choose(onOpenQueue) },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.settings_open)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_tune), contentDescription = null) },
-                onClick = { choose(onOpenSettings) },
-            )
-        }
-    }
-}
-
-/** What all downloads do together: the speed, how many and how long still, Pause all, and the last minute along the bottom. */
-@Composable
-private fun HeroCard(hero: HeroSummary, recentSpeeds: List<Long>, paused: Int, onPauseAll: (() -> Unit)?) {
-    val extended = MaterialTheme.extendedColors
-    val (speed, unit) = if (paused > 0) {
-        stringResource(R.string.status_paused) to ""
-    } else if (hero.moving) {
-        Formatters.speedParts(hero.bytesPerSecond, currentLocale(), LocalSpeedFormat.current)
-    } else {
-        stringResource(R.string.hero_finishing) to ""
-    }
-    val active = pluralStringResource(R.plurals.hero_active, hero.activeCount, hero.activeCount)
-    val detail = if (paused > 0) pluralStringResource(R.plurals.widget_paused, paused, paused) else hero.etaSeconds?.let { "$active · ${stringResource(R.string.about_time_left, durationText(it))}" } ?: active
-    val label = stringResource(R.string.hero_label)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = Dimens.ScreenGutter, end = Dimens.ScreenGutter, top = Spacing.s),
-        shape = ShapeTokens.Card,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    ) {
-        Box {
-            if (hero.moving && paused == 0) {
-                SpeedGraph(
-                    recentSpeeds,
-                    line = extended.heroIndicator.copy(alpha = HERO_LINE),
-                    fill = extended.heroTrack,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(Dimens.HeroGraph),
-                )
-            }
-            // The button goes under the words where they don't fit side by side (large text).
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = Spacing.xl, end = Spacing.l, top = Spacing.m, bottom = if (hero.moving) Dimens.HeroGraph else Spacing.l),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(Spacing.s),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    Modifier
-                        .padding(end = Spacing.s)
-                        .semantics(mergeDescendants = true) { contentDescription = listOf(label, "$speed $unit".trim(), detail).joinToString(". ") },
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                        Text(speed, style = MaterialTheme.typography.displaySmallEmphasized, softWrap = false, modifier = Modifier.alignByBaseline())
-                        if (unit.isNotEmpty()) Text(unit, style = MaterialTheme.typography.titleMedium, modifier = Modifier.alignByBaseline())
-                    }
-                    Text(detail, style = MaterialTheme.typography.bodyMedium)
-                }
-                if (onPauseAll != null) {
-                    Button(onClick = onPauseAll, modifier = Modifier.heightIn(min = Dimens.TonalButton), contentPadding = PaddingValues(horizontal = Spacing.xl)) {
-                        Icon(painterResource(R.drawable.ic_pause), contentDescription = null, modifier = Modifier.size(Dimens.IconMedium))
-                        Text(stringResource(R.string.pause_all), style = MaterialTheme.typography.labelLargeEmphasized, modifier = Modifier.padding(start = Spacing.s))
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** The filters with how many downloads each has, and the order of the list at their end. */
-@Composable
-private fun FilterRow(state: DownloadsUiState.Ready, onSelect: (DownloadFilter) -> Unit, onSortChange: (SortOrder) -> Unit) {
-    val label = stringResource(R.string.filter_label)
-    val scroll = rememberLazyListState()
-    // The one that is on is seen whole (large text leaves room for two or three).
-    LaunchedEffect(state.filter) {
-        val index = state.filters.indexOf(state.filter)
-        val shown = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-        val whole = shown != null && shown.offset >= 0 && shown.offset + shown.size <= scroll.layoutInfo.viewportEndOffset
-        if (index >= 0 && !whole) scroll.animateScrollToItem(index)
-    }
-    Row(modifier = Modifier.padding(top = Spacing.m, end = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(
-            state = scroll,
-            modifier = Modifier
-                .weight(1f)
-                .semantics { contentDescription = label },
-            contentPadding = PaddingValues(start = Dimens.ScreenGutter, end = Spacing.s),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-        ) {
-            items(state.filters, key = { it.name }) { filter ->
-                TailraceFilterChip(
-                    selected = filter == state.filter,
-                    onClick = { onSelect(filter) },
-                    label = stringResource(filter.labelRes()),
-                    count = state.counts[filter] ?: 0,
-                    alert = filter == DownloadFilter.FAILED,
-                    modifier = Modifier.animateItem(),
-                )
-            }
-        }
-        SortMenuButton(selected = state.sort, onSelect = onSortChange, enabled = !state.selecting)
-    }
-}
-
-@Composable
-private fun DownloadItem(
-    download: Download,
-    /** What a time is told from. Handed in, so a row that stays the same changes at midnight. */
-    today: LocalDate,
-    position: GroupPosition,
-    onEvent: (DownloadsEvent) -> Unit,
-    onOpen: () -> Unit,
-    onOpenFile: () -> Unit,
-    modifier: Modifier = Modifier,
-    selected: Boolean = false,
-    /** Null when not selecting. */
-    checked: Boolean? = null,
-    /** Present for queued rows when two or more downloads wait in the queue. */
-    queueIds: List<Long> = emptyList(),
-) {
-    // Deliberately not saved: the list keeps saved state per download id, and a row that was swiped
-    // must never come back already swiped away.
-    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
-    val dismissState = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
-    val deleteLabel = stringResource(R.string.action_delete)
-    val scope = rememberCoroutineScope()
-    val selectLabel = stringResource(R.string.action_select)
-    val moveUpLabel = stringResource(R.string.queue_move_up)
-    val moveDownLabel = stringResource(R.string.queue_move_down)
-    var rowHeight by remember { mutableIntStateOf(0) }
-    val queueIndex = if (checked == null && queueIds.size >= 2) queueIds.indexOf(download.id) else -1
-    SwipeToDismissBox(
-        state = dismissState,
-        // No swiping rows away while choosing several.
-        gesturesEnabled = checked == null,
-        // Swiping and long press aren't available to every input method: offer them as actions.
-        modifier = modifier.onSizeChanged { rowHeight = it.height }.semantics {
-            if (checked == null) {
-                customActions = buildList {
-                    if (queueIndex > 0) {
-                        add(CustomAccessibilityAction(moveUpLabel) {
-                            reorderIds(queueIds, download.id, -1)?.let { onEvent(DownloadsEvent.Reorder(it)) }
-                            true
-                        })
-                    }
-                    if (queueIndex in 0 until queueIds.lastIndex) {
-                        add(CustomAccessibilityAction(moveDownLabel) {
-                            reorderIds(queueIds, download.id, 1)?.let { onEvent(DownloadsEvent.Reorder(it)) }
-                            true
-                        })
-                    }
-                    add(CustomAccessibilityAction(deleteLabel) {
-                        onEvent(DownloadsEvent.RequestDelete(download.id))
-                        true
-                    })
-                    add(CustomAccessibilityAction(selectLabel) {
-                        onEvent(DownloadsEvent.StartSelection(download.id))
-                        true
-                    })
-                }
-            }
-        },
-        backgroundContent = {
-            val toEnd = dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            // Only while it is swiped: under a row at rest its edge shone through as a thin red line.
-            if (dismissState.dismissDirection != SwipeToDismissBoxValue.Settled) Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.errorContainer, position.shape())
-                    .padding(horizontal = Spacing.xxl),
-                contentAlignment = if (toEnd) Alignment.CenterStart else Alignment.CenterEnd,
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_delete),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-        },
-        // Swiping asks what to delete; the row springs back and stays until the answer is Delete.
-        onDismiss = {
-            onEvent(DownloadsEvent.RequestDelete(download.id))
-            scope.launch { dismissState.reset() }
-        },
-    ) {
-        DownloadRow(
-            download = download,
-            today = today,
-            position = position,
-            onEvent = onEvent,
-            onOpen = onOpen,
-            onOpenFile = onOpenFile,
-            selected = selected,
-            checked = checked,
-            queueIds = if (queueIndex >= 0) queueIds else emptyList(),
-            rowHeight = { rowHeight },
-        )
-    }
-}
-
-@Composable
-private fun DownloadRow(
-    download: Download,
-    today: LocalDate,
-    position: GroupPosition,
-    onEvent: (DownloadsEvent) -> Unit,
-    onOpen: () -> Unit,
-    onOpenFile: () -> Unit,
-    selected: Boolean,
-    checked: Boolean?,
-    queueIds: List<Long> = emptyList(),
-    /** The row's height in pixels, once laid out. */
-    rowHeight: () -> Int = { 0 },
-) {
-    val status = download.status
-    val scheme = MaterialTheme.colorScheme
-    GroupedItem(
-        position = position,
-        // While selecting, a tap checks or unchecks the row instead of opening it.
-        onClick = if (checked != null) ({ onEvent(DownloadsEvent.ToggleSelected(download.id)) }) else onOpen,
-        selected = selected,
-        onLongClick = if (checked == null) ({ onEvent(DownloadsEvent.StartSelection(download.id)) }) else null,
-        onLongClickLabel = stringResource(R.string.action_select),
-        checked = checked,
-    ) {
-        Row(
-            modifier = Modifier.padding(start = RowPadding, top = RowPadding, bottom = RowPadding, end = Spacing.s),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(RowPadding),
-        ) {
-            FileTile(download.category, download.thumbnail(), badge = if (download.isTorrent) R.drawable.ic_torrent else null)
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs + Spacing.xs / 2),
-            ) {
-                Text(
-                    text = download.fileName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // A finished torrent's sharing bar comes and goes with Resume and Pause: it slides,
-                // so the row grows and shrinks rather than jumps.
-                val finishedTorrent = download.isFinishedTorrent
-                AnimatedVisibility(
-                    visible = status.showsProgress() && (!finishedTorrent || status == DownloadStatus.SEEDING),
-                    enter = if (finishedTorrent) expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) else EnterTransition.None,
-                    exit = if (finishedTorrent) shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()) else ExitTransition.None,
-                ) {
-                    // No data moves while the parts are joined: a full bar would say nothing, a moving one says it's working.
-                    val progress = if (status == DownloadStatus.PROCESSING) null else download.progress
-                    val paused = status == DownloadStatus.PAUSED || status.isWaitingForCondition
-                    if (progress != null) {
-                        DownloadProgressBar(
-                            progress = progress,
-                            // A sharing torrent has all it wanted: the full bar in the sharing colour
-                            // (also while it slides away).
-                            color = when {
-                                paused -> scheme.outline
-                                finishedTorrent || status == DownloadStatus.SEEDING -> scheme.tertiary
-                                else -> scheme.primary
-                            },
-                            trackColor = if (paused) scheme.surfaceContainerHigh else scheme.secondaryContainer,
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(Dimens.ThinProgress),
-                            trackColor = scheme.secondaryContainer,
-                        )
-                    }
-                }
-                RowTextLine(
-                    rowText(download, now = today.atTime(LocalTime.NOON).atZone(ZoneId.systemDefault()).toInstant()),
-                    color = if (status.isProblem) scheme.error else scheme.onSurfaceVariant,
-                )
-            }
-            AnimatedContent(
-                targetState = checked,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                contentAlignment = Alignment.Center,
-                label = "trailing",
-            ) { isChecked ->
-                if (isChecked != null) {
-                    // Shows the state only; the whole row is the checkbox.
-                    Box(modifier = Modifier.size(Dimens.ActionButton), contentAlignment = Alignment.Center) {
-                        Checkbox(checked = isChecked, onCheckedChange = null)
-                    }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (queueIds.size >= 2) {
-                            QueueDragHandle(
-                                downloadId = download.id,
-                                fileName = download.fileName,
-                                queueIds = queueIds,
-                                rowHeight = rowHeight,
-                                onReorder = { onEvent(DownloadsEvent.Reorder(it)) },
-                            )
-                        }
-                        TrailingAction(download, onEvent, onOpenFile)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** The two ends of [text] on one line; the second goes under the first where they don't fit (large text, a long language). */
-@Composable
-private fun RowTextLine(text: RowText, color: Color) {
-    val style = MaterialTheme.typography.bodySmall
-    val gap = Spacing.s
-    Layout(
-        content = {
-            Text(text.start, style = style, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            text.end?.let { Text(it, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        },
-        modifier = Modifier.fillMaxWidth(),
-    ) { parts, constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val first = parts[0].measure(loose)
-        val second = parts.getOrNull(1)?.measure(loose)
-        val width = constraints.maxWidth
-        val beside = second == null || first.width + gap.roundToPx() + second.width <= width
-        layout(width, if (beside) maxOf(first.height, second?.height ?: 0) else first.height + second.height) {
-            first.placeRelative(0, 0)
-            second?.placeRelative(if (beside) width - second.width else 0, if (beside) 0 else first.height)
-        }
-    }
-}
-
-@Composable
-private fun QueueDragHandle(
-    downloadId: Long,
-    fileName: String,
-    queueIds: List<Long>,
-    rowHeight: () -> Int,
-    onReorder: (List<Long>) -> Unit,
-) {
-    val currentQueue by rememberUpdatedState(queueIds)
-    val currentReorder by rememberUpdatedState(onReorder)
-    val currentRowHeight by rememberUpdatedState(rowHeight)
-    val gapPx = with(LocalDensity.current) { Dimens.GroupGap.toPx() }
-    val haptics = LocalHapticFeedback.current
-    Box(
-        modifier = Modifier
-            .size(width = 32.dp, height = Dimens.ActionButton)
-            .pointerInput(downloadId) {
-                var accumulated = 0f
-                // The order as dragged so far. The saved one follows a moment later: worked out from
-                // that, a quick drag would undo its own last steps.
-                var order = emptyList<Long>()
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        accumulated = 0f
-                        order = currentQueue
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        accumulated += dragAmount
-                        val stepPx = currentRowHeight() + gapPx
-                        val steps = (accumulated / stepPx).toInt()
-                        if (steps != 0) {
-                            // Without the ones that started downloading meanwhile.
-                            order = order.filter { it in currentQueue }
-                            val next = reorderIds(order, downloadId, steps)
-                            if (next != null) {
-                                // Past the first or last place the finger has to come back first.
-                                accumulated -= (next.indexOf(downloadId) - order.indexOf(downloadId)) * stepPx
-                                order = next
-                                currentReorder(next)
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        }
-                    },
-                )
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painterResource(R.drawable.ic_drag_handle),
-            contentDescription = stringResource(R.string.queue_drag, fileName),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** Torrents wait for a VPN (Settings → Torrents → Only over a VPN): says so, with the way to turn one on. */
-@Composable
-private fun VpnBanner(count: Int, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val colors = MaterialTheme.extendedColors.warn
-    Column(
-        modifier = modifier
-            .padding(horizontal = Dimens.ScreenGutter, vertical = Spacing.s)
-            .fillMaxWidth()
-            .background(colors.container, ShapeTokens.Card)
-            .padding(start = Spacing.l, top = Spacing.l, end = Spacing.s, bottom = Spacing.xs),
-    ) {
-        Row(
-            modifier = Modifier.padding(end = Spacing.s),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(Dimens.CategoryTile)
-                    .background(colors.onContainer.copy(alpha = 0.12f), CookieShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(R.drawable.ic_vpn_lock), contentDescription = null, tint = colors.onContainer)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Text(stringResource(R.string.vpn_banner_title), style = MaterialTheme.typography.titleSmallEmphasized, color = colors.onContainer)
-                Text(
-                    pluralStringResource(R.plurals.vpn_banner_body, count, count),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onContainer,
-                )
-            }
-        }
-        TextButton(
-            onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
-            modifier = Modifier.align(Alignment.End),
-        ) {
-            Text(stringResource(R.string.vpn_open_settings), style = MaterialTheme.typography.labelLargeEmphasized, color = colors.onContainer)
-        }
-    }
-}
-
-private enum class RowAction { PAUSE_RESUME, RETRY, OPEN, SHARING, NONE }
-
-/** A finished torrent opens like any finished download (sharing it again is in its details, and in the menu of a selection); while it shares it can be paused. */
-private fun Download.rowAction(): RowAction = status.rowAction()
-
-private fun DownloadStatus.rowAction(): RowAction = when (this) {
-    DownloadStatus.DOWNLOADING,
-    DownloadStatus.CONNECTING,
-    DownloadStatus.WAITING_FOR_NETWORK,
-    DownloadStatus.WAITING_FOR_CHARGER,
-    DownloadStatus.WAITING_FOR_BATTERY,
-    DownloadStatus.WAITING_FOR_HOURS,
-    DownloadStatus.WAITING_FOR_VPN,
-    DownloadStatus.QUEUED,
-    DownloadStatus.SCHEDULED,
-    DownloadStatus.PAUSED,
-    -> RowAction.PAUSE_RESUME
-    DownloadStatus.SEEDING -> RowAction.SHARING
-    DownloadStatus.FAILED -> RowAction.RETRY
-    DownloadStatus.COMPLETED -> RowAction.OPEN
-    DownloadStatus.PROCESSING, DownloadStatus.VERIFYING, DownloadStatus.PUBLISHING, DownloadStatus.QUARANTINED -> RowAction.NONE
-}
-
-/**
- * Pause/resume, retry or open, by status. Switching kinds cross-fades; pause and resume are the
- * same button, which morphs its shape instead.
- */
-@Composable
-private fun TrailingAction(download: Download, onEvent: (DownloadsEvent) -> Unit, onOpenFile: () -> Unit) {
-    AnimatedContent(
-        targetState = download.rowAction(),
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
-        contentAlignment = Alignment.Center,
-        label = "rowAction",
-    ) { action ->
-        TrailingActionContent(action, download, onEvent, onOpenFile)
-    }
-}
-
-@Composable
-private fun TrailingActionContent(
-    action: RowAction,
-    download: Download,
-    onEvent: (DownloadsEvent) -> Unit,
-    onOpenFile: () -> Unit,
-) {
-    val name = download.fileName
-    when (action) {
-        RowAction.PAUSE_RESUME -> {
-            // A scheduled download gets the same play button: it starts now instead of later.
-            val scheduled = download.status == DownloadStatus.SCHEDULED
-            val paused = download.status == DownloadStatus.PAUSED || scheduled
-            val haptics = rememberHaptics()
-            PauseResumeButton(
-                paused = paused,
-                onClick = {
-                    if (paused) haptics.resumed() else haptics.paused()
-                    onEvent(if (paused) DownloadsEvent.Resume(download.id) else DownloadsEvent.Pause(download.id))
-                },
-                contentDescription = stringResource(
-                    when {
-                        scheduled -> R.string.action_start_item
-                        paused -> R.string.action_resume_item
-                        else -> R.string.action_pause_item
-                    },
-                    name,
-                ),
-            )
-        }
-        RowAction.RETRY -> RetryButton(
-            contentDescription = stringResource(R.string.action_retry_item, name),
-            onClick = { onEvent(DownloadsEvent.Retry(download.id)) },
-        )
-        RowAction.SHARING -> {
-            val haptics = rememberHaptics()
-            PauseResumeButton(
-                paused = false,
-                onClick = {
-                    haptics.paused()
-                    onEvent(DownloadsEvent.StopSharing(download.id))
-                },
-                contentDescription = stringResource(R.string.action_stop_sharing_item, name),
-            )
-        }
-        RowAction.OPEN -> {
-            val label = stringResource(R.string.action_open_item, name)
-            TextButton(onClick = onOpenFile, modifier = Modifier.semantics { contentDescription = label }) {
-                Text(stringResource(R.string.action_open), style = MaterialTheme.typography.labelLargeEmphasized)
-            }
-        }
-        RowAction.NONE -> Unit
-    }
-}
-
-private fun DownloadStatus.showsProgress(): Boolean = when (this) {
-    DownloadStatus.DOWNLOADING,
-    DownloadStatus.CONNECTING,
-    DownloadStatus.PAUSED,
-    DownloadStatus.WAITING_FOR_NETWORK,
-    DownloadStatus.WAITING_FOR_CHARGER,
-    DownloadStatus.WAITING_FOR_BATTERY,
-    DownloadStatus.WAITING_FOR_HOURS,
-    DownloadStatus.WAITING_FOR_VPN,
-    DownloadStatus.SEEDING,
-    DownloadStatus.PROCESSING,
-    DownloadStatus.VERIFYING,
-    -> true
-    else -> false
-}
-
-private val RowPadding = Spacing.m + Spacing.xs / 2
-private const val HERO_LINE = 0.55f
-private val TitleMinSize = 18.sp
 
 // region Previews
 

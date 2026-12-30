@@ -70,7 +70,7 @@ class BrowserScreenTest {
         compose.onNodeWithText("Mirror downloads").assertExists()
         compose.onNodeWithText("example.com/files").assertExists()
         compose.onNodeWithTag("page").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Close tab").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Reload page").assertDoesNotExist()
     }
 
     @Test
@@ -78,7 +78,7 @@ class BrowserScreenTest {
         show(BrowserUiState())
         compose.onNodeWithText("How to download from a page").assertExists()
         // Cookies can outlive the history, so the button stays.
-        compose.onNodeWithText("Clear data").assertExists()
+        compose.onNodeWithText("Clear browsing data").assertExists()
     }
 
     @Test
@@ -96,7 +96,7 @@ class BrowserScreenTest {
     fun clearDataAsksTheScreensOwner() {
         var asked = 0
         show(BrowserUiState(history = history), BrowserActions(onClearData = { asked++ }))
-        compose.onNodeWithText("Clear data").performClick()
+        compose.onNodeWithText("Clear browsing data").performClick()
         assertEquals(1, asked)
     }
 
@@ -104,7 +104,7 @@ class BrowserScreenTest {
     fun typingFiltersTheSitesAndSubmitSearchesOrOpens() {
         var submitted: String? = null
         show(BrowserUiState(history = history), BrowserActions(onSubmit = { submitted = it }))
-        val box = compose.onNodeWithContentDescription("Search or enter address")
+        val box = compose.onNodeWithContentDescription("Search or type a link")
         box.performTextInput("mirror")
         compose.onNodeWithText("Mirror downloads").assertExists()
         compose.onNodeWithText("Example files").assertDoesNotExist()
@@ -113,14 +113,26 @@ class BrowserScreenTest {
     }
 
     @Test
-    fun anOpenPageShowsItsBarAndTheCloseButtonClosesTheTab() {
+    fun anOpenPageShowsItsBarAndItsMenuClosesTheTab() {
         var closed = 0
         show(BrowserUiState(url = "https://www.example.com/files"), BrowserActions(onClose = { closed++ }))
         compose.onNodeWithTag("page").assertExists()
         compose.onNodeWithText("example.com/files").assertExists()
         compose.onNodeWithText("History").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Close tab").performClick()
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Close tab").performClick()
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun aNewPrivateTabIsOneTapAwayWithAndWithoutAPage() {
+        var opened = 0
+        var state by mutableStateOf(BrowserUiState())
+        compose.setContent { PreviewTheme { BrowserScreen(state, BrowserActions(onNewPrivateTab = { opened++ })) { Box(it) } } }
+        compose.onNodeWithContentDescription("New private tab").performClick()
+        state = BrowserUiState(url = "https://www.example.com/files")
+        compose.onNodeWithContentDescription("New private tab").performClick()
+        assertEquals(2, opened)
     }
 
     @Test
@@ -214,11 +226,11 @@ class BrowserScreenTest {
     fun pullingTheAddressBarDownOpensTheTabs() {
         var shown = 0
         show(BrowserUiState(url = "https://example.com", tabCount = 2), BrowserActions(onShowTabs = { shown++ }))
-        compose.onNodeWithContentDescription("Search or enter address").performTouchInput { swipeDown(endY = bottom + 300f) }
+        compose.onNodeWithContentDescription("Search or type a link").performTouchInput { swipeDown(endY = bottom + 300f) }
         compose.waitForIdle()
         assertEquals(1, shown)
         // A drag is not a tap: the box was not opened for typing.
-        compose.onNodeWithContentDescription("Search or enter address").assertIsNotFocused()
+        compose.onNodeWithContentDescription("Search or type a link").assertIsNotFocused()
     }
 
     @Test
@@ -236,11 +248,11 @@ class BrowserScreenTest {
             BrowserActions(onSwipeToTab = { swipedTo = it }, onSwipeStart = { started++ }),
         )
         // The finger goes left: the tab after comes in from the right.
-        compose.onNodeWithContentDescription("Search or enter address").performTouchInput { swipeLeft(startX = right, endX = left - 200f) }
+        compose.onNodeWithContentDescription("Search or type a link").performTouchInput { swipeLeft(startX = right, endX = left - 200f) }
         compose.waitUntil(3_000) { swipedTo != null }
         assertEquals(3L, swipedTo)
         assertEquals(1, started)
-        compose.onNodeWithContentDescription("Search or enter address").assertIsNotFocused()
+        compose.onNodeWithContentDescription("Search or type a link").assertIsNotFocused()
     }
 
     @Test
@@ -250,7 +262,7 @@ class BrowserScreenTest {
             BrowserUiState(url = "https://example.com", tabCount = 1, tabId = 1),
             BrowserActions(onSwipeToTab = { swipedTo = it }),
         )
-        compose.onNodeWithContentDescription("Search or enter address").performTouchInput { swipeRight(startX = left, endX = right + 200f) }
+        compose.onNodeWithContentDescription("Search or type a link").performTouchInput { swipeRight(startX = left, endX = right + 200f) }
         compose.waitForIdle()
         assertEquals(null, swipedTo)
     }
@@ -446,7 +458,7 @@ class BrowserScreenTest {
             PreviewTheme { BrowserScreen(BrowserUiState(url = "https://example.com/page", history = visited), BrowserActions(onSubmit = { submitted = it }, onOpenHistory = { opened = it })) { Box(it) } }
         }
         compose.onNodeWithTag("addressSuggestions").assertDoesNotExist()
-        val box = compose.onNodeWithContentDescription("Search or enter address")
+        val box = compose.onNodeWithContentDescription("Search or type a link")
         box.performClick()
         compose.onNodeWithTag("addressSuggestions").assertExists()
         box.performTextInput("mirror")

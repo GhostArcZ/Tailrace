@@ -12,6 +12,7 @@ import com.tailrace.app.engine.stream.StreamProbe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -62,7 +63,7 @@ class HttpProber @Inject constructor(
         return withContext(Dispatchers.IO) {
             try {
                 client.executeCancellable(request) { response ->
-                    val length = response.header(CONTENT_LENGTH)?.toLongOrNull()?.takeIf { it > 0 }
+                    val length = HttpHeaders.contentLengthOf(response)?.takeIf { it > 0 }
                     val ranges = response.header(ACCEPT_RANGES)?.contains("bytes", ignoreCase = true) == true
                     when {
                         response.isSuccessful -> ProbeOutcome.Success(result(response, length, resumable = ranges && length != null))
@@ -89,7 +90,8 @@ class HttpProber @Inject constructor(
     }
 
     private suspend fun probeFile(url: String, session: BrowserSession?): ProbeOutcome {
-        val outcome = probeHead(url, session) ?: probeRangeGet(url, session)
+        // A server that never answers HEAD would hold the link up for as long as reading may take.
+        val outcome = withTimeoutOrNull(HEAD_MS) { probeHead(url, session) } ?: probeRangeGet(url, session)
         // A link without a telling address, but served as a playlist.
         if (outcome is ProbeOutcome.Success && StreamAddress.isStreamType(outcome.result.mimeType)) {
             probeStream(outcome.result.finalUrl, session)?.let { return it }
@@ -120,7 +122,7 @@ class HttpProber @Inject constructor(
     }
 
     private fun headAnswer(response: Response): ProbeOutcome? {
-        val length = response.header(CONTENT_LENGTH)?.toLongOrNull()
+        val length = HttpHeaders.contentLengthOf(response)
         val ranges = response.header(ACCEPT_RANGES)?.contains("bytes", ignoreCase = true) == true
         // Any refusal is asked again with a GET: links signed for GET only (S3, CloudFront)
         // turn HEAD away with 403, and some servers answer HEAD with 404 or 405.
@@ -145,7 +147,7 @@ class HttpProber @Inject constructor(
                     val total = HttpHeaders.parseContentRange(response.header(CONTENT_RANGE))?.total
                     ProbeOutcome.Success(result(response, total, resumable = total != null))
                 }
-                OK -> ProbeOutcome.Success(result(response, response.header(CONTENT_LENGTH)?.toLongOrNull(), resumable = false))
+                OK -> ProbeOutcome.Success(result(response, HttpHeaders.contentLengthOf(response), resumable = false))
                 RANGE_NOT_SATISFIABLE -> {
                     val total = HttpHeaders.parseUnsatisfiedTotal(response.header(CONTENT_RANGE))
                     if (total == 0L) ProbeOutcome.Success(result(response, 0L, resumable = true)) else ProbeOutcome.HttpError(response.code)
@@ -177,13 +179,15 @@ class HttpProber @Inject constructor(
     }
 
     companion object {
+        /** How long a server has to answer HEAD before it is asked with a GET instead. */
+        private const val HEAD_MS = 6_000L
+
         const val ACCEPT_ENCODING = "Accept-Encoding"
         /** Byte ranges must refer to the raw entity; transparent gzip would break them. */
         const val IDENTITY = "identity"
         const val RANGE = "Range"
         const val IF_RANGE = "If-Range"
         const val CONTENT_RANGE = "Content-Range"
-        private const val CONTENT_LENGTH = "Content-Length"
         private const val ACCEPT_RANGES = "Accept-Ranges"
         private const val CONTENT_TYPE = "Content-Type"
         private const val CONTENT_DISPOSITION = "Content-Disposition"

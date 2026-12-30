@@ -86,7 +86,7 @@ class RoomDownloadRepository @Inject constructor(
                         if (torrent) torrentLive[d.id] else null,
                         if (torrent) goal else null,
                         if (torrent) seeds[d.id] else null,
-                        if (torrent) torrents.storedMeta(d.id) else null,
+                        if (torrent) torrents.records.storedMeta(d.id) else null,
                     )
                     sources to { d.toDomain(live[d.id], hashProgress = hashing[d.id], torrent = torrentOf(d, torrentLive[d.id], goal, seeds[d.id].orEmpty())) }
                 }
@@ -122,7 +122,7 @@ class RoomDownloadRepository @Inject constructor(
             val files = live.files.map { f -> d.priorityOf(f.index).let { p -> if (p == f.priority) f else f.copy(priority = p) } }
             return live.copy(files = files, seedGoal = goal, firstLastFirst = d.torrentFirstLast, sequential = d.torrentSequential)
         }
-        val meta = torrents.storedMeta(d.id)
+        val meta = torrents.records.storedMeta(d.id)
         val whole = d.status == DownloadStatus.COMPLETED || d.status == DownloadStatus.SEEDING
         // Where its files are (in place, or copied to a picked folder); not while only in app storage.
         val root = d.finalPath?.takeUnless { !it.startsWith("content://") && java.io.File(it).startsWith(files.torrentScratch(d.id)) }
@@ -219,8 +219,8 @@ class RoomDownloadRepository @Inject constructor(
         val wanted = meta?.files?.filter { f -> choice.priorities?.getOrNull(f.index) != '0' }
         val main = wanted?.maxByOrNull { it.sizeBytes }
         return DownloadEntity(
-            url = request.url,
-            fileName = request.fileName.ifBlank { FALLBACK_NAME },
+            url = MagnetLinks.shortened(request.url),
+            fileName = request.fileName.take(MAX_NAME).ifBlank { FALLBACK_NAME },
             category = main?.let { FileCategory.of(null, it.name) } ?: FileCategory.OTHER,
             totalBytes = wanted?.sumOf { it.sizeBytes },
             status = if (request.startAt != null) DownloadStatus.SCHEDULED else DownloadStatus.QUEUED,
@@ -409,5 +409,8 @@ class RoomDownloadRepository @Inject constructor(
         const val TAG = "Tailrace"
         const val STOP_AFTER_MS = 5_000L
         const val FALLBACK_NAME = "download"
+
+        /** A magnet link may name its torrent anything; file systems hold no longer names. */
+        const val MAX_NAME = 255
     }
 }

@@ -15,12 +15,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the proxy on one thread, with non-blocking channels, rather than two threads for each
  * connection (a page holds a dozen or more open). Each direction has a buffer; a side is read from
  * only while the buffer has room, so a slow end slows the other (back pressure) and nothing
- * piles up. An end that stops sending is passed on as a half-close.
+ * piles up. An end that stops sending is passed on as a half-close; if nothing more comes the other
+ * way for [lingerMs] the tunnel ends, as the end that closed is most likely gone altogether.
  *
  * A channel handed over is the pump's from then on: nothing else may read or write it. Bytes
  * already read beyond what the caller used (after a request's head) go in as the initial data.
  */
-internal class NioTunnelPump {
+internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
     private class Tunnel(
         val client: SocketChannel,
         val remote: SocketChannel,
@@ -35,6 +36,9 @@ internal class NioTunnelPump {
         var remoteEof = false
         var remoteOutShut = false
         var clientOutShut = false
+
+        /** When bytes last went through, in [System.nanoTime]. */
+        var movedAt = System.nanoTime()
         var clientKey: SelectionKey? = null
         var remoteKey: SelectionKey? = null
         val closed = AtomicBoolean(false)
@@ -89,17 +93,19 @@ internal class NioTunnelPump {
     }
 
     private fun loop(sel: Selector, stop: AtomicBoolean) {
+        val halfClosed = HashSet<Tunnel>()
         try {
             while (!stop.get()) {
-                sel.select()
+                sel.select(if (halfClosed.isEmpty()) 0L else lingerMs)
                 if (stop.get()) break
-                register(sel)
+                register(sel, halfClosed)
                 val keys = sel.selectedKeys().iterator()
                 while (keys.hasNext()) {
                     val key = keys.next()
                     keys.remove()
-                    (key.attachment() as? Tunnel)?.let(::service)
+                    (key.attachment() as? Tunnel)?.let { service(it, halfClosed) }
                 }
+                if (halfClosed.isNotEmpty()) endAbandoned(halfClosed)
             }
         } catch (e: IOException) {
             // The selector failed: its tunnels end, and the next one starts a new selector.
@@ -117,14 +123,22 @@ internal class NioTunnelPump {
         }
     }
 
-    private fun register(sel: Selector) {
+    private fun endAbandoned(halfClosed: MutableSet<Tunnel>) {
+        val now = System.nanoTime()
+        halfClosed.removeIf { t ->
+            if (now - t.movedAt >= lingerMs * 1_000_000L) finish(t)
+            t.closed.get()
+        }
+    }
+
+    private fun register(sel: Selector, halfClosed: MutableSet<Tunnel>) {
         while (true) {
             val tunnel = pending.poll() ?: return
             if (tunnel.closed.get()) continue
             try {
                 tunnel.clientKey = tunnel.client.register(sel, 0, tunnel)
                 tunnel.remoteKey = tunnel.remote.register(sel, 0, tunnel)
-                service(tunnel)
+                service(tunnel, halfClosed)
             } catch (e: IOException) {
                 finish(tunnel)
             } catch (e: CancelledKeyException) {
@@ -133,9 +147,10 @@ internal class NioTunnelPump {
         }
     }
 
-    /** Moves what can be moved in both directions, then says what each end is waited for. */
-    private fun service(t: Tunnel) {
+    /** Moves what can be moved in both directions, then says what each end is waited for. One that is closed at one end goes into [halfClosed]. */
+    private fun service(t: Tunnel, halfClosed: MutableSet<Tunnel>) {
         if (t.closed.get()) return
+        t.movedAt = System.nanoTime()
         try {
             if (!t.clientEof && t.c2r.hasRemaining() && t.client.read(t.c2r) < 0) t.clientEof = true
             if (!t.remoteEof && t.r2c.hasRemaining() && t.remote.read(t.r2c) < 0) t.remoteEof = true
@@ -154,6 +169,7 @@ internal class NioTunnelPump {
                 finish(t)
                 return
             }
+            if (t.remoteOutShut || t.clientOutShut) halfClosed += t
             t.clientKey?.interestOps(
                 (if (!t.clientEof && t.c2r.hasRemaining()) SelectionKey.OP_READ else 0) or
                     (if (t.r2c.position() > 0) SelectionKey.OP_WRITE else 0),
@@ -212,5 +228,6 @@ internal class NioTunnelPump {
 
     private companion object {
         const val BUFFER = 32 * 1024
+        const val LINGER_MS = 120_000L
     }
 }

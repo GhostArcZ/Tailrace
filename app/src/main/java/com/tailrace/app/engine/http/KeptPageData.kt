@@ -120,7 +120,7 @@ class KeptPageData(private val dir: File?) {
             else -> {
                 val page = request.header("Referer")?.toHttpUrlOrNull()
                 val sent = request.newBuilder().method("POST", text.toRequestBody(FORM_TYPE))
-                if (page != null) sent.header("Origin", page.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().removeSuffix("/"))
+                if (page != null) sent.header("Origin", page.origin)
                 chain.proceed(sent.build())
             }
         }

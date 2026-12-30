@@ -35,6 +35,7 @@ import com.tailrace.app.engine.Published
 import com.tailrace.app.engine.NameTakenException
 import com.tailrace.app.engine.Publishing
 import com.tailrace.app.engine.TransferException
+import com.tailrace.app.engine.appendAll
 import com.tailrace.app.engine.canGoOnFrom
 import com.tailrace.app.engine.meetsFiles
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -526,7 +527,8 @@ class AndroidPartFiles @Inject constructor(
         val (ownName, mime) = runCatching {
             resolver.query(document, columns, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) to c.getString(1) else null }
         }.getOrNull() ?: throw FileNotFoundException("missing $document")
-        val target = File(into, name ?: ownName)
+        // The provider's name for it: one that would leave [into] is no name.
+        val target = File(into, name ?: ownName?.takeUnless { it.isEmpty() || it == "." || it == ".." || '/' in it } ?: throw IOException("no name for $document"))
         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
             if (!target.mkdirs() && !target.isDirectory) throw IOException("Couldn't make ${target.path}")
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(document))
@@ -565,7 +567,8 @@ class AndroidPartFiles @Inject constructor(
         try {
             if (isContent(location) || !old.renameTo(File(location))) {
                 openPart(location).use { part ->
-                    old.inputStream().use { input -> part.channel.transferFrom(input.channel, 0, old.length()) }
+                    val context = currentCoroutineContext()
+                    old.inputStream().channel.use { from -> part.channel.appendAll(from, at = 0) { context.ensureActive() } }
                     part.channel.force(false)
                 }
             }

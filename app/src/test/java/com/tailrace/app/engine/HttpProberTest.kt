@@ -232,6 +232,19 @@ class HttpProberTest {
         assertEquals(null, prober.peek(server.url("/a.zip").toString()))
     }
 
+    /** Some servers leave a HEAD unanswered: it isn't waited for as long as an answer may take. */
+    @Test
+    fun aServerThatNeverAnswersHeadIsAskedWithAGet() = runBlocking {
+        respond { request ->
+            if (request.method == "HEAD") MockResponse.Builder().headersDelay(60, java.util.concurrent.TimeUnit.SECONDS).build()
+            else MockResponse.Builder().code(206).addHeader("Content-Range", "bytes 0-0/5000").addHeader("Content-Type", "video/mp4").body("x").build()
+        }
+        val started = System.nanoTime()
+        val outcome = HttpProber(OkHttpClient.Builder().readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()).probe(server.url("/film.mp4").toString())
+        assertEquals(5000L, (outcome as ProbeOutcome.Success).result.totalBytes)
+        assertTrue(System.nanoTime() - started < 15_000_000_000L)
+    }
+
     @Test
     fun whenABusyServerSaysToAskAgainIsPassedOn() = runBlocking {
         respond { MockResponse.Builder().code(503).addHeader("Retry-After", "7").build() }

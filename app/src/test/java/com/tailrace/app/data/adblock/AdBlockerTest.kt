@@ -1,9 +1,14 @@
 package com.tailrace.app.data.adblock
 
 import com.tailrace.app.domain.model.AdBlockServers
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -50,6 +55,21 @@ class DnsMessageTest {
     fun aCutShortAnswerIsRefused() {
         val whole = answer(0, byteArrayOf(1, 2, 3, 4) to 60)
         DnsMessage.parse(whole.copyOf(whole.size - 3))
+    }
+
+    /** A server the user typed may send anything, and it is all read into memory. */
+    @Test
+    fun anAnswerLongerThanADnsMessageIsRefused() {
+        val whole = answer(0, byteArrayOf(0, 0, 0, 0) to 60)
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().body(Buffer().write(whole)).build())
+            server.enqueue(MockResponse.Builder().body(Buffer().write(whole.copyOf(1_000_000))).build())
+            val lookup = OkHttpDohLookup(OkHttpClient())
+            val address = server.url("/dns-query").toString()
+            assertTrue(lookup.lookup(address, "ads.example.com").blocked)
+            assertThrows(IOException::class.java) { lookup.lookup(address, "ads.example.com") }
+        }
     }
 }
 

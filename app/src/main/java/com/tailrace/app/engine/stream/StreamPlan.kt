@@ -89,6 +89,34 @@ class StreamKey(val url: String, val iv: ByteArray?) {
     override fun hashCode() = url.hashCode() * 31 + (iv?.contentHashCode() ?: 0)
 }
 
+/**
+ * How much more of a manifest may be read, in [parts] and in the length of their addresses. Both come
+ * from the manifest itself (a repeat, a duration, a long address said once and used for every part),
+ * and one read by the Browser without being asked must not be able to fill the memory: past the
+ * budget it is refused, before anything is allocated.
+ */
+internal class ManifestBudget(private var parts: Long, private var addressChars: Long = MAX_ADDRESS_CHARS) {
+    /** [count] parts are about to be listed. */
+    fun take(count: Long) {
+        if (count > parts) throw ManifestTooLarge()
+        parts -= count
+    }
+
+    /** [url] is one of the addresses kept. */
+    fun address(url: String): String {
+        addressChars -= url.length
+        if (addressChars < 0) throw ManifestTooLarge()
+        return url
+    }
+
+    companion object {
+        /** All addresses together: seven hours in two-second parts and ten qualities, each link signed and 500 characters long. */
+        const val MAX_ADDRESS_CHARS = 64L * 1024 * 1024
+    }
+}
+
+internal class ManifestTooLarge : Exception()
+
 /** One file of a stream: all of [url], or [length] bytes from [offset] when it is a byte range. */
 data class StreamPart(
     val url: String,

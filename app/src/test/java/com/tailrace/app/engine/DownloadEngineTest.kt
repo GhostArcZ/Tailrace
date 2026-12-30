@@ -13,6 +13,7 @@ import com.tailrace.app.engine.http.HttpProber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +78,9 @@ class DownloadEngineTest {
     /** What runs once a download is complete. */
     @Volatile private var onCompleted: () -> Unit = {}
 
+    /** What runs when the engine asks for a host: in the queue's pass that started a download. */
+    @Volatile private var onHostRequest: () -> Unit = {}
+
     /** How many times each download was handed to [PartFiles.publish]. */
     private val publishCalls = ConcurrentHashMap<Long, Int>()
 
@@ -114,6 +118,7 @@ class DownloadEngineTest {
             host = object : TransferHost {
                 override fun ensureRunning(kind: NetworkKind, estimatedBytes: Long?) {
                     hostRequests += kind
+                    onHostRequest()
                 }
 
                 override fun resumeWhenCharging() {
@@ -222,6 +227,49 @@ class DownloadEngineTest {
         assertEquals("clip.mp4", done.fileName)
         // The part became the finished file: removing the entry later must not delete that path.
         assertNull(done.partLocation)
+    }
+
+    @Test
+    fun aDownloadPausedBeforeItsTaskRanAtAllCanBeResumed() = runBlocking<Unit> {
+        server.dispatcher = FileServer(ByteArray(5_000))
+        // One thread: the task just launched can't begin before the queue's pass is over.
+        val single = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val own = CoroutineScope(SupervisorJob() + single.asCoroutineDispatcher())
+        try {
+            val engine = newEngine(own)
+            val paused = java.util.concurrent.atomic.AtomicBoolean()
+            onHostRequest = {
+                val row = runBlocking { store.observeAll().first().single() }
+                if (row.status == DownloadStatus.CONNECTING && paused.compareAndSet(false, true)) runBlocking { engine.pause(row.id) }
+            }
+            val id = engine.enqueue(entity("a.bin"))
+            awaitStatus(id, DownloadStatus.PAUSED)
+
+            engine.resume(id)
+
+            awaitStatus(id, DownloadStatus.COMPLETED)
+        } finally {
+            own.cancel()
+            single.shutdown()
+        }
+    }
+
+    @Test
+    fun theClockStopsWithNothingToDoAndStartsAgainForADownload() = runBlocking<Unit> {
+        server.dispatcher = FileServer(ByteArray(400_000), throttleBytes = 20_000)
+        val beats = java.util.concurrent.atomic.AtomicInteger()
+        scope.launch { engine.ticks.collect { beats.incrementAndGet() } }
+        engine.start()
+        delay(7_500)
+        val whenIdle = beats.get()
+        assertTrue("it began: $whenIdle", whenIdle in 1..7)
+        delay(2_500)
+        assertEquals("still beating with nothing to do", whenIdle, beats.get())
+
+        val id = engine.enqueue(entity("a.bin").copy(connections = 1))
+
+        withTimeout(TIMEOUT_MS) { engine.live.first { (it[id]?.downloadedBytes ?: 0) > 0 } }
+        assertTrue(beats.get() > whenIdle)
     }
 
     @Test

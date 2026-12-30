@@ -1,7 +1,13 @@
 package com.tailrace.app.engine.stream
 
 import com.tailrace.app.domain.model.BrowserSession
+import com.tailrace.app.engine.http.HttpHeaders
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -24,22 +30,27 @@ class HlsLoader(private val client: OkHttpClient) {
         StreamProbe.Unreachable
     }
 
-    /** [probe] for a playlist already fetched (see [StreamLoader.probe]). */
-    suspend fun probe(first: FetchedManifest, session: BrowserSession?): StreamProbe {
+    private fun network(session: BrowserSession?) = ManifestSource { fetch(it, session) }
+
+    /**
+     * [probe] for a playlist already fetched (see [StreamLoader.probe]), whose own playlists come from
+     * [source]. [sized]: a stream that doesn't say its bit rate has a few of its parts asked for their size.
+     */
+    suspend fun probe(first: FetchedManifest, session: BrowserSession?, source: ManifestSource = network(session), sized: Boolean = true): StreamProbe {
         try {
             if (first.code !in 200..299) return StreamProbe.HttpError(first.code)
             // Too big to read whole: no end marker could be seen, so it can't be judged (or saved).
             if (first.tooLarge) return StreamProbe.Refused(StreamRefusal.UNSUPPORTED)
-            val playlist = HlsParser.parse(first.text.orEmpty(), first.finalUrl) ?: return StreamProbe.NotAStream
+            val playlist = first.hls ?: return StreamProbe.NotAStream
             return when (playlist) {
                 is HlsPlaylist.Media -> {
                     playlist.refusal?.let { return StreamProbe.Refused(it) }
                     val quality = StreamQuality("", first.finalUrl, null, 0, null, null)
                     val found = success(first.finalUrl, listOf(quality), playlist, audioOnly = false)
                     // No master, so no bit rate: the size of a few parts tells about how big the whole is.
-                    StreamProbe.Success(found.info.copy(approxBytes = approxBytes(playlist, session)))
+                    if (sized) sized(found, playlist, session) else found
                 }
-                is HlsPlaylist.Master -> probeMaster(first.finalUrl, playlist, session)
+                is HlsPlaylist.Master -> probeMaster(first.finalUrl, playlist, source)
             }
         } catch (e: CancellationException) {
             throw e
@@ -51,33 +62,21 @@ class HlsLoader(private val client: OkHttpClient) {
         }
     }
 
-    /** Reads a playlist a page asked for, to decide whether to offer it and what else belongs to it. Never throws. */
-    suspend fun classify(url: String, session: BrowserSession?): StreamClassification = try {
-        classify(fetch(url, session), session)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: IOException) {
-        StreamClassification.Failed
-    } catch (e: IllegalArgumentException) {
-        StreamClassification.Unusable
-    }
-
-    /** [classify] for a playlist already read (one told apart by its content, see [StreamLoader.classify]). */
-    suspend fun classify(fetched: FetchedManifest, session: BrowserSession?): StreamClassification = try {
-        if (fetched.code !in 200..299) return StreamClassification.Failed
-        when (val playlist = HlsParser.parse(fetched.text.orEmpty(), fetched.finalUrl)) {
+    /** Whether a page's playlist is one to offer, and what else belongs to it (see [look]). */
+    private suspend fun classify(fetched: FetchedManifest, source: ManifestSource): StreamClassification = try {
+        when (val playlist = fetched.hls) {
             is HlsPlaylist.Media ->
-                StreamClassification(playlist.refusal == null, (playlist.parts.map { it.url } + listOfNotNull(playlist.init?.url)).toSet())
+                StreamClassification(playlist.refusal == null, own(playlist))
             is HlsPlaylist.Master -> {
-                val hide = playlist.variants.map { it.url }.toSet() + playlist.renditions.mapNotNull { it.url }
+                val hide = own(playlist)
                 // The best quality tells whether the stream can be saved at all (not live, not protected).
-                val supported = playlist.variants.filter { StreamCodecs.supported(it.codecs) }.distinctBy { it.url }
+                val supported = supported(playlist)
                 // The best quality whose playlist can be read: one quality's address may be refused
                 // (a token for another quality, a server down) while the others play.
                 var best: HlsVariant? = null
                 var media: HlsPlaylist.Media? = null
-                for (variant in supported.sortedByDescending { it.bandwidth }.take(QUALITIES_TRIED)) {
-                    media = readMedia(variant.url, session)
+                for (variant in supported.take(QUALITIES_TRIED)) {
+                    media = readMedia(variant.url, source)
                     if (media != null) {
                         best = variant
                         break
@@ -90,8 +89,8 @@ class HlsLoader(private val client: OkHttpClient) {
                 // is on (it asks for a quality's playlist once, its parts all along).
                 val qualityOf = HashMap<String, String>()
                 if (usable) {
-                    for (variant in supported.sortedByDescending { it.bandwidth }.take(MAX_QUALITIES_READ)) {
-                        val parts = if (variant === best) media else readMedia(variant.url, session)
+                    for (variant in qualitiesRead(playlist)) {
+                        val parts = if (variant === best) media else readMedia(variant.url, source)
                         parts?.parts?.forEach { qualityOf[it.url] = variant.url }
                         parts?.init?.let { qualityOf[it.url] = variant.url }
                     }
@@ -100,8 +99,8 @@ class HlsLoader(private val client: OkHttpClient) {
                 // belong to the stream too: never offered as videos of their own.
                 val trackParts = HashSet<String>()
                 if (usable) {
-                    for (url in playlist.renditions.mapNotNull { it.url }.distinct().take(MAX_TRACKS_READ)) {
-                        readMedia(url, session)?.let { track -> track.parts.mapTo(trackParts) { it.url }; track.init?.let { trackParts += it.url } }
+                    for (url in tracksRead(playlist)) {
+                        readMedia(url, source)?.let { track -> track.parts.mapTo(trackParts) { it.url }; track.init?.let { trackParts += it.url } }
                     }
                 }
                 StreamClassification(usable, hide + qualityOf.keys + trackParts, qualityOf)
@@ -115,6 +114,50 @@ class HlsLoader(private val client: OkHttpClient) {
     } catch (e: IllegalArgumentException) {
         StreamClassification.Unusable
     }
+
+    /**
+     * [probe] and [classify] of the playlist [first] in one, with nothing read twice. [early] hears as
+     * soon as it is known that it can be saved: its best quality is read then, and the others, its
+     * tracks' and its size follow, several at a time.
+     */
+    suspend fun look(first: FetchedManifest, session: BrowserSession?, early: (StreamLook) -> Unit): StreamLook = supervisorScope {
+        val reads = ManifestReads(this, network(session))
+        val probe = probe(first, session, reads, sized = false)
+        val playlist = first.takeIf { probe is StreamProbe.Success }?.hls
+        val look = when (playlist) {
+            is HlsPlaylist.Media -> {
+                val parts = classify(first, reads)
+                early(StreamLook(probe, parts))
+                StreamLook(sized(probe as StreamProbe.Success, playlist, session), parts)
+            }
+            is HlsPlaylist.Master -> {
+                val known = HashMap<String, String>()
+                for ((url, read) in reads.done()) (read.hls as? HlsPlaylist.Media)?.let { own(it).associateWithTo(known) { url } }
+                early(StreamLook(probe, StreamClassification(true, own(playlist) + known.keys, known)))
+                reads.ahead(qualitiesRead(playlist).map { it.url } + tracksRead(playlist))
+                StreamLook(probe, classify(first, reads))
+            }
+            // Why it can't be saved is known; what it names isn't to be offered by itself either.
+            null -> StreamLook(probe, if (probe is StreamProbe.Refused) StreamClassification(false, first.hls?.let(::own).orEmpty()) else classify(first, reads))
+        }
+        // Nothing still being read is of use any more.
+        coroutineContext.cancelChildren()
+        look
+    }
+
+    /** The addresses a playlist names. */
+    private fun own(playlist: HlsPlaylist): Set<String> = when (playlist) {
+        is HlsPlaylist.Media -> (playlist.parts.map { it.url } + listOfNotNull(playlist.init?.url)).toSet()
+        is HlsPlaylist.Master -> playlist.variants.map { it.url }.toSet() + playlist.renditions.mapNotNull { it.url }
+    }
+
+    /** The qualities that can be saved, the best first. */
+    private fun supported(master: HlsPlaylist.Master): List<HlsVariant> =
+        master.variants.filter { StreamCodecs.supported(it.codecs) }.distinctBy { it.url }.sortedByDescending { it.bandwidth }
+
+    /** ...those read for their parts, and the tracks read for theirs. */
+    private fun qualitiesRead(master: HlsPlaylist.Master): List<HlsVariant> = supported(master).take(MAX_QUALITIES_READ)
+    private fun tracksRead(master: HlsPlaylist.Master): List<String> = master.renditions.mapNotNull { it.url }.distinct().take(MAX_TRACKS_READ)
 
     /**
      * [current], in one try: anything that goes wrong keeps the stored addresses.
@@ -160,7 +203,7 @@ class HlsLoader(private val client: OkHttpClient) {
             throw StreamException.Network("Could not reach the playlist: ${e.message}", e)
         }
         if (fetched.code !in 200..299) throw StreamException.Status(fetched.code)
-        return HlsParser.parse(fetched.text.orEmpty(), fetched.finalUrl) as? HlsPlaylist.Master
+        return fetched.hls as? HlsPlaylist.Master
     }
 
     /**
@@ -184,7 +227,7 @@ class HlsLoader(private val client: OkHttpClient) {
         return key(a) == key(b)
     }
 
-    private suspend fun probeMaster(url: String, master: HlsPlaylist.Master, session: BrowserSession?): StreamProbe {
+    private suspend fun probeMaster(url: String, master: HlsPlaylist.Master, source: ManifestSource): StreamProbe {
         // Only qualities that can be saved: a master often repeats a height in HEVC, Dolby Vision or with E-AC-3 sound.
         val variants = master.variants.distinctBy { it.url }.filter { StreamCodecs.supported(it.codecs) }.sortedByDescending { it.bandwidth }
         if (variants.isEmpty()) return StreamProbe.Refused(StreamRefusal.UNSUPPORTED)
@@ -197,7 +240,7 @@ class HlsLoader(private val client: OkHttpClient) {
         var firstRefusal: StreamRefusal? = null
         var unreachable = false
         for (q in qualities.take(QUALITIES_TRIED)) {
-            val fetched = fetchOrNull(q.videoUrl, session)
+            val fetched = fetchOrNull(q.videoUrl, source)
             if (fetched == null) {
                 unreachable = true
                 continue
@@ -206,7 +249,7 @@ class HlsLoader(private val client: OkHttpClient) {
                 if (firstHttpError == null) firstHttpError = fetched.code
                 continue
             }
-            val parsed = HlsParser.parse(fetched.text.orEmpty(), fetched.finalUrl) as? HlsPlaylist.Media ?: continue
+            val parsed = fetched.hls as? HlsPlaylist.Media ?: continue
             val refusal = parsed.refusal
             if (refusal != null) {
                 if (firstRefusal == null) firstRefusal = refusal
@@ -231,12 +274,12 @@ class HlsLoader(private val client: OkHttpClient) {
     }
 
     /** A quality's media playlist, or null when it can't be read: the server of one may be gone while the others play. */
-    private suspend fun readMedia(url: String, session: BrowserSession?): HlsPlaylist.Media? =
-        fetchOrNull(url, session)?.takeIf { it.code in 200..299 }?.let { HlsParser.parse(it.text.orEmpty(), it.finalUrl) as? HlsPlaylist.Media }
+    private suspend fun readMedia(url: String, source: ManifestSource): HlsPlaylist.Media? =
+        fetchOrNull(url, source)?.takeIf { it.code in 200..299 }?.let { it.hls as? HlsPlaylist.Media }
 
     /** One playlist of several; null when it can't be reached, or has no address that can be asked. */
-    private suspend fun fetchOrNull(url: String, session: BrowserSession?): FetchedManifest? = try {
-        fetch(url, session)
+    private suspend fun fetchOrNull(url: String, source: ManifestSource): FetchedManifest? = try {
+        source.read(url)
     } catch (e: CancellationException) {
         throw e
     } catch (e: IOException) {
@@ -254,17 +297,19 @@ class HlsLoader(private val client: OkHttpClient) {
         val parts = media.parts
         if (parts.isEmpty() || media.durationSec <= 0) return null
         if (parts.all { it.length != null }) return parts.sumOf { it.length!! } + (media.init?.length ?: 0)
-        var bytes = 0L
-        var seconds = 0.0
-        for (part in listOf(parts.first(), parts[parts.size / 2]).distinct()) {
-            if (part.durationSec <= 0) continue
-            val size = part.length ?: fetcher.contentLength(part.url, session) ?: continue
-            bytes += size
-            seconds += part.durationSec
+        val sizes = coroutineScope {
+            listOf(parts.first(), parts[parts.size / 2]).distinct().filter { it.durationSec > 0 }
+                .map { part -> async { (part.length ?: fetcher.contentLength(part.url, session))?.let { it to part.durationSec } } }
+                .awaitAll().filterNotNull()
         }
+        val bytes = sizes.sumOf { it.first }
+        val seconds = sizes.sumOf { it.second }
         if (bytes <= 0 || seconds <= 0) return null
         return (bytes / seconds * media.durationSec).toLong()
     }
+
+    private suspend fun sized(found: StreamProbe.Success, media: HlsPlaylist.Media, session: BrowserSession?) =
+        StreamProbe.Success(found.info.copy(approxBytes = approxBytes(media, session)))
 
     private fun success(url: String, qualities: List<StreamQuality>, media: HlsPlaylist.Media, audioOnly: Boolean): StreamProbe.Success =
         StreamProbe.Success(
@@ -304,7 +349,7 @@ class HlsLoader(private val client: OkHttpClient) {
             throw StreamException.Network("Could not reach the playlist: ${e.message}", e)
         }
         if (fetched.code !in 200..299) throw StreamException.Status(fetched.code)
-        val parsed = HlsParser.parse(fetched.text.orEmpty(), fetched.finalUrl)
+        val parsed = fetched.hls
         val media = parsed as? HlsPlaylist.Media ?: throw StreamException.Refused(StreamRefusal.UNSUPPORTED)
         media.refusal?.let { throw StreamException.Refused(it) }
         return media
@@ -350,7 +395,7 @@ class HlsLoader(private val client: OkHttpClient) {
             val pick = names.lastOrNull { n -> n.lowercase() !in genericNames && !n.all { it.isDigit() } && n.length > 1 }
                 ?: parsed?.host
                 ?: "video"
-            val base = pick.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "video" }
+            val base = HttpHeaders.sanitizeFileName(pick.replace('/', '_').replace('\\', '_')).ifEmpty { "video" }
             return base + if (audioOnly) ".m4a" else ".mp4"
         }
     }

@@ -1,6 +1,7 @@
 package com.tailrace.app.data
 
 import com.tailrace.app.data.network.BrowserRelay
+import com.tailrace.app.data.network.NioTunnelPump
 import com.tailrace.app.data.network.ProxyRouting
 import com.tailrace.app.domain.model.ProxySettings
 import com.tailrace.app.domain.model.ProxyType
@@ -158,6 +159,43 @@ class BrowserRelayTest {
             assertEquals("not held up", quick.newCall(request).execute().use { it.body.string() })
         } finally {
             idle.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun manyConnectionsThatNeverSignInMakeWay() {
+        origin.enqueue(MockResponse(body = "not held up"))
+        val at = relay.open(settings)
+        val idle = List(150) { connectTo(at) }
+        try {
+            assertEquals("the oldest is closed", -1, idle.first().getInputStream().read())
+            val quick = browser(at).newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+            assertEquals("not held up", quick.newCall(Request.Builder().url("http://$site:${origin.port}/").build()).execute().use { it.body.string() })
+        } finally {
+            idle.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun aTunnelClosedAtOneEndEndsWhenNothingMoreComes() {
+        val pump = NioTunnelPump(lingerMs = 300)
+        java.nio.channels.ServerSocketChannel.open().bind(InetSocketAddress("127.0.0.1", 0)).use { server ->
+            val ended = CountDownLatch(1)
+            val page = java.nio.channels.SocketChannel.open(server.localAddress)
+            val client = server.accept()
+            val remote = java.nio.channels.SocketChannel.open(server.localAddress)
+            val site = server.accept()
+            try {
+                pump.bridge(client, remote) { ended.countDown() }
+                page.close()
+                // The site is told, and says nothing: it isn't waited for without end.
+                assertEquals(-1, site.read(java.nio.ByteBuffer.allocate(1)))
+                assertTrue(ended.await(5, TimeUnit.SECONDS))
+            } finally {
+                page.close()
+                site.close()
+                pump.shutdown()
+            }
         }
     }
 

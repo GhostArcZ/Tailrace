@@ -65,10 +65,12 @@ class StartWhenReadyTest {
     // Nothing answers on this port, so no checksum is found beside the file.
     private val link = "http://127.0.0.1:1/file.zip"
 
+    private val repository = BatchDownloadViewModelTest.RecordingRepository()
+
     private val viewModel by lazy {
         NewDownloadViewModel(
             prober,
-            BatchDownloadViewModelTest.RecordingRepository(),
+            repository,
             settings,
             ChecksumLookup(OkHttpClient()),
             TorrentFileFetcher(RuntimeEnvironment.getApplication(), OkHttpClient(), ProxyRouting()),
@@ -142,6 +144,48 @@ class StartWhenReadyTest {
         viewModel.open("2", link)
         withTimeoutOrNull(2_000) { viewModel.state.first { it.canStart } }
         assertEquals(3, asked)
+    }
+
+    private suspend fun openReady(opening: String = "1") {
+        viewModel.open(opening, link)
+        withTimeoutOrNull(2_000) { viewModel.state.first { it.canStart } }
+        assertTrue(viewModel.state.value.canStart)
+    }
+
+    @Test
+    fun aSecondTapDoesNotAddTheDownloadAgain() = runBlocking {
+        openReady()
+        viewModel.onEvent(NewDownloadEvent.DownloadNow)
+        assertEquals(NewDownloadEffect.Started(1), effect())
+        // Before the sheet has gone.
+        viewModel.onEvent(NewDownloadEvent.DownloadNow)
+        assertEquals(1, repository.requests.size)
+        // The next form starts with its buttons on.
+        openReady("2")
+    }
+
+    @Test
+    fun aDownloadThatCannotBeAddedCanBeTriedAgain() = runBlocking {
+        openReady()
+        repository.refuse = link
+        viewModel.onEvent(NewDownloadEvent.DownloadNow)
+        assertTrue(viewModel.state.value.canStart)
+        repository.refuse = null
+        viewModel.onEvent(NewDownloadEvent.DownloadNow)
+        assertEquals(NewDownloadEffect.Started(1), effect())
+    }
+
+    @Test
+    fun aFormOpenedMeanwhileIsNotToldOfTheLastDownload() = runBlocking {
+        openReady()
+        val adding = CompletableDeferred<Unit>().also { repository.gate = it }
+        viewModel.onEvent(NewDownloadEvent.DownloadNow)
+        viewModel.close()
+        openReady("2")
+        adding.complete(Unit)
+        assertEquals(1, repository.requests.size)
+        assertNull(effect())
+        assertTrue(viewModel.state.value.canStart)
     }
 
     @Test

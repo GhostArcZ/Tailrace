@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +58,10 @@ internal fun SuggestionList(
     onCopiedLink: () -> Unit,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The page the box is over: first of all while nothing else is typed. */
+    page: ShownPage? = null,
+    onCopyPage: () -> Unit = {},
+    onSharePage: () -> Unit = {},
 ) {
     val leave by rememberUpdatedState(onLeave)
     Surface(
@@ -69,6 +74,7 @@ internal fun SuggestionList(
                 modifier = Modifier.widthIn(max = Dimens.MaxContentWidth).fillMaxWidth(),
                 contentPadding = PaddingValues(top = Spacing.s, bottom = Spacing.xxl),
             ) {
+                if (page != null && suggestions.go == null) item(key = "page") { PageRow(page, onCopyPage, onSharePage) }
                 goItems(suggestions.go, engine, copiedLink && suggestions.go == null, onGo, onCopiedLink)
                 val places = suggestions.places
                 itemsIndexed(places, key = { _, place -> place.entry.url }) { index, place ->
@@ -89,6 +95,28 @@ internal fun SuggestionList(
                     }
                 }
             }
+        }
+    }
+}
+
+/** The open page, as the suggestions show it. */
+internal data class ShownPage(val url: String, val title: String?)
+
+/** The open page's name and whole address, to copy or share without selecting it in the box. */
+@Composable
+private fun PageRow(page: ShownPage, onCopy: () -> Unit, onShare: () -> Unit) {
+    val address = BrowserAddress.display(page.url)
+    GroupedItem(position = GroupPosition.Single, modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.ScreenGutter).padding(bottom = Spacing.s)) {
+        Row(
+            modifier = Modifier.padding(start = Spacing.l, end = Spacing.xs, top = Spacing.s, bottom = Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(page.title?.takeIf { it.isNotBlank() } ?: address, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onCopy) { Icon(painterResource(R.drawable.ic_content_copy), contentDescription = stringResource(R.string.browser_copy_link)) }
+            IconButton(onClick = onShare) { Icon(painterResource(R.drawable.ic_share), contentDescription = stringResource(R.string.browser_share_page)) }
         }
     }
 }

@@ -1,5 +1,14 @@
 package com.tailrace.app.ui.screens
 
+import androidx.compose.foundation.background
+import com.tailrace.app.ui.browser.TabSwitcher
+import com.tailrace.app.ui.browser.TabInfo
+import com.tailrace.app.ui.browser.StartMenuContent
+import com.tailrace.app.ui.browser.PrivateOffDialog
+import com.tailrace.app.ui.browser.PrivateTheme
+import com.tailrace.app.ui.browser.SiteSettingsDialog
+import com.tailrace.app.ui.browser.PageFailure
+import com.tailrace.app.ui.browser.Connection
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
@@ -181,6 +190,32 @@ class ScreensTest(private val language: String, private val fontScale: Float) {
             FilesScreen(state = buildFilesUiState(SampleData.storage, SampleData.storedFiles(), ""), onQueryChange = {}, actions = FileRowActions())
         },
         "browser" to { BrowserScreen(BrowserUiState(), BrowserActions()) { Box(it) } },
+        "browserpage" to { BrowserScreen(openPage, BrowserActions()) { PageStandIn(it) } },
+        "browserinsecure" to { BrowserScreen(openPage.copy(url = "http://a-very-long-name-before-it.mirror.example.org/iso", loading = true, failure = PageFailure.NO_ANSWER), BrowserActions()) { PageStandIn(it) } },
+        "browserprivate" to { BrowserScreen(openPage.copy(private = true), BrowserActions()) { PageStandIn(it) } },
+        "browserprivatestart" to { BrowserScreen(BrowserUiState(tabId = 7, tabCount = 3, private = true), BrowserActions()) { Box(it) } },
+        "browserprivateoff" to { PrivateTheme(true) { PrivateOffDialog(tabs = 3, onConfirm = {}, onDismiss = {}) } },
+        "browserhistory" to {
+            val days = listOf(0L to "Example files", 0L to "Mirror downloads", 1L to "Weather on the ridge", 40L to "Ridge walks in autumn")
+            val history = days.mapIndexed { i, (ago, title) -> HistoryEntry("https://site$i.example.com/", title, "site$i.example.com", now.minus(java.time.Duration.ofDays(ago))) }
+            BrowserScreen(BrowserUiState(history = history, bookmarks = history.take(1), tabCount = 2), BrowserActions()) { Box(it) }
+        },
+        "browsertabs" to {
+            TabSwitcher(
+                listOf(
+                    TabInfo(1, "https://www.example.com/files", "Example files", null), TabInfo(2, "https://mirror.example.org/iso", "Mirror downloads", null),
+                    TabInfo(3, "https://videos.example.net/watch", "Ridge walks", null, private = true), TabInfo(4, null, null, null, blank = true, private = true),
+                ),
+                currentId = 1, onSelect = {}, onClose = {}, onNewTab = {}, onCloseAll = {}, onBack = {}, canReopen = true,
+            )
+        },
+        "browserstartmenu" to { Column(Modifier.width(280.dp)) { StartMenuContent(BrowserUiState(tabId = 1, adBlock = true), BrowserActions()) {} } },
+        "browsersite" to {
+            SiteSettingsDialog(
+                site = "example.com", connection = Connection.SECURE, popupsBlocked = true, onPopupsBlocked = {}, adsAllowed = false, onAdsAllowed = {},
+                adBlockEnabled = true, onClearData = {}, onDismiss = {},
+            )
+        },
         "settings" to { SettingsScreen(state = SettingsUiState.Ready(AppSettings()), appInfo = PreviewAppInfo, onEvent = {}, onBack = {}, onPickFolder = {}) },
         "language" to { LanguageDialog(current = null, onSelect = {}, onDismiss = {}) },
         "settingsfind" to {
@@ -330,6 +365,12 @@ class ScreensTest(private val language: String, private val fontScale: Float) {
             SettingsScreen(state = SettingsUiState.Ready(AppSettings(statsEnabled = true, speedLimitOn = true)), appInfo = PreviewAppInfo, onEvent = {}, onBack = {}, onPickFolder = {}, page = page)
         }
     }
+
+    private val openPage = BrowserUiState(url = "https://www.example.com/downloads/latest", title = "Example downloads", tabId = 1, tabCount = 3, canGoBack = true)
+
+    /** Where the WebView would be. */
+    @Composable
+    private fun PageStandIn(modifier: Modifier) = Box(modifier.background(Color.White))
 
     private val longNames = listOf("Earthfall", "The.Man.From.Mars", "Alone_in_the_Night", "War.of.the.World").mapIndexed { i, title ->
         TorrentFile(i, "The.Example.Show.S01E0${i + 1}.$title.1080p.WEB.x264-GROUP.mkv", 1_120_000_000L + i * 30_000_000)

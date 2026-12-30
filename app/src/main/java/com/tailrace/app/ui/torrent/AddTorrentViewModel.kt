@@ -254,12 +254,13 @@ class AddTorrentViewModel @Inject constructor(
     private fun start(at: Instant?) {
         val s = _state.value
         if (!s.canStart) return
-        _state.update { it.copy(starting = true) }
-        // The download takes over from here (and the session hands it the torrent).
-        loading?.cancel()
         val meta = s.meta
         // The link as given keeps everything it says (trackers, peers); a .torrent file's is made from it.
         val magnet = s.magnet ?: meta?.magnet ?: return
+        _state.update { it.copy(starting = true) }
+        // The download takes over from here (and the session hands it the torrent).
+        loading?.cancel()
+        val mine = source
         val priorities = meta?.let { prioritiesByIndex(s.files) }
         viewModelScope.launch {
             try {
@@ -282,14 +283,13 @@ class AddTorrentViewModel @Inject constructor(
                         ),
                     ),
                 )
-                started.send(id)
+                // [starting] stays: the sheet is about to close, and a second tap would add the torrent again.
+                if (source == mine) started.send(id)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("Tailrace", "Couldn't add torrent", e)
-                _state.update { it.copy(phase = TorrentPhase.Failed(DownloadError.UNKNOWN, e.message)) }
-            } finally {
-                _state.update { it.copy(starting = false) }
+                if (source == mine) _state.update { it.copy(phase = TorrentPhase.Failed(DownloadError.UNKNOWN, e.message), starting = false) }
             }
         }
     }

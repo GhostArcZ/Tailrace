@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
@@ -64,7 +65,7 @@ class SettingsRepository @Inject constructor(
         },
     ) { main, proxy ->
         main.toSettings(proxy)
-    }
+    }.distinctUntilChanged() // The file also keeps what is no setting (how the Downloads list was left).
 
     suspend fun setDefaultFolder(value: String) = edit {
         it[Keys.defaultFolder] = value
@@ -120,6 +121,7 @@ class SettingsRepository @Inject constructor(
                 speedLimit = TimeWindow.of(p[Keys.limitHoursStart], p[Keys.limitHoursEnd], TimeWindow.Day),
             )
         }
+        .distinctUntilChanged()
 
     private fun androidx.datastore.preferences.core.MutablePreferences.setHours(
         value: TimeWindow?,
@@ -161,6 +163,7 @@ class SettingsRepository @Inject constructor(
                 filter = p[Keys.downloadsFilter],
             )
         }
+        .distinctUntilChanged()
 
     suspend fun setDownloadsSort(value: SortOrder) = edit { it[Keys.downloadsSort] = value.name }
     suspend fun setDownloadsFilter(name: String) = edit { it[Keys.downloadsFilter] = name }

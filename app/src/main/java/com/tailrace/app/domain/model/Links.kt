@@ -3,10 +3,16 @@ package com.tailrace.app.domain.model
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object Links {
+    /**
+     * The longest link the app takes. Servers refuse far shorter ones, and a database row that holds
+     * one of megabytes couldn't be read back.
+     */
+    private const val MAX_LENGTH = 64 * 1024
+
     /** Returns the trimmed link if it is an http(s) URL with a host, otherwise null. */
     fun normalize(input: String): String? {
         val trimmed = input.trim()
-        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        if (trimmed.isEmpty() || trimmed.length > MAX_LENGTH || trimmed.any { it.isWhitespace() }) return null
         // The same parser the downloads use. java.net.URI is stricter than real links are: it
         // rejects brackets, pipes and other characters that servers and browsers accept.
         trimmed.toHttpUrlOrNull() ?: return null
@@ -32,22 +38,20 @@ object Links {
      */
     private fun withoutTrailingPunctuation(url: String): String {
         var end = url.length
+        // How many more of each bracket close than open in what is left: counted once, as shared text can be very long.
+        val unopened = IntArray(BRACKETS.size)
+        for (c in url) BRACKETS.forEachIndexed { i, (open, close) -> if (c == close) unopened[i]++ else if (c == open) unopened[i]-- }
         while (end > 0) {
             val last = url[end - 1]
-            val open = when (last) {
-                ')' -> '('
-                ']' -> '['
-                '}' -> '{'
-                else -> null
-            }
-            val link = url.substring(0, end)
-            val stray = if (open != null) link.count { it == last } > link.count { it == open } else last in TRAILING_PUNCTUATION
-            if (!stray) break
+            val bracket = BRACKETS.indexOfFirst { it.second == last }
+            if (bracket < 0 && last !in TRAILING_PUNCTUATION || bracket >= 0 && unopened[bracket] <= 0) break
+            if (bracket >= 0) unopened[bracket]--
             end--
         }
         return url.substring(0, end)
     }
 
+    private val BRACKETS = listOf('(' to ')', '[' to ']', '{' to '}')
     private const val TRAILING_PUNCTUATION = ".,;:!?»”'’"
 
     /** Every web link in [text], in order, each once (a list pasted or shared at once). */

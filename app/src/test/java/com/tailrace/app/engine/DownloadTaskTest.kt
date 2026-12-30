@@ -158,6 +158,19 @@ class DownloadTaskTest {
     }
 
     @Test
+    fun progressThatDidNotChangeIsNotSavedAgain() = runBlocking {
+        server.dispatcher = FileServer(bytes(2 * MIB), stallBody = true)
+        val id = newDownload(connections = 2)
+        val job = launch(Dispatchers.IO) { task(id).run() }
+
+        // Twenty of its intervals.
+        delay(1_000)
+        job.cancelAndJoin()
+
+        assertEquals(1, store.progressSaves)
+    }
+
+    @Test
     fun cancellingStopsAStalledTransferPromptly() = runBlocking {
         val fileServer = FileServer(bytes(2 * MIB), stallBody = true)
         server.dispatcher = fileServer
