@@ -259,7 +259,8 @@ result without re-encoding.
   every run (`TransportTail`). And it moves whatever is earlier than the first time it sees, often the first
   sound, onto that time: so every run begins with an empty piece of sound that is earlier than all
   (`TransportHead`). Android's MP4 writer ends a picture that starts after the sound too soon, so the last one
-  is given that time back (`PictureEnd`). Only sound that overlaps the sound before it is left out.
+  is given that time back (`PictureEnd`). After a break the stream goes on where its last picture or sound is
+  over (`TrackEnd`). Only sound that overlaps the sound before it is left out.
 - **Subtitles** are saved as one WebVTT file, with each piece's lines at the time the piece plays.
 - **Bare sound** (`PackedAudio`). HLS may send AAC or MP3 without a container, each part behind an ID3 tag
   with its start time. Those tags would end the sound early, so only the first is kept; it lines the sound up

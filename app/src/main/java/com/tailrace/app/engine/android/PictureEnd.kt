@@ -10,7 +10,7 @@ package com.tailrace.app.engine.android
 internal class PictureEnd {
     private var first = 0L
     private var top = Long.MIN_VALUE
-    private var second = Long.MIN_VALUE
+    private val end = TrackEnd()
 
     /** How long pictures wait in the file. */
     private var wait = 0L
@@ -18,22 +18,13 @@ internal class PictureEnd {
     /** A picture was written that shows at [time]. */
     fun add(time: Long) {
         if (top == Long.MIN_VALUE) first = time else wait = maxOf(wait, top - time)
-        if (time > top) {
-            second = top
-            top = time
-        } else if (time > second) {
-            second = time
-        }
+        top = maxOf(top, time)
+        end.add(time)
     }
 
     /** When the last picture is over; null when it needn't be said. */
     fun time(): Long? {
         val missing = minOf(first, wait)
-        return if (missing > 0) top + (top - second).coerceAtMost(LONGEST_US) + missing else null
-    }
-
-    private companion object {
-        /** A picture that stands for longer than this isn't what the last one goes by. */
-        const val LONGEST_US = 1_000_000L
+        return if (missing > 0) end.time()?.plus(missing) else null
     }
 }

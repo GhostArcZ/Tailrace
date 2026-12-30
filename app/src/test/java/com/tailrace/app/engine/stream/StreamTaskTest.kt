@@ -479,7 +479,7 @@ class StreamTaskTest {
         val id = newStream("/ts/media.m3u8")
         val dir = files.streamDir(id)
         val job = launch(Dispatchers.IO) { task(id, RecordingRemuxer()).run() }
-        withTimeout(5_000) { while (hls.requestsFor("/ts/seg").size < 3 || dir.list().orEmpty().any { it.endsWith(".tmp") && it != "t0-0.tmp" }) delay(5) }
+        withTimeout(5_000) { while (hls.requestsFor("/ts/seg").size < 3 || (1..2).any { arrived(dir, 0, it) == null }) delay(5) }
         job.cancelAndJoin()
 
         assertTrue(File(dir, "t0-1.seg").exists() && File(dir, "t0-2.seg").exists())

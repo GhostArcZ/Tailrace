@@ -616,11 +616,11 @@ class RemuxerTest {
                 // The last frame of sound starts at 7.524 s, the last picture at 7.467 s.
                 assertEquals("$name, $runs: in step at the end", 57_411.0, (end("audio/") - end("video/")).toDouble(), 1_000.0)
                 assertEquals("$name, $runs: pictures", 90 * runs, pictures(out).size)
-                // A run's sound is 43 ms longer than its picture, and the next run starts 40 ms after the last
-                // picture, which here lasts 67: what overlaps the sound before, 70 ms, is left out.
+                for (gap in gaps(out, "video/")) assertEquals("$name, $runs: one picture after the other", 1e6 / 15, gap.toDouble(), 1_000.0)
+                // A run's sound is 37 ms longer than its picture: what overlaps the sound before is left out.
                 val sound = soundIn(out)
                 val left = all.size * runs - sound.size
-                assertTrue("$name, $runs: $left frames left out", left in 0..3 * (runs - 1))
+                assertTrue("$name, $runs: $left frames left out", left in 0..2 * (runs - 1))
                 assertEquals("$name, $runs: sound", if (runs == 1) all else all + all.drop(left), sound)
             }
         }
@@ -645,6 +645,23 @@ class RemuxerTest {
         AndroidRemuxer().mux(listOf(listOf(joinEnded("all-1.ts", a), joinEnded("all-2.ts", b))), out)
         assertEquals("sound", soundOf(a) + soundOf(b), soundIn(out))
         assertEquals("pictures", 180, pictures(out).size)
+    }
+
+    /** How far apart the samples of a track play. */
+    private fun gaps(file: File, kind: String): List<Long> =
+        samples(file).filter { it.startsWith(kind) }.map { it.split(' ')[1].toLong() }.sorted().zipWithNext { a, b -> b - a }
+
+    /** Neither may a break be heard: where the sound is the longer one, it is the picture that waits, and only for that. */
+    @Test
+    fun theSoundGoesOnWithoutAGapAfterABreak() {
+        val runs = listOf(first, shifted, first).mapIndexed { i, parts -> joinEnded("gap-$i.ts", *parts) }
+        val out = File(dir, "gap.mp4")
+        AndroidRemuxer().mux(listOf(runs), out)
+        assertEquals("sound", runs.flatMap { soundOf(listOf(it.readBytes())) }, soundIn(out))
+        for (gap in gaps(out, "audio/")) assertEquals("sound", 1024 * 1e6 / 44_100, gap.toDouble(), 1_000.0)
+        assertEquals("pictures", 270, pictures(out).size)
+        val longest = gaps(out, "video/").max()
+        assertTrue("a picture stands for $longest us", longest < 1e6 / 15 + 45_000)
     }
 
     private fun pictures(file: File) = samples(file).filter { it.startsWith("video/") }
