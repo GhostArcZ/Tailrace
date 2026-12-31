@@ -92,16 +92,25 @@ internal class BrowserControls(
         val window = activity?.window
         val leaving = tab
         if (view == null || window == null || leaving == null || leaving.view !== view) return then(null)
+        // Being pictured already (a second tap): once is enough for both.
+        picturing?.let { (of, waiting) -> if (of === leaving) return run { waiting += then } }
+        val waiting = arrayListOf(then)
+        picturing = leaving to waiting
         PageSnapshot.capture(window, view, bottomChromePx()) { picture ->
+            if (picturing?.second === waiting) picturing = null
             picture?.let(leaving::pictured)
-            then(picture)
+            waiting.toList().forEach { it(picture) }
         }
     }
+
+    /** The tab whose page is being pictured, and what waits for the picture. */
+    private var picturing: Pair<BrowserTab, MutableList<(PageSnapshot?) -> Unit>>? = null
 
     fun showTabs() {
         if (switcher.shown || switcher.zoom != null) return
         val leaving = tab
         leaveTab { picture ->
+            if (switcher.shown || switcher.zoom != null) return@leaveTab
             showNav()
             switcher.open(leaving, picture)
         }
@@ -209,6 +218,7 @@ internal class BrowserControls(
     private fun stop() {
         val view = view ?: return
         view.stopLoading()
+        page.next = null
         // The box goes back to the page still shown; without one it keeps what was asked for, to try again.
         val tab = tab?.takeIf { it.view === view && view.copyBackForwardList().size > 0 } ?: return
         view.post { if (tab.view === view && !page.loading) links.backToPage(tab, view) }
@@ -224,11 +234,13 @@ internal class BrowserControls(
 
     private fun openCopied() {
         // Read on the tap, not before; a copied magnet link is a torrent.
-        val link = linkIn(ClipboardLinks.readText(context))
-        when {
-            link == null -> say(R.string.suggest_copied_none)
-            MagnetLinks.isMagnet(link) -> onTorrent(link)
-            else -> open(link)
+        scope.launch {
+            val link = linkIn(ClipboardLinks.readText(context))
+            when {
+                link == null -> say(R.string.suggest_copied_none)
+                MagnetLinks.isMagnet(link) -> onTorrent(link)
+                else -> open(link)
+            }
         }
     }
 
@@ -291,7 +303,7 @@ internal class BrowserControls(
         onVideoButton = { videos.pressed() },
         onShowVideos = { videos.listShown = it },
         onSelectVideos = { videos.tick(it) },
-        onStartVideos = { videos.startTicked(it, allowed) },
+        onStartVideos = { at, then -> videos.startTicked(at, then, allowed) },
         onShowRefused = { videos.refusedShown = it },
         onLookAgain = { videos.lookAgain() },
         onDownloadVideo = {

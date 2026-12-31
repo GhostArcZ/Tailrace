@@ -151,7 +151,7 @@ class BatchDownloadViewModel @Inject constructor(
         stopChecks()
         val settings = settingsRepository.settings.first()
         _state.value = BatchUiState(
-            items = links.map { BatchItem(it) },
+            items = links.distinct().map { BatchItem(it) },
             folder = settings.defaultFolder,
             connections = settings.defaultConnections,
             wifiOnly = settings.wifiOnlyByDefault,
@@ -159,7 +159,7 @@ class BatchDownloadViewModel @Inject constructor(
         )
         checks += viewModelScope.launch {
             val slots = Semaphore(PARALLEL_CHECKS)
-            links.forEach { url ->
+            links.distinct().forEach { url ->
                 launch {
                     val probe = slots.withPermit { check(url) }
                     val duplicate = isAdded(url, probe)

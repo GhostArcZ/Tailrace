@@ -35,7 +35,7 @@ class FileTileTest {
 
     private val asked = mutableListOf<String>()
     private val thumbnails = object : Thumbnails {
-        override fun ready(file: ThumbnailOf): ImageBitmap? = null
+        override fun ready(file: ThumbnailOf, px: Int): ImageBitmap? = null
         override suspend fun load(context: Context, file: ThumbnailOf, px: Int): ImageBitmap {
             asked += file.location
             return ImageBitmap(px, px)

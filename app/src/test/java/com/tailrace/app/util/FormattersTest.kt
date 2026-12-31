@@ -74,4 +74,11 @@ class FormattersTest {
         assertEquals(Duration.HoursMinutes(2, 1), Duration.of(7_260))
         assertEquals(Duration.Seconds(0), Duration.of(-5))
     }
+
+    @Test
+    fun aNumberThatIsNoneIsShownAsNothing() {
+        assertEquals("0.00", Formatters.ratio(Float.NaN, Locale.US))
+        assertEquals("0.00", Formatters.ratio(Float.POSITIVE_INFINITY, Locale.US))
+        assertEquals("12.5", Formatters.ratio(12.5f, Locale.US))
+    }
 }

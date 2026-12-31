@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailrace.app.R
 import com.tailrace.app.engine.android.AllFilesAccess
 import com.tailrace.app.ui.components.AdaptiveSheet
+import com.tailrace.app.ui.components.CollectEffects
 import com.tailrace.app.ui.components.folderText
 import com.tailrace.app.ui.components.AppLoadingIndicator
 import com.tailrace.app.ui.components.CheckSwitch
@@ -92,11 +93,9 @@ fun AddTorrentSheet(
         onDispose { if (activity?.isChangingConfigurations != true) viewModel.close() }
     }
     val haptics = rememberHaptics()
-    LaunchedEffect(viewModel) {
-        viewModel.starts.collect {
-            haptics.started()
-            onStarted(it)
-        }
+    CollectEffects(viewModel.starts) {
+        haptics.started()
+        onStarted(it)
     }
     val pickFolder = rememberFolderPicker { viewModel.onEvent(AddTorrentEvent.Folder(it)) }
     val withPermissions = rememberStartPermissionGate(
@@ -124,7 +123,12 @@ fun AddTorrentSheet(
             onLater = onLater ?: { showTimePicker = true },
         )
     }
-    StartLaterDialogs(open = showTimePicker, onDismiss = { showTimePicker = false }, onConfirm = { startAt -> withPermissions { viewModel.onEvent(AddTorrentEvent.Start(startAt)) } })
+    StartLaterDialogs(open = showTimePicker, onDismiss = { showTimePicker = false }, onConfirm = { startAt, then ->
+        withPermissions {
+            viewModel.onEvent(AddTorrentEvent.Start(startAt))
+            then()
+        }
+    })
 }
 
 @Composable
@@ -163,6 +167,9 @@ fun AddTorrentContent(
                 Column(Modifier.animateItem(null, MaterialTheme.motionScheme.defaultSpatialSpec(), null)) {
                     AnimatedVisibility(visible = state.alreadyAdded) {
                         InfoBanner(icon = R.drawable.ic_torrent, text = stringResource(R.string.torrent_already_added), colors = MaterialTheme.extendedColors.warn, modifier = Modifier.padding(top = SectionGap))
+                    }
+                    AnimatedVisibility(visible = state.notAdded) {
+                        InfoBanner(icon = R.drawable.ic_error, text = stringResource(R.string.batch_not_added), colors = MaterialTheme.extendedColors.fail, modifier = Modifier.padding(top = SectionGap))
                     }
                     AnimatedVisibility(visible = state.waitsForVpn) {
                         InfoBanner(icon = R.drawable.ic_vpn_lock, text = stringResource(R.string.torrent_vpn_waiting), colors = MaterialTheme.extendedColors.warn, modifier = Modifier.padding(top = SectionGap))

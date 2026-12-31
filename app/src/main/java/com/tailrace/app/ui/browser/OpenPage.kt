@@ -119,7 +119,7 @@ internal fun OpenPage(
             NavFabAction(R.drawable.ic_download, label, count = videos.size, onClick = press)
         }
         state.videoChecking -> NavFabAction(R.drawable.ic_videocam, stringResource(R.string.checking_video), busy = true, onClick = press)
-        state.looking -> NavFabAction(R.drawable.ic_refresh, stringResource(R.string.browser_sheet_refreshing), spin = true, onClick = {})
+        state.looking -> NavFabAction(R.drawable.ic_refresh, stringResource(R.string.browser_sheet_refreshing), spin = true, onClick = null)
         else -> NavFabAction(R.drawable.ic_refresh, stringResource(R.string.browser_look_for_videos), onClick = lookAgain)
     }
     DisposableEffect(navFab, action) {

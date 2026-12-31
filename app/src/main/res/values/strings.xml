@@ -236,6 +236,7 @@
     <string name="queue_open">Queue order</string>
     <string name="shortcut_new_download">New download</string>
     <string name="shortcut_browser">Browser</string>
+    <string name="widget_preview_name" translatable="false">ubuntu-26.04-desktop.iso</string>
     <string name="widget_description">Downloads running now, with Pause all, Resume all and New download</string>
     <string name="widget_idle">Nothing downloading</string>
     <plurals name="widget_seeding">
@@ -767,7 +768,7 @@
     <string name="browser_site_done">Done</string>
     <string name="browser_popup_blocked">Blocked a pop-up from %1$s</string>
     <string name="browser_popup_allow">Allow</string>
-    <string name="browser_app_link">This button opens another app.</string>
+    <string name="browser_app_link">This button opens another app: %1$s.</string>
     <string name="browser_app_none">No app on this phone can open it.</string>
     <string name="browser_sheet_refreshing">Looking at the page again…</string>
     <string name="browser_sheet_refresh">Look again</string>

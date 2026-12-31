@@ -129,12 +129,13 @@ internal fun TorrentTabsContent(
                         onFolderPriority = { files, priority -> now.onEvent(DetailsEvent.TorrentFiles(files.map { it.index }, priority)) },
                         contentPadding = tabPadding(),
                     )
+                } else if (tabs[page] == TorrentTab.PEERS) {
+                    PeersPage(now.download, now.live, now.onEvent, tabPadding())
                 } else TabPage {
                     when (tabs[page]) {
                         TorrentTab.STATUS -> StatusTab(now.download, now.live, now.onEvent, now.actions)
-                        TorrentTab.FILES -> Unit // Above: a list of its own.
+                        TorrentTab.FILES, TorrentTab.PEERS -> Unit // Above: lists of their own.
                         TorrentTab.TRACKERS -> TrackersTab(now.download, now.live, now.onEvent, now.actions)
-                        TorrentTab.PEERS -> PeersTab(now.download, now.live, now.onEvent)
                         TorrentTab.PIECES -> PiecesMapCard(now.download)
                         TorrentTab.INFO -> InfoTab(now.download, now.live, now.onEvent, now.actions)
                     }

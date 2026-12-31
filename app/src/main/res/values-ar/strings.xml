@@ -905,7 +905,7 @@
     <string name="browser_site_done">تم</string>
     <string name="browser_popup_blocked">تم حظر نافذة منبثقة من %1$s</string>
     <string name="browser_popup_allow">سماح</string>
-    <string name="browser_app_link">يفتح هذا الزر تطبيقًا آخر.</string>
+    <string name="browser_app_link">يفتح هذا الزر تطبيقًا آخر: ⁨%1$s⁩.</string>
     <string name="browser_app_none">لا يوجد تطبيق على هذا الهاتف يمكنه فتحه.</string>
     <string name="browser_sheet_refreshing">جارٍ فحص الصفحة مرة أخرى…</string>
     <string name="browser_sheet_refresh">البحث مرة أخرى</string>

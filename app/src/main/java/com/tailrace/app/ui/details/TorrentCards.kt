@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -42,10 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import com.tailrace.app.ui.components.currentLocale
 import com.tailrace.app.ui.components.numberText
 import com.tailrace.app.R
 import com.tailrace.app.ui.components.dateTimeText
@@ -57,7 +55,6 @@ import com.tailrace.app.domain.model.Download
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.ui.components.DownloadWavyBar
 import com.tailrace.app.ui.components.CardHeader
-import com.tailrace.app.ui.components.CheckSwitch
 import com.tailrace.app.ui.components.TailraceCard
 import com.tailrace.app.ui.components.DownloadProgressBar
 import com.tailrace.app.ui.components.InfoBanner
@@ -104,7 +101,7 @@ internal fun TorrentStatusCard(download: Download, onEvent: (DetailsEvent) -> Un
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Text(
                 when {
-                    sharing -> Formatters.ratio(ratio)
+                    sharing -> Formatters.ratio(ratio, currentLocale())
                     finished -> bytesText(download.totalBytes ?: download.downloadedBytes)
                     else -> progress?.let { stringResource(R.string.percent, Formatters.percent(it)) } ?: bytesText(download.downloadedBytes)
                 },
@@ -404,14 +401,14 @@ internal fun TorrentInfoCard(
         val finished = download.status == DownloadStatus.COMPLETED || download.status == DownloadStatus.SEEDING
         AnimatedVisibility(visible = showOrder && !finished, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Column {
-                OrderSwitch(
+                OptionSwitch(
                     icon = R.drawable.ic_reorder,
                     title = stringResource(R.string.torrent_sequential),
                     body = stringResource(R.string.torrent_sequential_body),
                     checked = torrent.sequential,
                     onChange = onSequential,
                 )
-                OrderSwitch(
+                OptionSwitch(
                     icon = R.drawable.ic_first_last,
                     title = stringResource(R.string.torrent_first_last),
                     body = stringResource(R.string.torrent_first_last_body),
@@ -452,24 +449,3 @@ internal fun TorrentInfoCard(
         }
     }
 }
-
-/** A switch for the order pieces come in, as a row of the Torrent card. */
-@Composable
-private fun OrderSwitch(icon: Int, title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = Spacing.s),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.l),
-    ) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        CheckSwitch(checked = checked, onCheckedChange = null)
-    }
-}
-

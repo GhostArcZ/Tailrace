@@ -53,7 +53,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.tailrace.app.R
 import com.tailrace.app.domain.model.Download
 import com.tailrace.app.domain.model.DownloadStatus
@@ -318,7 +317,7 @@ private fun QueueDragHandle(
     val haptics = LocalHapticFeedback.current
     Box(
         modifier = Modifier
-            .size(width = 32.dp, height = Dimens.ActionButton)
+            .size(Dimens.ActionButton)
             .pointerInput(downloadId) {
                 var accumulated = 0f
                 // The order as dragged so far. The saved one follows a moment later: worked out from

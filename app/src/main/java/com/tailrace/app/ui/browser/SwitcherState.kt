@@ -108,6 +108,8 @@ internal class SwitcherState(private val viewModel: BrowserViewModel, private va
                 viewModel.select(z.tabId)
                 delay(SNAPSHOT_HOLD_MS)
                 z.fade.animateTo(0f, tween(SNAPSHOT_FADE_MS))
+                // The page itself is there again. Its picture is as big as the screen, and another is taken when it is left.
+                viewModel.tab(z.tabId)?.let { tab -> if (tab.pageSnapshot?.image === z.image) tab.pageSnapshot = null }
             }
         }
         zoom = null

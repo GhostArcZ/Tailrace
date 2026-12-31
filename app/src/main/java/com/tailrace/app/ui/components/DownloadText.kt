@@ -43,12 +43,15 @@ fun numberText(value: Int): String = String.format(currentLocale(), "%,d", value
 fun folderText(path: String): String = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "\u2066$path\u2069" else path
 
 /** 83 seconds as "1:23", 3725 as "1:02:05". */
+@Composable
+@ReadOnlyComposable
 fun clockText(seconds: Long): String {
+    val locale = currentLocale()
     val clamped = seconds.coerceAtLeast(0L)
     val h = clamped / 3600
     val m = clamped % 3600 / 60
     val s = clamped % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    return if (h > 0) "%d:%02d:%02d".format(locale, h, m, s) else "%d:%02d".format(locale, m, s)
 }
 
 /** How speeds are written (MB/s or Mbps), from the settings; every screen that shows one reads it from here. */
@@ -176,7 +179,7 @@ fun rowText(download: Download, now: Instant = Instant.now(), zone: ZoneId = Zon
             val upload = download.torrent?.uploadBytesPerSecond ?: 0
             RowText(
                 if (upload > 0) "$sharing · ${stringResource(R.string.upload_speed, speedText(upload))}" else sharing,
-                stringResource(R.string.torrent_ratio, Formatters.ratio(download.shareRatio)),
+                stringResource(R.string.torrent_ratio, Formatters.ratio(download.shareRatio, currentLocale())),
             )
         }
         DownloadStatus.PROCESSING -> RowText(stringResource(R.string.status_processing))

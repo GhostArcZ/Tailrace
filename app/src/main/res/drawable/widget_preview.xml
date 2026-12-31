@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget as Android 8 to 11 show it in the list of widgets (later ones draw layout/widget_preview). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="110dp"
+    android:viewportWidth="250"
+    android:viewportHeight="110">
+  <path
+      android:fillColor="@color/window_background"
+      android:pathData="M24,0h202a24,24 0 0 1 24,24v62a24,24 0 0 1 -24,24h-202a24,24 0 0 1 -24,-24v-62a24,24 0 0 1 24,-24z"/>
+  <path
+      android:fillColor="@color/widget_text"
+      android:pathData="M19,28h64a4,4 0 0 1 0,8h-64a4,4 0 0 1 0,-8z"/>
+  <path
+      android:fillColor="@color/accent"
+      android:pathData="M214,14a18,18 0 1 0 0.01,0z"/>
+  <path
+      android:strokeColor="@color/on_accent"
+      android:strokeWidth="2.5"
+      android:strokeLineCap="round"
+      android:pathData="M206,32h16M214,24v16"/>
+  <path
+      android:fillColor="@color/widget_muted"
+      android:pathData="M18,60h120a3,3 0 0 1 0,6h-120a3,3 0 0 1 0,-6z"/>
+  <path
+      android:fillColor="@color/widget_track"
+      android:pathData="M18,78h214a3,3 0 0 1 0,6h-214a3,3 0 0 1 0,-6z"/>
+  <path
+      android:fillColor="@color/accent"
+      android:pathData="M18,78h134a3,3 0 0 1 0,6h-134a3,3 0 0 1 0,-6z"/>
+</vector>

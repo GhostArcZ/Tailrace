@@ -169,7 +169,7 @@ data class BrowserActions(
     /** Select several videos in the list, or (null) no more. */
     val onSelectVideos: (VideoSelection?) -> Unit = {},
     /** Start the selected ones, at a time or (null) now. */
-    val onStartVideos: (Instant?) -> Unit = {},
+    val onStartVideos: (Instant?, then: () -> Unit) -> Unit = { _, _ -> },
     /** One of the pictures the page has of its videos. */
     val loadPicture: suspend (String) -> ImageBitmap? = { null },
     /** Show the open tabs. */

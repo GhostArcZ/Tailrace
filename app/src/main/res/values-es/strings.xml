@@ -770,7 +770,7 @@
     <string name="browser_site_done">Listo</string>
     <string name="browser_popup_blocked">Se bloqueó una ventana emergente de %1$s</string>
     <string name="browser_popup_allow">Permitir</string>
-    <string name="browser_app_link">Este botón abre otra aplicación.</string>
+    <string name="browser_app_link">Este botón abre otra aplicación: %1$s.</string>
     <string name="browser_app_none">Ninguna aplicación de este teléfono puede abrirlo.</string>
     <string name="browser_sheet_refreshing">Revisando la página otra vez…</string>
     <string name="browser_sheet_refresh">Buscar de nuevo</string>

@@ -4,6 +4,7 @@ import com.tailrace.app.engine.stream.StreamAddress
 import com.tailrace.app.engine.stream.StreamRefusal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -298,13 +299,16 @@ class VideoDetector(
      * [mediaLoad]: a `<video>` or `<audio>` element loading it (see [VideoSources.isMediaLoad]).
      */
     fun fromRequest(url: String, referer: String?, mediaLoad: Boolean = false) {
-        // Every request of the page comes by here: its address is taken apart once.
-        val parsed = url.toHttpUrlOrNull() ?: return
-        touchKey(keyOf(parsed))
+        fromRequest(url.toHttpUrlOrNull() ?: return, referer, mediaLoad)
+    }
+
+    fun fromRequest(url: HttpUrl, referer: String?, mediaLoad: Boolean = false) {
+        val key = keyOf(url)
+        touchKey(key)
         when {
-            StreamAddress.mightBeStream(parsed) -> offer(url, referer, Strength.PLAYLIST, requested = true)
-            mediaLoad && VideoSources.isSavableMediaUrl(parsed) -> offer(url, referer, Strength.STRONG, requested = true)
-            VideoSources.isVideoFileUrl(parsed) -> offer(url, referer, Strength.WEAK, requested = true)
+            StreamAddress.mightBeStream(url) -> offerKey(key, referer, Strength.PLAYLIST, requested = true)
+            mediaLoad && VideoSources.isSavableMediaUrl(url) -> offerKey(key, referer, Strength.STRONG, requested = true)
+            VideoSources.isVideoFileUrl(url) -> offerKey(key, referer, Strength.WEAK, requested = true)
         }
     }
 
@@ -519,7 +523,18 @@ class VideoDetector(
         playlist: Boolean = false,
         bytes: Long? = null,
     ) {
-        val key = keyOf(url) ?: return
+        offerKey(keyOf(url) ?: return, referer, strength, requested, playlist, bytes)
+    }
+
+    /** [offer] for the address [key], as [keyOf] gives it. */
+    private fun offerKey(
+        key: String,
+        referer: String?,
+        strength: Strength,
+        requested: Boolean,
+        playlist: Boolean = false,
+        bytes: Long? = null,
+    ) {
         change {
             val now = clock()
             val existing = candidates[key]
@@ -528,13 +543,15 @@ class VideoDetector(
                     existing.requested = true
                     if (existing.state != State.OFFERED) existing.requestedAt = now
                 }
-                if (playlist && !existing.maybePlaylist && existing.state != State.CHECKING) {
-                    // Its answer turned out to be a playlist: read again as one.
+                if (playlist && !existing.maybePlaylist) {
+                    // Its answer turned out to be a playlist: read again as one, once the check running now is over.
                     existing.maybePlaylist = true
                     existing.strength = Strength.PLAYLIST
-                    existing.again = existing.state == State.OFFERED
-                    existing.state = State.WAITING
-                    existing.notBefore = now
+                    if (existing.state != State.CHECKING) {
+                        existing.again = existing.state == State.OFFERED
+                        existing.state = State.WAITING
+                        existing.notBefore = now
+                    }
                 } else if (strength < existing.strength) {
                     upgrade(existing, strength, now)
                 }
@@ -571,11 +588,12 @@ class VideoDetector(
                 // Rejected as a piece or as too small for what a script fetched: a `<video>` playing
                 // it, or the page naming it, says otherwise, unless a stream owns it.
                 if (c.key !in owned && !c.advert) {
-                    val bytes = c.bytes
-                    if (bytes == null) {
+                    val big = c.bytes?.let { it >= if (strength == Strength.STRONG) least else MIN_BYTES } != false
+                    if (big && c.details == null) {
+                        // Never asked about.
                         c.state = State.WAITING
                         c.notBefore = now
-                    } else if (bytes >= (if (strength == Strength.STRONG) least else MIN_BYTES) && c.details != null) {
+                    } else if (big && c.video) {
                         c.state = State.OFFERED
                     }
                 }
@@ -700,7 +718,12 @@ class VideoDetector(
             // One that plays may be offered unchecked now.
             change {}
         }
-        for (check in toStart) check.job = scope.launch { run(check, verifier) }
+        for (check in toStart) {
+            // Known before it runs, or a page left meanwhile couldn't stop it.
+            val job = scope.launch(start = CoroutineStart.LAZY) { run(check, verifier) }
+            check.job = job
+            if (synchronized(lock) { check in running }) job.start() else job.cancel()
+        }
     }
 
     private suspend fun run(check: Check, verifier: VideoVerifier) {
@@ -779,6 +802,11 @@ class VideoDetector(
         // Gone meanwhile (a new page), or found again as something else.
         if (candidates[c.key] !== c || c.state != State.CHECKING) return
         when {
+            // Its answer to the page was a playlist, as was heard while it was asked about as a file.
+            c.maybePlaylist && !check.playlist && verdict !is Verdict.Stream -> {
+                c.state = State.WAITING
+                c.notBefore = clock()
+            }
             verdict != Verdict.Failed -> judge(c, verdict, ready ?: Ready(verdict))
             // What was known early is enough.
             check.early -> c.state = if (c.again && c.key !in owned) State.OFFERED else State.REJECTED
@@ -951,14 +979,13 @@ class VideoDetector(
         }
 
         private fun keyOf(parsed: HttpUrl): String {
-            if (parsed.querySize == 0 && parsed.encodedFragment == null) return parsed.toString()
-            val b = parsed.newBuilder().fragment(null)
-            for (name in parsed.queryParameterNames) {
-                val lower = name.lowercase()
-                if (lower in rangeParameters || (lower == "range" && parsed.queryParameter(name)?.matches(RANGE_VALUE_REGEX) == true)) {
-                    b.removeAllQueryParameters(name)
-                }
+            val ranges = if (parsed.querySize == 0) emptyList() else parsed.queryParameterNames.filter { name ->
+                name.lowercase() in rangeParameters || (name.equals("range", ignoreCase = true) && parsed.queryParameter(name)?.matches(RANGE_VALUE_REGEX) == true)
             }
+            // Most have nothing to take out, and every request of a page comes by here.
+            if (ranges.isEmpty() && parsed.encodedFragment == null) return parsed.toString()
+            val b = parsed.newBuilder().fragment(null)
+            ranges.forEach(b::removeAllQueryParameters)
             return b.build().toString()
         }
 

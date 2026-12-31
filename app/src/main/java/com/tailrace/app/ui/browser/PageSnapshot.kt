@@ -1,9 +1,10 @@
 package com.tailrace.app.ui.browser
 
+import android.graphics.Canvas
+import android.graphics.Paint
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import androidx.compose.ui.geometry.Rect
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlin.math.roundToInt
 
 /**
  * A picture of the page as the Browser tab was left. When the tab comes back it slides in showing
@@ -23,15 +25,19 @@ import androidx.compose.ui.graphics.asImageBitmap
  */
 class PageSnapshot(val image: ImageBitmap, val fill: Color, val bounds: Rect = Rect.Zero) {
     /**
-     * The picture, small: [THUMBNAIL_WIDTH] pixels wide at most (about 0.9 MB, where the full one is
-     * eight times that). The tab switcher's card shows its top; a swipe between tabs and the tab
+     * The picture, small: [THUMBNAIL_WIDTH] pixels wide at most (about half a MB, where the full one is
+     * over ten times that). The tab switcher's card shows its top; a swipe between tabs and the tab
      * switcher's zoom show all of it, the size of the page, for a moment.
      */
     fun thumbnail(): ImageBitmap {
         val source = image.asAndroidBitmap()
         val scale = minOf(1f, THUMBNAIL_WIDTH.toFloat() / source.width)
-        val matrix = Matrix().apply { setScale(scale, scale) }
-        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true).asImageBitmap()
+        val width = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (source.height * scale).roundToInt().coerceAtLeast(1)
+        // A page has nothing to see through: half the memory without room for that.
+        val small = createBitmap(width, height, Bitmap.Config.RGB_565)
+        Canvas(small).drawBitmap(source, null, android.graphics.Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+        return small.asImageBitmap()
     }
 
     companion object {
@@ -63,10 +69,16 @@ class PageSnapshot(val image: ImageBitmap, val fill: Color, val bounds: Rect = R
             try {
                 PixelCopy.request(window, area, bitmap, { result ->
                     val where = Rect(area.left.toFloat(), area.top.toFloat(), area.right.toFloat(), area.bottom.toFloat())
-                    onResult(if (result == PixelCopy.SUCCESS) PageSnapshot(bitmap.asImageBitmap(), Color(bitmap[EDGE, bitmap.height - 1 - EDGE]), where) else null)
+                    if (result == PixelCopy.SUCCESS) {
+                        onResult(PageSnapshot(bitmap.asImageBitmap(), Color(bitmap[EDGE, bitmap.height - 1 - EDGE]), where))
+                    } else {
+                        bitmap.recycle()
+                        onResult(null)
+                    }
                 }, Handler(Looper.getMainLooper()))
             } catch (e: IllegalArgumentException) {
                 // A window that is not drawn right now.
+                bitmap.recycle()
                 onResult(null)
             }
         }

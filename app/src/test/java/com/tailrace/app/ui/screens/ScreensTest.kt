@@ -500,7 +500,7 @@ private object DrawnThumbnails : Thumbnails {
         canvas.drawCircle(Offset(76f, 104f), 38f, Paint().apply { color = Color(0xFF27503A) })
     }
 
-    override fun ready(file: ThumbnailOf) = picture
+    override fun ready(file: ThumbnailOf, px: Int) = picture
 
     override suspend fun load(context: Context, file: ThumbnailOf, px: Int) = picture
 }

@@ -116,7 +116,7 @@ private fun OptionsCard(download: Download, live: TorrentLive?, onEvent: (Detail
 }
 
 @Composable
-private fun OptionSwitch(icon: Int, title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun OptionSwitch(icon: Int, title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

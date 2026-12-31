@@ -70,6 +70,36 @@ class VideoDetectorTest {
     }
 
     @Test
+    fun whatTheServerSaidIsNoVideoIsNotOfferedForBeingInAPlayer() = runTest {
+        val h = harness()
+        val url = "https://cdn.example/movie.mp4"
+        h.server.fixed[url] = file(80 * mb, video = false)
+        h.detector.fromRequest(url, page)
+        advanceUntilIdle()
+        h.detector.fromRequest(url, page, mediaLoad = true)
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), h.urls)
+        finish(h)
+    }
+
+    @Test
+    fun anAnswerThatIsAPlaylistIsReadAsOneAfterTheCheckOfItAsAFile() = runTest {
+        val h = harness()
+        val url = "https://cdn.example/watch.mp4"
+        h.detector.fromRequest(url, page, mediaLoad = true)
+        runCurrent()
+        assertEquals(listOf(false), h.server.asked.map { it.maybePlaylist })
+        h.detector.fromPage(PageReport(PageReport.Kind.MANIFEST, url, page))
+        h.server.answer(url, file(2_000, video = false))
+        runCurrent()
+        assertEquals(listOf(false, true), h.server.asked.map { it.maybePlaylist })
+        h.server.answer(url, stream())
+        runCurrent()
+        assertEquals(listOf(url), h.urls)
+        finish(h)
+    }
+
+    @Test
     fun aVideoIsOfferedOnlyOnceTheServerSaysItIsOne() = runTest {
         val h = harness()
         h.server.fixed["https://cdn.example/movie.mp4"] = file(80 * mb)

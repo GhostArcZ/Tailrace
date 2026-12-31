@@ -51,11 +51,10 @@ internal class InPagePlaylists(
     }
 
     /** The page asked for [url]. */
-    fun requested(url: String) {
-        val parsed = url.toHttpUrlOrNull() ?: return
+    fun requested(url: HttpUrl) {
         val found = synchronized(this) {
             if (asked.size >= MAX_ASKED) asked.removeFirst()
-            asked.addLast(parsed)
+            asked.addLast(url)
             if (waiting.isEmpty()) return
             ready { null }
         }

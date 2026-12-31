@@ -54,13 +54,13 @@ import com.tailrace.app.ui.theme.shape
  * (its speed, or why it can't be used), a remove button, and "Add web link".
  */
 @Composable
-internal fun WebSeedsCard(download: Download, onAdd: () -> Unit, onRemove: (WebSeed) -> Unit, onRetry: (WebSeed) -> Unit = {}) {
+internal fun WebSeedsCard(download: Download, onAdd: () -> Unit, onRemove: (WebSeed) -> Unit, onRetry: (WebSeed) -> Unit = {}, modifier: Modifier = Modifier) {
     val torrent = download.torrent ?: return
     if (!torrent.hasMetadata) return
     val finished = download.status == DownloadStatus.COMPLETED || download.status == DownloadStatus.SEEDING
     // Nothing to add once the files are all in, and nothing to show if none was added.
     if (finished && torrent.webSeeds.isEmpty()) return
-    TailraceCard {
+    TailraceCard(modifier) {
         CardHeader(icon = R.drawable.ic_link, title = stringResource(R.string.web_seeds_title)) {
             if (torrent.webSeeds.isNotEmpty()) StatusPill(numberText(torrent.webSeeds.size))
         }

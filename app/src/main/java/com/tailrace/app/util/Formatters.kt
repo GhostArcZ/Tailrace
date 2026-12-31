@@ -44,7 +44,11 @@ object Formatters {
     fun percent(fraction: Float): Int = (fraction.coerceIn(0f, 1f) * 100).toInt()
 
     /** A torrent's share ratio, two decimals: "0.42", "1.00", "12.5" from 10 up. */
-    fun ratio(value: Float, locale: Locale = Locale.getDefault()): String = number(value.toDouble().coerceAtLeast(0.0), if (value >= 10f) 1 else 2, locale)
+    fun ratio(value: Float, locale: Locale = Locale.getDefault()): String {
+        // Shared without having downloaded anything: no number.
+        val shown = if (value.isFinite()) value.toDouble().coerceAtLeast(0.0) else 0.0
+        return number(shown, if (shown >= 10) 1 else 2, locale)
+    }
 
     private fun scale(value: Long, unitCount: Int = units.size): Pair<Double, Int> {
         val last = unitCount - 1
@@ -63,13 +67,25 @@ object Formatters {
     }
 
     private fun number(value: Double, decimals: Int, locale: Locale): String {
-        val format = NumberFormat.getNumberInstance(locale).apply {
-            minimumFractionDigits = decimals
-            maximumFractionDigits = decimals
-            isGroupingUsed = false
+        val made = formats.get()!!
+        // One language at a time, but for the moment after it was changed.
+        if (made.locale != locale) {
+            made.locale = locale
+            made.byDecimals.clear()
         }
-        return format.format(value)
+        return made.byDecimals.getOrPut(decimals) {
+            NumberFormat.getNumberInstance(locale).apply {
+                minimumFractionDigits = decimals
+                maximumFractionDigits = decimals
+                isGroupingUsed = false
+            }
+        }.format(value)
     }
+
+    /** A format takes far longer to make than to use, and rows are written anew every second. Each thread has its own: they can't be shared. */
+    private class Formats(var locale: Locale? = null, val byDecimals: HashMap<Int, NumberFormat> = HashMap())
+
+    private val formats: ThreadLocal<Formats> = ThreadLocal.withInitial { Formats() }
 }
 
 /** Duration pieces for ETA strings; the UI turns them into localized text. */

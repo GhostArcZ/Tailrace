@@ -1,5 +1,6 @@
 package com.tailrace.app.ui.browser
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,20 +30,20 @@ class InPagePlaylistsTest {
     fun namesWaitForThePieceThePageAsksForAndTakeItsToken() {
         playlists.heard("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:5,\nf0.m4s\n#EXTINF:5,\nf1.m4s?x=1\n#EXT-X-ENDLIST", page)
         assertTrue("nothing tells where the names are", found.isEmpty())
-        playlists.requested("https://site.example/logo.png")
+        playlists.requested("https://site.example/logo.png".toHttpUrl())
         assertTrue(found.isEmpty())
-        playlists.requested("https://cdn.example/s/9/f0.m4s?token=abc")
+        playlists.requested("https://cdn.example/s/9/f0.m4s?token=abc".toHttpUrl())
         assertEquals(1, found.size)
         assertTrue(text, "URI=\"https://cdn.example/s/9/init.mp4?token=abc\"" in text)
         assertTrue(text, "https://cdn.example/s/9/f0.m4s?token=abc" in text)
         assertTrue("its own query stays", "https://cdn.example/s/9/f1.m4s?x=1" in text)
-        playlists.requested("https://cdn.example/s/9/f1.m4s?token=abc")
+        playlists.requested("https://cdn.example/s/9/f1.m4s?token=abc".toHttpUrl())
         assertEquals("once", 1, found.size)
     }
 
     @Test
     fun aPieceAskedForBeforeThePlaylistWasHeardCounts() {
-        playlists.requested("https://cdn.example/v/1.ts")
+        playlists.requested("https://cdn.example/v/1.ts".toHttpUrl())
         playlists.heard(media("1.ts", "2.ts"), page)
         assertTrue("https://cdn.example/v/2.ts" in text)
     }
@@ -103,7 +104,7 @@ class InPagePlaylistsTest {
     fun aNewPageForgets() {
         playlists.heard(media("1.ts"), page)
         playlists.clear()
-        playlists.requested("https://cdn.example/1.ts")
+        playlists.requested("https://cdn.example/1.ts".toHttpUrl())
         assertTrue(found.isEmpty())
     }
 }

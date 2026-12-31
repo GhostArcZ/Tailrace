@@ -14,7 +14,10 @@ import androidx.compose.runtime.setValue
 @Stable
 internal class PagePrompts {
     /** [host]'s certificate is wrong. [private]: the tab is, whose choices are kept apart. */
-    class Certificate(val tab: Long, val private: Boolean, val host: String, @param:StringRes val reason: Int, val proceed: () -> Unit, val cancel: () -> Unit)
+    class Certificate(val tab: Long, val private: Boolean, val host: String, @param:StringRes val reason: Int, val proceed: () -> Unit, val cancel: () -> Unit) {
+        /** The same question again, from other requests of the page: they get the same answer. */
+        internal val same = ArrayList<Certificate>()
+    }
 
     /** [host] wants a name and password. [secure]: they go there encrypted. */
     class SignIn(val tab: Long, val host: String, val realm: String?, val secure: Boolean, val proceed: (String, String) -> Unit, val cancel: () -> Unit)
@@ -30,9 +33,20 @@ internal class PagePrompts {
     private val refusals = HashMap<Pair<Long, String>, Int>()
 
     fun ask(question: Certificate) {
-        certificate?.cancel()
-        certificate = question.takeIf { it.tab == shown }
-        if (certificate == null) question.cancel()
+        val asked = certificate
+        if (question.tab != shown) return question.cancel()
+        if (asked != null && asked.host.equals(question.host, ignoreCase = true)) {
+            // Asked once for the page and its parts. Something else wrong with it is no part of the question.
+            if (asked.reason == question.reason) asked.same += question else question.cancel()
+            return
+        }
+        asked?.refused()
+        certificate = question
+    }
+
+    private fun Certificate.refused() {
+        cancel()
+        same.forEach { it.cancel() }
     }
 
     /** A site that keeps asking after "Cancel" isn't heard any more. */
@@ -46,7 +60,9 @@ internal class PagePrompts {
     fun answer(trust: Boolean) {
         val question = certificate ?: return
         certificate = null
-        if (trust) question.proceed() else question.cancel()
+        if (!trust) return question.refused()
+        question.proceed()
+        question.same.forEach { it.proceed() }
     }
 
     fun signIn(name: String, password: String) {
@@ -79,7 +95,7 @@ internal class PagePrompts {
     private fun dropUnless(keepCertificate: (Certificate) -> Boolean, keepSignIn: (SignIn) -> Boolean) {
         certificate?.takeUnless(keepCertificate)?.let {
             certificate = null
-            it.cancel()
+            it.refused()
         }
         signIn?.takeUnless(keepSignIn)?.let {
             signIn = null

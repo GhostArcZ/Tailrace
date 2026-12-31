@@ -39,6 +39,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tailrace.app.engine.stream.StreamQuality
+import com.tailrace.app.ui.components.CollectEffects
 import com.tailrace.app.ui.components.numberText
 import com.tailrace.app.R
 import com.tailrace.app.domain.model.AppSettings
@@ -85,11 +87,9 @@ fun BatchDownloadSheet(
         viewModel.open(links, browserSession)
         ready = true
     }
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is BatchEffect.Started -> onStarted(effect.count)
-            }
+    CollectEffects(viewModel.effects) { effect ->
+        when (effect) {
+            is BatchEffect.Started -> onStarted(effect.count)
         }
     }
     val pickFolder = rememberFolderPicker(viewModel::setFolder)
@@ -158,9 +158,10 @@ internal fun BatchContent(
                 )
             } }
 
-            itemsIndexed(state.items, contentType = { _, _ -> "link" }) { index, item ->
+            itemsIndexed(state.items, key = { _, item -> item.url }, contentType = { _, _ -> "link" }) { index, item ->
                 GroupedItem(position = groupPosition(index, state.items.size)) {
-                    BatchRow(item, state, onToggle = { onToggle(item.url) })
+                    val quality = (item.probe as? ProbeState.Stream)?.let { state.qualityOf(it.info) }
+                    BatchRow(item, quality, onToggle = { onToggle(item.url) })
                 }
             }
 
@@ -266,7 +267,7 @@ private fun QualityChoice(state: BatchUiState, onMaxHeight: (Int?) -> Unit) {
 }
 
 @Composable
-private fun BatchRow(item: BatchItem, state: BatchUiState, onToggle: () -> Unit) {
+private fun BatchRow(item: BatchItem, quality: StreamQuality?, onToggle: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
@@ -298,7 +299,7 @@ private fun BatchRow(item: BatchItem, state: BatchUiState, onToggle: () -> Unit)
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                batchDetail(item, state),
+                batchDetail(item, quality),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (item.usable && !item.notAdded || item.torrentAlreadyAdded || item.probe is ProbeState.Probing) muted else MaterialTheme.colorScheme.error,
                 maxLines = 2,
@@ -310,18 +311,15 @@ private fun BatchRow(item: BatchItem, state: BatchUiState, onToggle: () -> Unit)
 
 /** "780 MB" / "Stream · 1080p · about 1.2 GB" / why it can't be downloaded; "Already in your downloads" first when it is. */
 @Composable
-private fun batchDetail(item: BatchItem, state: BatchUiState): String {
+private fun batchDetail(item: BatchItem, quality: StreamQuality?): String {
     val what = when (val probe = item.probe) {
         ProbeState.Probing, ProbeState.Idle -> stringResource(R.string.browser_video_checking)
         is ProbeState.Ready -> probe.result.totalBytes?.let { bytesText(it) } ?: stringResource(R.string.batch_size_unknown)
-        is ProbeState.Stream -> {
-            val quality = state.qualityOf(probe.info)
-            listOfNotNull(
-                stringResource(R.string.batch_stream),
-                quality.label.takeIf { it.isNotBlank() },
-                probe.info.shownBytes(quality)?.let { stringResource(R.string.preview_about_size, bytesText(it)) },
-            ).joinToString(" · ")
-        }
+        is ProbeState.Stream -> listOfNotNull(
+            stringResource(R.string.batch_stream),
+            quality?.label?.takeIf { it.isNotBlank() },
+            quality?.let(probe.info::shownBytes)?.let { stringResource(R.string.preview_about_size, bytesText(it)) },
+        ).joinToString(" · ")
         is ProbeState.Torrent -> listOf(
             stringResource(R.string.torrent_kind),
             probe.meta?.let { bytesText(it.totalBytes) + " · " + pluralStringResource(R.plurals.torrent_file_count, it.files.size, it.files.size) }

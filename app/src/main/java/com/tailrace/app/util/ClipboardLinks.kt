@@ -6,7 +6,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import android.util.Log
 import android.view.textclassifier.TextClassifier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Clipboard access that never reads content silently: [holds] only looks at the clip's
@@ -75,13 +78,19 @@ object ClipboardLinks {
         TextClassifier.TYPE_FLIGHT_NUMBER,
     )
 
-    fun readText(context: Context): String? {
-        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return null
-        val clip = clipboard.primaryClip ?: return null
-        if (clip.itemCount == 0) return null
-        return clip.getItemAt(0).coerceToText(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    /** The copied text. A clip can be an address that another app answers, which may take a while: off the main thread. */
+    suspend fun readText(context: Context): String? = withContext(Dispatchers.IO) {
+        try {
+            val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+            clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (e: RuntimeException) {
+            // Another app's clip that it doesn't let this one read, or one too big to be handed over.
+            Log.w(TAG, "The clipboard couldn't be read", e)
+            null
+        }
     }
 
+    private const val TAG = "Tailrace"
     private const val CONFIDENT = 0.5f
     private const val OWN_COPY = "com.tailrace.app.copied"
 }

@@ -18,10 +18,15 @@ import java.time.Instant
 import java.time.LocalTime
 import java.time.ZonedDateTime
 
-/** "Later": the time to start at, then, where the system asks for it, the permission for an exact alarm. */
+/**
+ * "Later": the time to start at, then, where the system asks for it, the permission for an exact alarm.
+ * [onConfirm] gets the time, and what to run once the start is in the app's hands: Android's page for
+ * that permission, which mustn't cover a question of the app's own (see [rememberStartPermissionGate]).
+ */
 @Composable
-internal fun StartLaterDialogs(open: Boolean, onDismiss: () -> Unit, onConfirm: (Instant) -> Unit) {
-    val context = LocalContext.current
+internal fun StartLaterDialogs(open: Boolean, onDismiss: () -> Unit, onConfirm: (startAt: Instant, then: () -> Unit) -> Unit) {
+    // Not the screen's: it may be made again before the page is opened.
+    val context = LocalContext.current.applicationContext
     var exactAlarmFor by rememberSaveable { mutableStateOf<Long?>(null) }
     if (open && exactAlarmFor == null) {
         StartTimeDialog(
@@ -29,7 +34,7 @@ internal fun StartLaterDialogs(open: Boolean, onDismiss: () -> Unit, onConfirm: 
             onConfirm = { startAt ->
                 if (canScheduleExactAlarms(context)) {
                     onDismiss()
-                    onConfirm(startAt)
+                    onConfirm(startAt) {}
                 } else {
                     exactAlarmFor = startAt.toEpochMilli()
                 }
@@ -37,18 +42,15 @@ internal fun StartLaterDialogs(open: Boolean, onDismiss: () -> Unit, onConfirm: 
         )
     }
     exactAlarmFor?.let { at ->
-        val start = {
+        fun start(then: () -> Unit) {
             exactAlarmFor = null
             onDismiss()
-            onConfirm(Instant.ofEpochMilli(at))
+            onConfirm(Instant.ofEpochMilli(at), then)
         }
         ExactAlarmDialog(
-            onAllow = {
-                start()
-                // Once allowed, the system tells BootReceiver, which moves it to an exact alarm.
-                openExactAlarmSettings(context)
-            },
-            onNotNow = start,
+            // Once allowed, the system tells BootReceiver, which moves it to an exact alarm.
+            onAllow = { start { openExactAlarmSettings(context) } },
+            onNotNow = { start {} },
             onDismiss = {
                 exactAlarmFor = null
                 onDismiss()

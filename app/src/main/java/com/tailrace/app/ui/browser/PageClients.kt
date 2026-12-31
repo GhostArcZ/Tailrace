@@ -84,7 +84,9 @@ internal class ShownPageClient(
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) page.failure = PageFailure.of(error.errorCode)
+        if (!request.isForMainFrame) return
+        page.next = null
+        page.failure = PageFailure.of(error.errorCode)
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {

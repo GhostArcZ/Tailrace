@@ -1,7 +1,12 @@
 package com.tailrace.app.ui.browser
 
-import com.tailrace.app.R
+import android.os.Handler
+import android.os.Looper
+import com.tailrace.app.domain.model.Download
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -46,7 +51,6 @@ import com.tailrace.app.engine.stream.StreamLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -167,6 +171,13 @@ class BrowserViewModel @Inject constructor(
     private val activityCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityDestroyed(activity: Activity) {
             open.filter { it.viewActivity === activity }.forEach(::letGoOfView)
+            // Its screen lets go of what it still shows after this; what no screen does goes then too.
+            Handler(Looper.getMainLooper()).post {
+                doomed.filter { it.context === activity }.forEach {
+                    doomed -= it
+                    destroy(it)
+                }
+            }
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -180,21 +191,33 @@ class BrowserViewModel @Inject constructor(
     /**
      * What a site's service worker asks for. Those requests never reach a WebView's own client
      * (BrowserRoute's shouldInterceptRequest), so on a site with one, its player's playlists would
-     * go unseen. They have no tab of their own: they go to the tab on screen, when it is of the same
-     * kind (private or not, whose service workers are apart).
+     * go unseen. They have no tab of their own: they go to a tab with a page of their site, the one on
+     * screen first, among those of the same kind (private or not, whose service workers are apart). One
+     * of no open page's site is of a frame, most likely of the page on screen.
      */
     private inner class ServiceWorkers(private val private: Boolean) : ServiceWorkerClient() {
         override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-            val tab = shown.value?.takeIf { it.private == private }
-            return requests.answer(request, tab, page = request.requestHeaders["Referer"] ?: tab?.url)
+            val headers = request.requestHeaders
+            val site = (headers["Referer"] ?: headers["Origin"])?.toHttpUrlOrNull()?.host
+            val onScreen = shown.value?.takeIf { it.private == private }
+            fun ofSite(tab: BrowserTab) = tab.url?.toHttpUrlOrNull()?.host == site
+            val tab = if (site == null || onScreen?.let(::ofSite) == true) onScreen else everyTab.firstOrNull { it.private == private && ofSite(it) } ?: onScreen
+            return requests.answer(request, tab, page = headers["Referer"] ?: tab?.url)
         }
     }
+
+    /** For what outlives the Browser: the private tabs can close with it. */
+    private val afterwards = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** [open] as it last changed, for other threads. */
+    @Volatile private var everyTab: List<BrowserTab> = emptyList()
 
     init {
         (appContext as Application).registerActivityLifecycleCallbacks(activityCallbacks)
         // No WebView on the device: no service workers either.
         runCatching { ServiceWorkerController.getInstance().setServiceWorkerClient(ServiceWorkers(private = false)) }
         privateBrowsing.removeLeftovers()
+        afterwards.launch { runCatching { torrentFiles.clearPrivate() } }
         // After process death the tabs come back as addresses, each loaded again when shown.
         val restored = TabPolicy.restore(saved[URLS_KEY], saved[TITLES_KEY], saved[CURRENT_KEY])
         restored.urls.forEachIndexed { index, url -> open += newTab(url.ifEmpty { null }, restored.titles[index], null) }
@@ -225,6 +248,7 @@ class BrowserViewModel @Inject constructor(
 
     /** The tabs changed: tell the screen, and save them for after process death. */
     private fun publish() {
+        everyTab = open.toList()
         tabList.value = open.map { it.info() }
         // A new tab is kept too (as an empty address), so the tabs come back as they were.
         // A private one is never written down: it goes with the process.
@@ -252,9 +276,24 @@ class BrowserViewModel @Inject constructor(
 
     /** Clears what the private tabs kept once the last one is closed and no WebView of theirs is left. */
     private fun endPrivateIfOver() {
-        if (privateViews.isEmpty() && open.none { it.private }) {
-            privateBrowsing.end()
-            badCertificates.update { all -> all.filterNotTo(HashSet()) { it.second } }
+        if (privateViews.isNotEmpty() || open.any { it.private }) return
+        val ended = privateBrowsing.end()
+        badCertificates.update { all -> all.filterNotTo(HashSet()) { it.second } }
+        if (ended != null) forgetPrivate(ended)
+    }
+
+    /** The rest of what the private tabs of [session] left in the app, but for what a download of theirs still needs. */
+    private fun forgetPrivate(session: String) {
+        picked.forgetPrivate()
+        pictures.forgetPrivate()
+        afterwards.launch {
+            runCatching {
+                torrentFiles.clearPrivate()
+                val theirs = { all: List<Download> -> all.filter { it.browserSession?.privateSession != null && !it.status.isFinished } }
+                kept.forgetPrivate(inUse = theirs(downloads.downloads.first()).map { it.url })
+                downloads.downloads.first { all -> theirs(all).none { it.browserSession?.privateSession == session } }
+                privateBrowsing.forget(session)
+            }
         }
     }
 
@@ -317,6 +356,8 @@ class BrowserViewModel @Inject constructor(
         val before = shown.value
         if (before != null && before !== tab) before.pageSnapshot = null
         if (tab?.private == true && before?.private != true) beforePrivate = before?.id
+        // Only the tabs shown last keep theirs: with a hundred open, the pictures alone would take 50 MB.
+        open.filter { it.thumbnail != null && it !== tab }.sortedByDescending { it.lastShown }.drop(MAX_PICTURES).forEach { it.dropPicture() }
         shown.value = tab
         publish()
     }
@@ -455,7 +496,8 @@ class BrowserViewModel @Inject constructor(
      * and lets it run once it is still.
      */
     fun setRunning(view: WebView, running: Boolean) {
-        if (running) view.onResume() else view.onPause()
+        // Not with the app in the background: it runs again as the Browser comes back (see [runTimers]).
+        if (running && timersWanted) view.onResume() else view.onPause()
     }
 
     /** The Browser is on screen, so its pages' timers run. */
@@ -530,6 +572,7 @@ class BrowserViewModel @Inject constructor(
      */
     fun renderGone(view: WebView): Boolean {
         val tab = tabOf(view)
+        val onScreen = tab?.owner != null
         if (tab == null) {
             // A view already let go of; nothing else refers to it.
             if (view.parent == null && view !in doomed) destroy(view)
@@ -542,6 +585,8 @@ class BrowserViewModel @Inject constructor(
         tab.pageSnapshot = null
         tab.forgetPage()
         if (view.parent == null) destroy(view) else doomed += view
+        // A tab out of sight loses its page with another's, and loads nothing until it is shown.
+        if (!onScreen) return true
         // A page that takes its renderer down as it loads would do it again and again: the second
         // time in a short while, the tab is closed instead of loaded once more.
         val now = SystemClock.elapsedRealtime()
@@ -661,12 +706,11 @@ class BrowserViewModel @Inject constructor(
         return combine(here, tab.pageVideos) { all, videos ->
             videos.filter { video ->
                 video.sources.any { source ->
-                    val session = tab.session(source.referer)
                     val name = PageVideos.title(video, videos.size, null)?.let { DownloadNames.ofTitle(it) }.orEmpty()
-                    DuplicateCheck.findVideo(all, source.url, session.referer, name, only = videos.size == 1) != null
+                    DuplicateCheck.findVideo(all, source.url, tab.refererOf(source.referer), name, only = videos.size == 1) != null
                 }
             }.mapTo(HashSet()) { it.id }
-        }.distinctUntilChanged()
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
     }
 
     /** How the shown page asks for things (see [BrowserTab.session]). */
@@ -712,6 +756,8 @@ class BrowserViewModel @Inject constructor(
     suspend fun clearAllSiteData() {
         BrowserWebView.clearSiteData(appContext)
         privateBrowsing.clear()
+        pictures.clear()
+        runCatching { torrentFiles.clear() }
         privateViews.firstOrNull()?.run {
             clearCache(true)
             clearSslPreferences()
@@ -747,6 +793,14 @@ class BrowserViewModel @Inject constructor(
         } else if (cookies != null && storage != null) {
             BrowserWebView.clearSiteData(url, cookies, storage)
         }
+        // The site is judged by its certificate again. The WebView forgets such choices only all at once.
+        val host = url.toHttpUrlOrNull()?.host ?: return
+        val private = shown.value?.private == true
+        val all = badCertificates.value
+        if (host to private !in all) return
+        val views = if (private) privateViews.toList() else open.mapNotNull { it.view }.filter { it !in privateViews }
+        views.firstOrNull()?.clearSslPreferences()
+        badCertificates.value = all.filterTo(HashSet()) { it.second != private }
     }
 
     val bookmarks: StateFlow<List<HistoryEntry>> =
@@ -813,6 +867,9 @@ class BrowserViewModel @Inject constructor(
     }
 
     private companion object {
+        /** The tabs with a picture in the switcher, about half a MB each. */
+        const val MAX_PICTURES = 30
+
         const val URLS_KEY = "tab_urls"
         const val TITLES_KEY = "tab_titles"
         const val CURRENT_KEY = "tab_current"

@@ -219,12 +219,17 @@ fun BrowserRoute(
     var attachPage by remember { mutableStateOf(pageRunning) }
     LaunchedEffect(pageRunning) { if (pageRunning) attachPage = true }
     val entering = remember { !pageRunning }
-    val snapshot = remember { if (entering) tab?.pageSnapshot else null }
+    var snapshot by remember { mutableStateOf(if (entering) tab?.pageSnapshot else null) }
     var showSnapshot by remember { mutableStateOf(entering) }
     LaunchedEffect(attachPage) {
         if (attachPage && showSnapshot) {
+            val arrived = tab
             delay(SNAPSHOT_HOLD_MS)
             showSnapshot = false
+            // Seen for the last time: the size of the screen, it is the biggest thing the Browser keeps.
+            delay(SNAPSHOT_FADE_MS + SNAPSHOT_FADE_SPARE_MS)
+            if (arrived != null && arrived.pageSnapshot === snapshot) arrived.pageSnapshot = null
+            snapshot = null
         }
     }
     // As the tab starts to leave, take the picture of the page for next time (the slide has hardly begun);
@@ -340,7 +345,8 @@ fun BrowserRoute(
     prompts.signIn?.let { asked ->
         key(asked) { HttpAuthDialog(asked.host, asked.realm, secure = asked.secure, onSignIn = prompts::signIn, onCancel = prompts::refuseSignIn) }
     }
-    links.files.firstOrNull()?.let { offered ->
+    // Asked over the page that made it only: over another tab, or the switcher, it would look like theirs.
+    links.files.firstOrNull { it.tab === tab }?.takeIf { !switcher.shown }?.let { offered ->
         key(offered) {
             SavePageFileDialog(
                 file = offered.file,
@@ -495,6 +501,9 @@ private val NotRefreshing = MutableStateFlow(false)
 /** How long the picture of the page stays over the real one after it is attached, for the page to have drawn. */
 internal const val SNAPSHOT_HOLD_MS = 350L
 internal const val SNAPSHOT_FADE_MS = 150
+
+/** The fade ends with a frame, not with the clock: the picture stays until it surely has. */
+private const val SNAPSHOT_FADE_SPARE_MS = 100L
 
 /** The indicator stays at least this long, so a page that reloads from cache doesn't make it flash. */
 private const val PULL_MIN_SHOWN_MS = 700L
