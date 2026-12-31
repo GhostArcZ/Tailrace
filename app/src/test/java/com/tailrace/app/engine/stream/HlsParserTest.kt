@@ -184,11 +184,59 @@ class HlsParserTest {
     }
 
     @Test
-    fun aSecondDifferentInitPartIsRefusedAndTheSameOneIsFine() {
-        val changed = media("#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:1,\nx.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:1,\ny.m4s\n#EXT-X-ENDLIST")
-        assertEquals(StreamRefusal.UNSUPPORTED, changed.refusal)
+    fun aStreamWhoseFormatChangesHasARunForEachInitPart() {
+        val changed = media(
+            "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:1,\nx.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:1,\ny.m4s\n#EXTINF:1,\nz.m4s\n" +
+                "#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:1,\nw.m4s\n#EXT-X-ENDLIST",
+        )
+        assertNull(changed.refusal)
+        assertNull(changed.init)
+        assertEquals(StreamContainer.FRAGMENTED_MP4, changed.container)
+        val runs = StreamTrack(TrackKind.MUXED, changed.container, changed.init, changed.parts).groups().map { run -> run.map { it.url.substringAfterLast('/') } }
+        assertEquals(listOf(listOf("a.mp4", "x.m4s"), listOf("b.mp4", "y.m4s", "z.m4s"), listOf("a.mp4", "w.m4s")), runs)
+        assertEquals(4.0, changed.durationSec, 0.001)
+
         val same = media("#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:1,\nx.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:1,\ny.m4s\n#EXT-X-ENDLIST")
         assertNull(same.refusal)
+        assertEquals("a.mp4", same.init!!.url.substringAfterLast('/'))
+        assertEquals(2, same.parts.size)
+    }
+
+    @Test
+    fun aKeyTheAppCanUseIsEnoughBesideThoseOfLicensedPlayers() {
+        val licensed = "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\",KEYFORMAT=\"com.apple.streamingkeydelivery\""
+        val open = "#EXT-X-KEY:METHOD=AES-128,URI=\"k\""
+        for (keys in listOf("$licensed\n$open", "$open\n$licensed")) {
+            val p = media("#EXTM3U\n$keys\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST")
+            assertNull(p.refusal)
+            assertEquals("k", p.parts.single().key!!.url.substringAfterLast('/'))
+        }
+        // Later pieces with only the other kind are still protected.
+        assertEquals(StreamRefusal.PROTECTED, media("#EXTM3U\n$open\n#EXTINF:1,\na.ts\n$licensed\n#EXTINF:1,\nb.ts\n#EXT-X-ENDLIST").refusal)
+        val opened = media("#EXTM3U\n$open\n#EXTINF:1,\na.ts\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:1,\nb.ts\n#EXT-X-ENDLIST")
+        assertEquals(listOf(true, false), opened.parts.map { it.key != null })
+    }
+
+    @Test
+    fun brokenRangesAndKeysAreRefusedInsteadOfGuessed() {
+        assertEquals(StreamRefusal.UNSUPPORTED, media("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\",IV=0xZZ\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST").refusal)
+        assertEquals(StreamRefusal.UNSUPPORTED, media("#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\",BYTERANGE=\"x\"\n#EXTINF:1,\na.m4s\n#EXT-X-ENDLIST").refusal)
+    }
+
+    @Test
+    fun aPieceOfNoBytesOrWithoutAnAddressIsLeftOutAndStillCounted() {
+        val p = media("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:3\n#EXTINF:1,\n#EXT-X-BYTERANGE:0@0\na.ts\n#EXTINF:2,\ndata:video/mp2t;base64,AA==\n#EXTINF:4,\n#EXT-X-BYTERANGE:10@5\na.ts\n#EXT-X-ENDLIST")
+        assertNull(p.refusal)
+        val part = p.parts.single()
+        assertEquals(5L, part.sequence)
+        assertEquals(5L, part.offset)
+        assertEquals(3.0, part.skippedSec, 0.001)
+    }
+
+    @Test
+    fun spacesAroundAttributesDontMatter() {
+        val a = HlsParser.attributes("TYPE=AUDIO,URI=\"a,b\" , NAME= \"x\",DEFAULT=YES")
+        assertEquals(mapOf("TYPE" to "AUDIO", "URI" to "a,b", "NAME" to "x", "DEFAULT" to "YES"), a)
     }
 
     @Test

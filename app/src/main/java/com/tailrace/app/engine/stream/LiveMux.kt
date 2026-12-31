@@ -45,6 +45,7 @@ internal class LiveMux private constructor(
         result.await()
     }
 
+    /** Every reader waiting for more hears that there is none. */
     private fun letGo() = inputs.forEach { track -> track.forEach { it.close() } }
 
     private fun run() {

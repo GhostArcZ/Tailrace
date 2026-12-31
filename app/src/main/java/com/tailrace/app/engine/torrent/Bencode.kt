@@ -23,7 +23,7 @@ object Bencode {
         while (reader.peek() != 'e'.code) {
             val key = String(reader.string(), Charsets.ISO_8859_1)
             val start = reader.pos
-            reader.value()
+            reader.skip()
             out[key] = bytes.copyOfRange(start, reader.pos)
         }
         return out
@@ -93,10 +93,7 @@ object Bencode {
         fun peek(): Int = if (pos < bytes.size) bytes[pos].toInt() and 0xff else throw FormatException("unexpected end")
 
         fun value(): Any = when (val c = peek()) {
-            'i'.code -> {
-                val end = indexOf('e'.code, pos + 1)
-                String(bytes, pos + 1, end - pos - 1, Charsets.US_ASCII).toLongOrNull()?.also { pos = end + 1 } ?: throw FormatException("bad integer")
-            }
+            'i'.code -> integer()
             'l'.code -> {
                 enter()
                 val list = ArrayList<Any>()
@@ -116,10 +113,52 @@ object Bencode {
         }
 
         fun string(): ByteArray {
+            val length = stringLength()
+            return bytes.copyOfRange(pos, pos + length).also { pos += length }
+        }
+
+        /** Reads a string's length and stands at its first byte; it is all there. */
+        private fun stringLength(): Int {
             val colon = indexOf(':'.code, pos)
+            if (colon == pos || (pos until colon).any { bytes[it] !in '0'.code.toByte()..'9'.code.toByte() }) throw FormatException("bad length")
             val length = String(bytes, pos, colon - pos, Charsets.US_ASCII).toIntOrNull() ?: throw FormatException("bad length")
-            if (length < 0 || colon + 1 + length > bytes.size) throw FormatException("string too long")
-            return bytes.copyOfRange(colon + 1, colon + 1 + length).also { pos = colon + 1 + length }
+            if (length > bytes.size - colon - 1) throw FormatException("string too long")
+            pos = colon + 1
+            return length
+        }
+
+        /** [value], without making anything of it. */
+        fun skip() {
+            when (peek()) {
+                'i'.code -> integer()
+                'l'.code -> {
+                    enter()
+                    while (peek() != 'e'.code) skip()
+                    leave()
+                }
+                'd'.code -> {
+                    enter()
+                    while (peek() != 'e'.code) {
+                        skipString()
+                        skip()
+                    }
+                    leave()
+                }
+                else -> skipString()
+            }
+        }
+
+        private fun skipString() {
+            pos = stringLength() + pos
+        }
+
+        private fun integer(): Long {
+            val end = indexOf('e'.code, pos + 1)
+            // Zeros in front are let through, as libtorrent does; a plus isn't bencoding.
+            if (bytes[pos + 1] == '+'.code.toByte()) throw FormatException("bad integer")
+            val number = String(bytes, pos + 1, end - pos - 1, Charsets.US_ASCII).toLongOrNull() ?: throw FormatException("bad integer")
+            pos = end + 1
+            return number
         }
 
         private fun indexOf(c: Int, from: Int): Int {
@@ -132,10 +171,10 @@ object Bencode {
 /** Builds a `.torrent` file from a torrent's resume data: its `info` dictionary as it was, its trackers and web seeds. */
 object TorrentFileWriter {
     /** Whether the torrent in this resume data is v2 or hybrid (its info says "meta version" 2). */
-    fun isV2(resume: ByteArray): Boolean = runCatching {
-        val info = Bencode.rawValues(resume)["info"] ?: return false
-        (Bencode.decode(info) as? Map<*, *>)?.get("meta version") == 2L
-    }.getOrDefault(false)
+    fun isV2(resume: ByteArray): Boolean = runCatching { Bencode.rawValues(resume)["info"]?.let(::isV2Info) }.getOrNull() ?: false
+
+    private fun isV2Info(info: ByteArray): Boolean =
+        runCatching { Bencode.rawValues(info)["meta version"]?.contentEquals("i2e".toByteArray()) }.getOrNull() ?: false
 
     /**
      * Null when the resume data has no `info` dictionary (a magnet link whose file list isn't
@@ -153,9 +192,11 @@ object TorrentFileWriter {
         creationDate?.takeIf { it > 0 }?.let { torrent["creation date"] = it }
         if (urlSeeds.isNotEmpty()) torrent["url-list"] = urlSeeds
         torrent["info"] = Bencode.Raw(info)
-        if (isV2(resume)) {
+        if (isV2Info(info)) {
             // A v2 file also carries each file's piece hashes ("piece layers"), outside its info.
-            val decoded = runCatching { Bencode.decode(resume) as? Map<*, *> }.getOrNull() ?: return null
+            val decoded = runCatching {
+                mapOf("info" to Bencode.decode(info), "trees" to raw["trees"]?.let(Bencode::decode))
+            }.getOrNull() ?: return null
             val layers = PieceLayers.fromResume(decoded) ?: return null
             if (layers.isNotEmpty()) torrent["piece layers"] = layers
         }
@@ -198,14 +239,24 @@ internal object PieceLayers {
         val trees = (resume["trees"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
         val out = LinkedHashMap<String, ByteArray>()
         for ((length, root) in files) {
+            // More than any tree in memory could be for; adding to it can't go past the largest number either.
+            if (length > BLOCK * (Int.MAX_VALUE / 8)) return null
             val blocks = (length + BLOCK - 1) / BLOCK
-            if (blocks > Int.MAX_VALUE / 4) return null
             val leaves = Integer.highestOneBit(blocks.toInt()).let { if (it < blocks) it shl 1 else it }
             val pieces = ((length + pieceLength - 1) / pieceLength).toInt()
-            val layer = trees.firstNotNullOfOrNull { layerOf(it, leaves, (pieceLength / BLOCK).toInt(), pieces, root) } ?: return null
+            // Told apart by their roots alone, mostly: no tree is built up for a file it isn't of.
+            val layer = trees.filter { mayBe(it, root) }.firstNotNullOfOrNull { layerOf(it, leaves, (pieceLength / BLOCK).toInt(), pieces, root) } ?: return null
             out[String(root, Charsets.ISO_8859_1)] = layer
         }
         return out
+    }
+
+    /** False when [tree] says its root, and it isn't [root]. */
+    private fun mayBe(tree: Map<*, *>, root: ByteArray): Boolean {
+        val hashes = tree["hashes"] as? ByteArray ?: return false
+        val mask = tree["mask"] as? ByteArray
+        val saysRoot = mask == null || mask.isEmpty() || mask[0].toInt() and 0x80 != 0
+        return !saysRoot || hashes.size >= HASH && root.indices.all { hashes[it] == root[it] }
     }
 
     /** The first [pieces] hashes of the pieces' level of [tree], when its root is [root]; null for another file's tree. */
@@ -213,48 +264,76 @@ internal object PieceLayers {
         val hashes = tree["hashes"] as? ByteArray ?: return null
         if (hashes.isEmpty() || hashes.size % HASH != 0) return null
         val total = 2 * leaves - 1
-        val mask = tree["mask"] as? ByteArray
+        val mask = (tree["mask"] as? ByteArray)?.takeIf { it.isNotEmpty() }
         // Checked before anything as big as the file says it is gets made.
-        val fits = if (mask == null || mask.isEmpty()) hashes.size / HASH == total else mask.size == (total + 7) / 8
-        if (!fits) return null
-        val known = arrayOfNulls<ByteArray>(total)
-        if (mask == null || mask.isEmpty()) {
-            // No mask: the whole tree, every node in order.
-            for (i in 0 until total) known[i] = hashes.copyOfRange(i * HASH, (i + 1) * HASH)
-        } else {
-            var n = 0
-            for (i in 0 until total) {
-                if ((mask[i / 8].toInt() shr (7 - i % 8)) and 1 == 0) continue
-                if ((n + 1) * HASH > hashes.size) return null
-                known[i] = hashes.copyOfRange(n * HASH, (n + 1) * HASH)
-                n++
-            }
-            if (n * HASH != hashes.size) return null
-        }
-        // Up from the blocks (those past the file's end are zeros, as BEP 52 says), level by level;
-        // a node libtorrent kept is taken as it is. Level of width w starts at node w - 1.
+        val fits = if (mask == null) hashes.size / HASH == total else mask.size == (total + 7) / 8
+        if (!fits || blocksPerPiece > leaves) return null
+        val known = KnownNodes(hashes, mask)
+        if (known.count(total) * HASH != hashes.size.toLong()) return null
+        val width = leaves / blocksPerPiece
+        if (pieces > width) return null
+        // The pieces' level, each worked out by itself from its own blocks: a big file's whole tree
+        // would take hundreds of megabytes. Level of width w starts at node w - 1.
         val sha = java.security.MessageDigest.getInstance("SHA-256")
-        val zero = ByteArray(HASH)
-        var level = Array(leaves) { known[leaves - 1 + it] ?: zero }
-        var span = 1
-        var pieceLevel: Array<ByteArray>? = if (blocksPerPiece == 1) level else null
-        while (level.size > 1) {
-            val width = level.size / 2
-            val below = level
-            level = Array(width) { j ->
-                known[width - 1 + j] ?: sha.run {
-                    reset()
-                    update(below[2 * j])
-                    update(below[2 * j + 1])
-                    digest()
-                }
+        val layer = ByteArray(width * HASH)
+        for (i in 0 until width) known.node(width - 1 + i, leaves, sha, layer, i * HASH)
+        // Up from there to the root, level by level; a node libtorrent kept is taken as it is.
+        var level = layer.copyOf()
+        var w = width
+        while (w > 1) {
+            w /= 2
+            for (j in 0 until w) {
+                if (known.copyTo(w - 1 + j, level, j * HASH)) continue
+                sha.update(level, 2 * j * HASH, 2 * HASH)
+                sha.digest(level, j * HASH, HASH)
             }
-            span *= 2
-            if (span == blocksPerPiece) pieceLevel = level
         }
-        if (!level[0].contentEquals(root)) return null
-        val layer = pieceLevel ?: return null
-        if (pieces > layer.size) return null
-        return ByteArray(pieces * HASH).also { out -> for (i in 0 until pieces) layer[i].copyInto(out, i * HASH) }
+        if (!root.indices.all { level[it] == root[it] }) return null
+        return layer.copyOf(pieces * HASH)
+    }
+
+    /** The nodes of a tree that libtorrent kept: all of them, or those [mask] has a bit set for, one after another in [hashes]. */
+    private class KnownNodes(private val hashes: ByteArray, private val mask: ByteArray?) {
+        /** How many are known before each byte of the mask. */
+        private val before: IntArray? = mask?.let { m ->
+            var n = 0
+            IntArray(m.size) { i -> n.also { n += Integer.bitCount(m[i].toInt() and 0xff) } }
+        }
+
+        /** How many of the first [total] nodes are known. */
+        fun count(total: Int): Long {
+            if (mask == null || before == null) return total.toLong()
+            // Bits past the last node mean nothing.
+            val used = if (total % 8 == 0) 0xff else 0xff shl (8 - total % 8) and 0xff
+            return before.last() + Integer.bitCount(mask.last().toInt() and used).toLong()
+        }
+
+        /** Puts node [i] into [out] at [at]; false when it isn't known. */
+        fun copyTo(i: Int, out: ByteArray, at: Int): Boolean {
+            val place = if (mask == null || before == null) {
+                i
+            } else {
+                val byte = mask[i / 8].toInt() and 0xff
+                val bit = 7 - i % 8
+                if (byte shr bit and 1 == 0) return false
+                before[i / 8] + Integer.bitCount(byte shr (bit + 1))
+            }
+            hashes.copyInto(out, at, place * HASH, (place + 1) * HASH)
+            return true
+        }
+
+        /** Puts node [i] into [out], from the two below it when it isn't known; a block past the file's end is zeros, as BEP 52 says. */
+        fun node(i: Int, leaves: Int, sha: java.security.MessageDigest, out: ByteArray, at: Int) {
+            if (copyTo(i, out, at)) return
+            if (i >= leaves - 1) {
+                out.fill(0, at, at + HASH)
+                return
+            }
+            val pair = ByteArray(2 * HASH)
+            node(2 * i + 1, leaves, sha, pair, 0)
+            node(2 * i + 2, leaves, sha, pair, HASH)
+            sha.update(pair)
+            sha.digest(out, at, HASH)
+        }
     }
 }

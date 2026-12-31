@@ -1,5 +1,7 @@
 package com.tailrace.app.engine.torrent
 
+import android.system.Os
+import android.system.OsConstants
 import com.tailrace.app.BuildConfig
 import com.tailrace.app.domain.model.AppSettings
 import com.tailrace.app.domain.model.ProxySettings
@@ -33,7 +35,7 @@ internal fun sessionPack(s: AppSettings, v: VpnState): Pair<SettingsPack, PeerSo
     // thread, every file opened once and kept open, plain reads and writes, no memory mapping.
     pack.setInteger(settings_pack.int_types.aio_threads.swigValue(), 1)
     pack.setInteger(settings_pack.int_types.hashing_threads.swigValue(), 1)
-    pack.setInteger(settings_pack.int_types.file_pool_size.swigValue(), FILE_POOL)
+    pack.setInteger(settings_pack.int_types.file_pool_size.swigValue(), filePool(openFilesAllowed()))
     pack.setInteger(settings_pack.int_types.close_file_interval.swigValue(), 0)
     pack.setInteger(settings_pack.int_types.disk_write_mode.swigValue(), settings_pack.mmap_write_mode_t.always_pwrite.swigValue())
     pack.setInteger(settings_pack.int_types.mmap_file_size_cutoff.swigValue(), Int.MAX_VALUE)
@@ -65,8 +67,8 @@ internal fun sessionPack(s: AppSettings, v: VpnState): Pair<SettingsPack, PeerSo
         pack.setString(settings_pack.string_types.outgoing_interfaces.swigValue(), "")
     }
 
-    val proxy = s.proxy.takeIf { it.appliesToTorrents() }
     val route = torrentProxyPolicy(s.proxy, vpnAddresses, sealed)
+    val proxy = s.proxy.takeIf { route.useProxy }
     if (proxy != null) {
         val type = when (proxy.type) {
             ProxyType.HTTP -> if (proxy.auth) settings_pack.proxy_type_t.http_pw else settings_pack.proxy_type_t.http
@@ -84,9 +86,19 @@ internal fun sessionPack(s: AppSettings, v: VpnState): Pair<SettingsPack, PeerSo
     } else {
         pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), settings_pack.proxy_type_t.none.swigValue())
         pack.setBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue(), false)
+        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), false)
+        // The settings are applied over the last ones: nothing of a proxy turned off stays.
+        pack.setString(settings_pack.string_types.proxy_hostname.swigValue(), "")
+        pack.setInteger(settings_pack.int_types.proxy_port.swigValue(), 0)
+        pack.setString(settings_pack.string_types.proxy_username.swigValue(), "")
+        pack.setString(settings_pack.string_types.proxy_password.swigValue(), "")
     }
-    // With peers through the proxy nothing may go around it: no µTP, no port mapping on the
-    // router, no local discovery, and over HTTP (which carries no UDP) no DHT either.
+    // With peers through the proxy nothing may go around it: no peers coming in directly, no µTP, no
+    // port mapping on the router, no local discovery, and over HTTP (which carries no UDP) no DHT either.
+    pack.setBoolean(settings_pack.bool_types.enable_outgoing_tcp.swigValue(), route.enableOutgoingTcp)
+    pack.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), route.enableIncomingTcp)
+    // Nor is this phone's own address told to a tracker or a peer on the other side.
+    pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), route.anonymous)
     pack.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), route.enableUtp)
     pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), route.enableUtp)
     pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), route.enableUpnp)
@@ -100,13 +112,17 @@ internal fun sessionPack(s: AppSettings, v: VpnState): Pair<SettingsPack, PeerSo
  * What libtorrent is told for a proxy and the VPN state, as plain values (so a JVM test can check
  * them without libtorrent's native code). [proxyPeers] is "Use proxy for peer connections"
  * (`proxy_peer_connections`, on by default): peers and web seeds go through the proxy only when set.
- * With them through it, nothing may go around it (no µTP, port mapping or local discovery, and no
- * DHT over HTTP, which carries no UDP). A sealed session (VPN only, no VPN) turns every way of finding peers off.
+ * With them through it, nothing may go around it (no peers coming in, µTP, port mapping or local
+ * discovery, and no DHT over HTTP, which carries no UDP). A sealed session (VPN only, no VPN) turns
+ * every way of finding peers off, and every kind of connection.
  */
 internal data class TorrentProxyPolicy(
     val useProxy: Boolean,
     val proxyPeers: Boolean,
     val proxyTrackers: Boolean,
+    val enableOutgoingTcp: Boolean,
+    val enableIncomingTcp: Boolean,
+    val anonymous: Boolean,
     val enableUtp: Boolean,
     val enableUpnp: Boolean,
     val enableNatPmp: Boolean,
@@ -118,7 +134,8 @@ internal data class TorrentProxyPolicy(
 )
 
 internal fun torrentProxyPolicy(proxy: ProxySettings, vpnAddresses: List<String>, sealed: Boolean): TorrentProxyPolicy {
-    val active = proxy.takeIf { it.appliesToTorrents() }
+    // Sealed, not even the proxy is connected to: one on this phone could still be reached.
+    val active = proxy.takeIf { it.appliesToTorrents() && !sealed }
     val proxyPeers = active != null && active.forTorrentPeers
     val udp = !proxyPeers || active.type == ProxyType.SOCKS5
     val localDiscovery = !proxyPeers && vpnAddresses.isEmpty() && !sealed
@@ -127,7 +144,10 @@ internal fun torrentProxyPolicy(proxy: ProxySettings, vpnAddresses: List<String>
         useProxy = active != null,
         proxyPeers = proxyPeers,
         proxyTrackers = active != null,
-        enableUtp = !proxyPeers,
+        enableOutgoingTcp = !sealed,
+        enableIncomingTcp = !sealed && !proxyPeers,
+        anonymous = proxyPeers,
+        enableUtp = !proxyPeers && !sealed,
         enableUpnp = localDiscovery,
         enableNatPmp = localDiscovery,
         enableLsd = localDiscovery,
@@ -141,11 +161,19 @@ private const val CONNECTIONS = 200
 private const val MAX_METADATA_BYTES = 30 * 1024 * 1024
 /** Open files kept, across all torrents: enough that none is closed and opened again. */
 private const val FILE_POOL = 1_000
+private const val FEWEST_FILES = 40
+
+/** How many files libtorrent may keep open, of the [allowed] ones: the rest is for connections, the database and Android's own. */
+internal fun filePool(allowed: Long): Int = (allowed / 3).coerceIn(FEWEST_FILES.toLong(), FILE_POOL.toLong()).toInt()
+
+/** The files and connections Android lets the app have open at once: about a thousand on older phones, 32 thousand on newer ones. */
+private fun openFilesAllowed(): Long = runCatching { Os.sysconf(OsConstants._SC_OPEN_MAX) }.getOrDefault(0L).takeIf { it > 0 } ?: 1_024L
+
 /** libtorrent waits this long (it waits 30 s) before asking a web seed again after an error: a file the local seed has no link for is answered 404. */
 private const val WEB_SEED_RETRY_S = 3
 /** Bytes of one request to a web seed: neighbouring pieces in one range, but not so many that a slower seed holds pieces others finish (and sends the rest twice). */
 private const val WEB_SEED_REQUEST_BYTES = 1 shl 19
 /** Connections to web seeds at once, for one torrent (libtorrent's is 3). */
 private const val WEB_SEED_CONNECTIONS = 16
-/** error | storage | tracker | status: what the session reports on. */
-private const val ALERT_MASK = 1 or 8 or 16 or 64
+/** error | storage | status: what the session reports on. */
+private const val ALERT_MASK = 1 or 8 or 64

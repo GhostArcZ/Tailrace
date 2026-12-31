@@ -8,6 +8,9 @@ import java.util.concurrent.LinkedBlockingQueue
 /** One sample: [info] says which bytes of [data] it is, when it plays and whether it is a key frame. */
 internal open class Sample(var data: ByteBuffer, val info: MediaCodec.BufferInfo = MediaCodec.BufferInfo()) {
     var track = 0
+
+    /** Its AAC frames are in ADTS wrappers. */
+    var isWrapped = false
 }
 
 /** In place of a sample: the next one comes once the picture has got to run [run]. */
@@ -34,7 +37,7 @@ internal class SampleQueue(private val slots: Int, private val budgetBytes: Long
     private var queuedBytes = 0L
 
     /** Copies the sample [info] describes out of [buffer], which can be used again at once. Waits for room. One thread puts. */
-    fun put(track: Int, buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+    fun put(track: Int, buffer: ByteBuffer, info: MediaCodec.BufferInfo, isWrapped: Boolean = false) {
         lock.lock()
         try {
             while (queuedBytes > 0 && queuedBytes + info.size > budgetBytes) spaceAvailable.await()
@@ -42,17 +45,21 @@ internal class SampleQueue(private val slots: Int, private val budgetBytes: Long
         } finally {
             lock.unlock()
         }
-        val sample = free.poll() ?: if (made < slots) Sample(ByteBuffer.allocate(info.size)).also { made++ } else free.take()
-        if (sample.data.capacity() < info.size) sample.data = ByteBuffer.allocate(info.size)
+        val sample = free.poll() ?: if (made < slots) Sample(ByteBuffer.allocate(roomFor(info.size))).also { made++ } else free.take()
+        if (sample.data.capacity() < info.size) sample.data = ByteBuffer.allocate(roomFor(info.size))
         val source = buffer.duplicate()
         source.limit(info.offset + info.size).position(info.offset)
         sample.data.clear()
         sample.data.put(source)
         sample.data.flip()
         sample.track = track
+        sample.isWrapped = isWrapped
         sample.info.set(0, info.size, info.presentationTimeUs, info.flags)
         queue.put(sample)
     }
+
+    /** In steps, so that a sample a little bigger than the ones before fits as well. */
+    private fun roomFor(size: Int) = if (size > KEEP_BYTES) size else (size + ROOM_STEP - 1) / ROOM_STEP * ROOM_STEP
 
     /** No more will be put in. Never waits: there is always room for this one. */
     fun finish() {
@@ -82,6 +89,7 @@ internal class SampleQueue(private val slots: Int, private val budgetBytes: Long
     private companion object {
         /** A buffer is kept for the next sample up to this size (HD key frames fit); a bigger one goes once used. */
         const val KEEP_BYTES = 1 shl 20
+        const val ROOM_STEP = 16 * 1024
         val END = Sample(ByteBuffer.allocate(0))
     }
 }

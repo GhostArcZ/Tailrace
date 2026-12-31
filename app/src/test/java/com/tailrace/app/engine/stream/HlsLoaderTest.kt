@@ -422,4 +422,22 @@ class HlsLoaderTest {
         assertEquals("https://x.example/en", HlsLoader.audioUrlFor(variant, listOf(sound("fr", null, false), sound("en", "https://x.example/en", true))))
         assertEquals("https://x.example/fr", HlsLoader.audioUrlFor(variant, listOf(sound("fr", "https://x.example/fr", false))))
     }
+
+    /** One picture listed with several sounds: the one that can be saved is found though another comes first. */
+    @Test
+    fun aPictureListedWithASoundThatCantBeSavedIsStillOffered() = runBlocking {
+        hls.put(
+            "/atmos/master.m3u8",
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,ec-3"
+            high/media.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"
+            high/media.m3u8
+            """.trimIndent(),
+        )
+        hls.put("/atmos/high/media.m3u8", HlsFixtures.bytes("ts/media.m3u8"))
+        val info = (loader.probe(url("/atmos/master.m3u8"), null) as StreamProbe.Success).info
+        assertEquals("avc1.640028,mp4a.40.2", info.qualities.single().codecs)
+    }
 }

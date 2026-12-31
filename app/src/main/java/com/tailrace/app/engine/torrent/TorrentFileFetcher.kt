@@ -6,6 +6,7 @@ import com.tailrace.app.data.network.ProxyRouting
 import com.tailrace.app.domain.model.BrowserSession
 import com.tailrace.app.engine.http.executeCancellable
 import com.tailrace.app.engine.http.session
+import com.tailrace.app.engine.writeAtomically
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,6 +37,9 @@ class TorrentFileFetcher @Inject constructor(
 
     private val dir: File get() = File(context.cacheDir, DIR)
 
+    /** Those of private tabs, which go with the tabs. */
+    private val privateDir: File get() = File(context.cacheDir, PRIVATE_DIR)
+
     /** The torrent file [url] serves, or null when it doesn't serve one. */
     suspend fun fetchBytes(url: String, session: BrowserSession?): ByteArray? = withContext(Dispatchers.IO) {
         val bytes = try {
@@ -61,11 +65,21 @@ class TorrentFileFetcher @Inject constructor(
         val bytes = fetchBytes(url, session) ?: return@withContext null
         // Ones fetched a while ago have been read (or the sheet was closed): they go.
         val now = System.currentTimeMillis()
+        val dir = if (session?.privateSession != null) privateDir else dir
         dir.listFiles()?.filter { now - it.lastModified() > KEEP_MS }?.forEach { it.delete() }
-        val target = File(dir.apply { mkdirs() }, "${hex(bytes)}.torrent")
-        target.writeBytes(bytes)
+        val target = File(dir, "${hex(bytes)}.torrent")
+        target.writeAtomically(bytes)
         Uri.fromFile(target).toString()
     }
+
+    /** Takes every fetched file away: they tell where the user has been. */
+    suspend fun clear() = withContext(Dispatchers.IO) {
+        dir.deleteRecursively()
+        privateDir.deleteRecursively()
+    }
+
+    /** The same for those of private tabs alone. */
+    suspend fun clearPrivate() = withContext(Dispatchers.IO) { privateDir.deleteRecursively() }
 
     private fun readCapped(stream: java.io.InputStream): ByteArray? {
         val out = ByteArrayOutputStream()
@@ -86,6 +100,7 @@ class TorrentFileFetcher @Inject constructor(
 
     companion object {
         private const val DIR = "fetched-torrents"
+        private const val PRIVATE_DIR = "private-torrents"
         private const val KEEP_MS = 24 * 60 * 60 * 1000L
 
         /** As the Add torrent sheet's own limit. */

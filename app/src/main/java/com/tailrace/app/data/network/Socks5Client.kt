@@ -1,5 +1,6 @@
 package com.tailrace.app.data.network
 
+import com.tailrace.app.util.NumericAddress
 import java.io.DataInputStream
 import java.io.IOException
 import java.net.Inet4Address
@@ -50,9 +51,12 @@ internal object Socks5Client {
         targetPort: Int,
         connectTimeoutMs: Int,
         handshakeTimeoutMs: Int,
+        /** The connection before it is made, for whoever may want to end it meanwhile. */
+        onOpen: (SocketChannel) -> Unit = {},
     ): SocketChannel {
         val channel = SocketChannel.open()
         try {
+            onOpen(channel)
             val socket = channel.socket()
             socket.tcpNoDelay = true
             socket.connect(InetSocketAddress(proxyHost, proxyPort), connectTimeoutMs)
@@ -137,7 +141,7 @@ internal object Socks5Client {
         val bare = host.removePrefix("[").removeSuffix("]").substringBefore('%')
         if (bare.contains(':')) {
             // A literal with a colon is never looked up.
-            val parsed = runCatching { InetAddress.getByName(bare) }.getOrNull()
+            val parsed = NumericAddress.parse(bare)?.let(InetAddress::getByAddress)
             return when (parsed) {
                 is Inet4Address -> ATYP_IPV4 to parsed.address
                 is Inet6Address -> ATYP_IPV6 to parsed.address

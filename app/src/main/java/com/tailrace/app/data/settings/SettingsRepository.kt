@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import java.io.IOException
 import javax.inject.Inject
@@ -66,6 +67,15 @@ class SettingsRepository @Inject constructor(
     ) { main, proxy ->
         main.toSettings(proxy)
     }.distinctUntilChanged() // The file also keeps what is no setting (how the Downloads list was left).
+        .onEach { lastRead = it }
+
+    /**
+     * The settings as they were last read, for a first look only (the theme of a screen made again):
+     * [settings] itself isn't kept this way, or what was changed a moment ago might be read as before.
+     */
+    @Volatile
+    var lastRead: AppSettings? = null
+        private set
 
     suspend fun setDefaultFolder(value: String) = edit {
         it[Keys.defaultFolder] = value
@@ -228,14 +238,17 @@ class SettingsRepository @Inject constructor(
     /**
      * Moves any proxy keys stored by older versions in `settings.preferences_pb` into the
      * backup-excluded `proxy.preferences_pb` file and deletes them from `settings.preferences_pb`.
+     * Throws [IOException] when either file can't be read or written now: nothing was lost, and it is
+     * done the next time.
      */
     suspend fun migrateProxySettings() {
         if (proxyStore === dataStore) return
-        val main = runCatching { dataStore.data.first() }.getOrNull() ?: return
+        val main = dataStore.data.first()
         if (!hasLegacyProxyKeys(main)) return
-        val existingProxy = runCatching { proxyStore.data.first() }.getOrNull()
-        if (existingProxy == null || existingProxy[Keys.proxyType] == null) {
-            proxyStore.edit { dst ->
+        proxyStore.edit { dst ->
+            // A setting made since stays. One that only says the file was damaged is none.
+            val damaged = unreadableProxy().asMap().all { (key, value) -> dst.asMap()[key] == value }
+            if (dst[Keys.proxyType] == null || damaged) {
                 main[Keys.proxyType]?.let { dst[Keys.proxyType] = it }
                 main[Keys.proxyHost]?.let { dst[Keys.proxyHost] = it }
                 main[Keys.proxyPort]?.let { dst[Keys.proxyPort] = it }
@@ -248,6 +261,7 @@ class SettingsRepository @Inject constructor(
                 main[Keys.proxyTorrentPeers]?.let { dst[Keys.proxyTorrentPeers] = it }
             }
         }
+        // Only once they are where they belong.
         clearLegacyProxyKeys()
     }
 

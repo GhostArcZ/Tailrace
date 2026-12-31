@@ -3,6 +3,7 @@ package com.tailrace.app.engine.torrent
 import android.content.Context
 import android.util.Log
 import androidx.core.net.toUri
+import com.tailrace.app.data.network.ProxyRouting
 import com.tailrace.app.data.network.ProxyRouting.Companion.sendingThrough
 import com.tailrace.app.data.settings.SettingsRepository
 import com.tailrace.app.di.ApplicationScope
@@ -43,14 +44,17 @@ import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
+import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.alerts.SaveResumeDataAlert
 import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.info_hash_t
 import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -97,6 +101,7 @@ class TorrentSession @Inject constructor(
             AlertType.SAVE_RESUME_DATA_FAILED.swig(),
             AlertType.URL_SEED.swig(),
             AlertType.FILE_ERROR.swig(),
+            AlertType.TORRENT_CHECKED.swig(),
         )
 
         override fun alert(alert: Alert<*>) {
@@ -108,6 +113,10 @@ class TorrentSession @Inject constructor(
                 val message = runCatching { error?.message }.getOrNull().orEmpty().ifBlank { "disk error" }
                 Log.w(TAG, "file error ($key): $message ${file.substringAfterLast('/')}")
                 fileErrors[key] = FileError(code = runCatching { error?.value ?: 0 }.getOrDefault(0), message = if (file.isBlank()) message else "$message: ${file.substringAfterLast('/')}")
+                return
+            }
+            if (alert is org.libtorrent4j.alerts.TorrentCheckedAlert) {
+                checkedNow += key
                 return
             }
             if (alert is org.libtorrent4j.alerts.UrlSeedAlert) {
@@ -148,6 +157,13 @@ class TorrentSession @Inject constructor(
      * later, so a full disk or a folder it may no longer write in looked like a stalled download.
      */
     private val fileErrors = ConcurrentHashMap<String, FileError>()
+
+    /** Torrents whose check ended since last asked, by info-hash. */
+    private val checkedNow = ConcurrentHashMap.newKeySet<String>()
+
+    /** Whether a check of torrent [handle] ended since last asked: a small one is over before it is seen to run. */
+    fun takeChecked(handle: TorrentHandle): Boolean =
+        runCatching { handle.infoHash().toHex() }.getOrNull()?.let { checkedNow.remove(it) } == true
 
     /** Times libtorrent banned the local server's seed (pieces from it failed their check), by info-hash, until taken. */
     private val localSeedBans = ConcurrentHashMap<String, Int>()
@@ -203,12 +219,19 @@ class TorrentSession @Inject constructor(
      */
     fun webSeedClient(base: okhttp3.OkHttpClient): okhttp3.OkHttpClient {
         val proxy = lastSettings?.proxy?.takeIf { it.appliesToTorrentPeers() }
-        // The same one while the proxy stays the same: fetchers are made again only when it changes.
-        webSeedClient?.takeIf { it.first == proxy && it.second.base === base }?.let { return it.second.client }
+        val vpnOnly = vpnOnly(lastSettings, vpn.state.value)
+        // The same one while the way out stays the same: fetchers are made again only when it changes.
+        val last = webSeedClient
+        last?.takeIf { it.proxy == proxy && it.vpnOnly == vpnOnly && it.base === base }?.let { return it.client }
         val made = buildWebSeedClient(base, proxy)
-        webSeedClient = proxy to ClientFor(base, made)
+        webSeedClient = ClientFor(base, proxy, vpnOnly, made)
+        // Connections made the old way aren't kept for the next request.
+        last?.client?.connectionPool?.evictAll()
         return made
     }
+
+    /** The VPN's addresses connections are bound to with "Only over a VPN"; null without that. */
+    private fun vpnOnly(s: AppSettings?, v: VpnState): List<String>? = v.addresses.takeIf { s?.torrentVpnOnly == true }
 
     /** Connections to each web link: as many as a download gets (Settings → Default connections). */
     fun webSeedConnections(): Int = lastSettings?.defaultConnections ?: 1
@@ -255,18 +278,26 @@ class TorrentSession @Inject constructor(
         return LocalWebServer.isLocalEndpoint(endpoint, localWebServer?.port ?: 0)
     }
 
-    private class ClientFor(val base: okhttp3.OkHttpClient, val client: okhttp3.OkHttpClient)
+    private class ClientFor(
+        val base: okhttp3.OkHttpClient,
+        val proxy: com.tailrace.app.domain.model.ProxySettings?,
+        val vpnOnly: List<String>?,
+        val client: okhttp3.OkHttpClient,
+    )
 
     @Volatile
-    private var webSeedClient: Pair<com.tailrace.app.domain.model.ProxySettings?, ClientFor>? = null
+    private var webSeedClient: ClientFor? = null
 
     private fun buildWebSeedClient(base: okhttp3.OkHttpClient, proxy: com.tailrace.app.domain.model.ProxySettings?): okhttp3.OkHttpClient {
+        val names = ProxyRouting.directNames(base.dns)
         return base.newBuilder()
             // A pool of its own: a connection made some other way must not be taken over.
             .connectionPool(okhttp3.ConnectionPool())
-            .socketFactory(VpnBoundSockets { if (lastSettings?.torrentVpnOnly == true) vpn.state.value.addresses else null })
-            .sendingThrough { proxy }
-            .proxyAuthenticator(com.tailrace.app.data.network.ProxyRouting.proxyAuthenticator { proxy ?: com.tailrace.app.domain.model.ProxySettings() })
+            .socketFactory(VpnBoundSockets { vpnOnly(lastSettings, vpn.state.value) })
+            // Names are asked for through the VPN too, or not at all: once it is gone the question would
+            // go out over the plain network.
+            .sendingThrough({ host -> if (webSeedsAllowed()) names.lookup(host) else throw UnknownHostException("No VPN to look a name up through") }) { proxy }
+            .proxyAuthenticator(ProxyRouting.proxyAuthenticator { proxy ?: com.tailrace.app.domain.model.ProxySettings() })
             .build()
             .withSeparateConnections()
     }
@@ -285,7 +316,7 @@ class TorrentSession @Inject constructor(
             }
             started = true
             var lastKey = key(initial.first, initial.second)
-            var way = wayOut(initial.first)
+            var way = wayOut(initial.first, initial.second)
             scope.launch {
                 combine(currentSettings, vpn.state) { s, v ->
                     lastSettings = s
@@ -296,9 +327,10 @@ class TorrentSession @Inject constructor(
                         if (k == lastKey) return@collect
                         lastKey = k
                         val pack = pack(s, v)
-                        runCatching { manager.applySettings(pack) }
-                        val next = wayOut(s)
-                        if (next != way) {
+                        withContext(Dispatchers.IO) { runCatching { manager.applySettings(pack) } }
+                        val next = wayOut(s, v)
+                        // Without the VPN it needs, the engine stops them all; they start afresh with the next one.
+                        if (next != way && !(s.torrentVpnOnly && !v.connected)) {
                             way = next
                             _rerouted.tryEmit(Unit)
                         }
@@ -308,14 +340,14 @@ class TorrentSession @Inject constructor(
         manager
     }
 
-    /** The proxy torrents go through (including credentials), or null when direct. */
-    private fun wayOut(s: AppSettings): com.tailrace.app.domain.model.ProxySettings? =
-        s.proxy.takeIf { it.appliesToTorrents() }?.copy(forDownloads = false, forBrowser = false)
+    /** How torrents get out: the proxy they go through (including credentials), and the VPN's addresses with "Only over a VPN". */
+    private fun wayOut(s: AppSettings, v: VpnState) =
+        s.proxy.takeIf { it.appliesToTorrents() }?.copy(forDownloads = false, forBrowser = false) to vpnOnly(s, v)
 
     private val _rerouted = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /**
-     * The proxy torrents use changed, and the session has the new one. libtorrent takes it for new
+     * The proxy or the VPN torrents use changed, and the session has the new one. libtorrent takes it for new
      * connections only and keeps the peers it has: the engine starts the running torrents again.
      */
     val rerouted: SharedFlow<Unit> = _rerouted
@@ -338,6 +370,25 @@ class TorrentSession @Inject constructor(
     private val peeking = ConcurrentHashMap<String, TorrentHandle>()
 
     /**
+     * Held while a torrent is looked for in the session and added to it, for a download or its file
+     * list: what one of them just added would otherwise be another's "already running".
+     */
+    private val adding = Mutex()
+
+    /** Every hash [hashes] names a torrent by: one with both a v1 and a v2 hash is found by either. */
+    private fun hashesOf(hashes: info_hash_t): List<Sha1Hash> = listOfNotNull(
+        Sha1Hash(hashes.get_best()),
+        if (hashes.has_v1()) Sha1Hash(hashes.v1) else null,
+    ).distinctBy { it.toHex() }
+
+    /** The torrent of [params] in the session, by any of its hashes. */
+    private fun find(session: SessionManager, params: AddTorrentParams): TorrentHandle? =
+        hashesOf(params.infoHashes.swig()).firstNotNullOfOrNull { hash -> session.find(hash)?.takeIf { it.isValid } }
+
+    /** The peek that is torrent [handle], if any: a magnet link may have asked for it by its other hash. */
+    private fun peekOf(handle: TorrentHandle): String? = peeking.entries.firstOrNull { it.value == handle }?.key
+
+    /**
      * Adds the torrent described by [params] to the session for a download. One that is there
      * only for its file list is taken out first (its fetch notices and stops), so the download
      * owns its handle; one another download runs is an error.
@@ -356,19 +407,25 @@ class TorrentSession @Inject constructor(
 
     private suspend fun addAlone(params: AddTorrentParams, onAdded: (TorrentHandle) -> Unit): TorrentHandle {
         val session = session()
-        val best = params.infoHashes.best
-        peeking.remove(best.toHex())?.let { peek -> if (peek.isValid) runCatching { session.remove(peek) } }
-        // Removing is asynchronous in libtorrent: a peek taken out just now may still be found for a moment.
-        var waited = 0L
-        while (session.find(best)?.isValid == true && waited < REMOVE_WAIT_MS) {
-            delay(REMOVE_POLL_MS)
-            waited += REMOVE_POLL_MS
+        return adding.withLock {
+            find(session, params)?.let { there ->
+                peekOf(there)?.let { key ->
+                    peeking.remove(key)
+                    runCatching { session.remove(there) }
+                }
+            }
+            // Removing is asynchronous in libtorrent: a peek taken out just now may still be found for a moment.
+            var waited = 0L
+            while (find(session, params) != null && waited < REMOVE_WAIT_MS) {
+                delay(REMOVE_POLL_MS)
+                waited += REMOVE_POLL_MS
+            }
+            if (find(session, params) != null) {
+                throw TransferException(DownloadError.UNKNOWN, retryable = true, message = "The torrent is already running")
+            }
+            currentCoroutineContext().ensureActive()
+            addRaw(session, params).also(onAdded)
         }
-        session.find(best)?.takeIf { it.isValid }?.let {
-            throw TransferException(DownloadError.UNKNOWN, retryable = true, message = "The torrent is already running")
-        }
-        currentCoroutineContext().ensureActive()
-        return addRaw(session, params).also(onAdded)
     }
 
     private fun addRaw(session: SessionManager, params: AddTorrentParams): TorrentHandle {
@@ -436,23 +493,27 @@ class TorrentSession @Inject constructor(
         }
         val session = session()
         val key = params.infoHashes.best.toHex()
-        // A download already running this torrent knows its list: it is read from there, never removed.
-        val existing = session.find(params.infoHashes.best)?.takeIf { it.isValid && peeking[key] != it }
-        val handle = existing ?: run {
-            params.savePath = scratchDir.absolutePath
-            // Only the file list: upload mode writes nothing, and the torrent isn't queued.
-            val flags = params.flags.and_(TorrentFlagsAutoManaged.inv()).and_(TorrentFlagsPaused.inv()).or_(TorrentFlagsUploadMode)
-            params.flags = flags
-            withContext(Dispatchers.IO) { addRaw(session, params) }.also { peeking[key] = it }
+        var existing: TorrentHandle? = null
+        val handle = adding.withLock {
+            // A download already running this torrent knows its list: it is read from there, never removed.
+            existing = find(session, params)?.takeIf { peekOf(it) == null }
+            existing ?: run {
+                params.savePath = scratchDir.absolutePath
+                // Only the file list: upload mode writes nothing, and the torrent isn't queued.
+                val flags = params.flags.and_(TorrentFlagsAutoManaged.inv()).and_(TorrentFlagsPaused.inv()).or_(TorrentFlagsUploadMode)
+                params.flags = flags
+                addRaw(session, params).also { peeking[key] = it }
+            }
         }
         try {
             var deadline = System.currentTimeMillis() + METADATA_TIMEOUT_MS
             while (true) {
                 // Taken over by a download meanwhile: the sheet's job is done or no longer wanted.
                 if (!handle.isValid) return@flow
-                val status = handle.status()
+                val status = runCatching { handle.status() }.getOrNull() ?: return@flow
                 if (status.hasMetadata()) {
-                    val info = handle.torrentFile()
+                    // Taken out between the two: libtorrent has nothing left to say of it.
+                    val info = runCatching { handle.torrentFile() }.getOrNull()?.takeIf { it.isValid } ?: return@flow
                     val full = AddTorrentParams()
                     full.setTorrentInfo(info)
                     full.trackers = params.trackers
@@ -469,11 +530,11 @@ class TorrentSession @Inject constructor(
                     // The VPN dropped while asking: stop asking until it is back, pausing the timeout.
                     // (A download's own torrent is the engine's to stop, never paused from here.)
                     val pausedAt = System.currentTimeMillis()
-                    handle.pause()
+                    runCatching { handle.pause() }
                     emit(MetadataProgress.WaitingForVpn)
                     vpnHold.first { !it }
                     deadline += (System.currentTimeMillis() - pausedAt).coerceAtLeast(0L)
-                    handle.resume()
+                    runCatching { handle.resume() }
                 }
                 emit(MetadataProgress.Searching(status.numPeers()))
                 delay(POLL_MS)

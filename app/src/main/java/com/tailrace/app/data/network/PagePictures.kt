@@ -34,6 +34,11 @@ class PagePictures @Inject constructor(@BrowserProxy client: OkHttpClient) {
         override fun sizeOf(key: Pair<String, String?>, value: ImageBitmap) = value.width * value.height * 4
     }
 
+    /** The private tabs are closed: the pictures of their pages go too. */
+    fun forgetPrivate() = kept.snapshot().keys.forEach { if (it.second != null) kept.remove(it) }
+
+    fun clear() = kept.evictAll()
+
     /** Null when there is none to be had. */
     suspend fun load(url: String, session: BrowserSession?): ImageBitmap? {
         if (url.toHttpUrlOrNull() == null) return null

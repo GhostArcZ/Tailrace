@@ -3,15 +3,19 @@ package com.tailrace.app.data.repository
 import android.os.Environment
 import android.os.StatFs
 import com.tailrace.app.data.db.AppDatabase
+import com.tailrace.app.di.ApplicationScope
 import com.tailrace.app.domain.model.CategoryUsage
 import com.tailrace.app.domain.model.StorageSummary
 import com.tailrace.app.domain.model.StoredFile
 import com.tailrace.app.util.savedPath
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,8 +25,11 @@ import javax.inject.Singleton
 class RoomFilesRepository @Inject constructor(
     db: AppDatabase,
     private val torrents: com.tailrace.app.engine.torrent.TorrentSession,
+    @ApplicationScope scope: CoroutineScope,
 ) : FilesRepository {
+    /** Read once for the files and the storage both; not kept once nobody looks. */
     private val completed = db.downloadDao().observeFinished().distinctUntilChanged()
+        .shareIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS, replayExpirationMillis = 0), replay = 1)
 
     override val recentFiles: Flow<List<StoredFile>> = completed.map { list ->
         list.map {
@@ -50,4 +57,8 @@ class RoomFilesRepository @Inject constructor(
         }
         StorageSummary(usedBytes = used, totalBytes = total, byCategory = byCategory)
     }.flowOn(Dispatchers.IO)
+
+    private companion object {
+        const val STOP_AFTER_MS = 5_000L
+    }
 }

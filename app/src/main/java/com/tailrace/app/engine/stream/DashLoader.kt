@@ -41,8 +41,10 @@ class DashLoader(client: OkHttpClient) {
             if (audioOnly) {
                 audios.map { a -> StreamQuality(label(a), StreamAddress.withRepresentation(link, a.id), null, a.bandwidth, null, null, a.codecs) }
             } else {
-                StreamQualities.bestFirst(videos.map { v ->
-                    val sound = soundFor(v)
+                // One whose sound can't be put beside it (VP9 with AAC) would be silent: only offered when all are.
+                val sounds = videos.associateWith(::soundFor)
+                StreamQualities.bestFirst(videos.filter { sounds[it] != null || sounds.values.all { s -> s == null } }.map { v ->
+                    val sound = sounds[v]
                     StreamQuality(
                         label(v),
                         StreamAddress.withRepresentation(link, v.id),
@@ -77,7 +79,7 @@ class DashLoader(client: OkHttpClient) {
         return if (manifest == null) {
             StreamClassification.NotAPlaylist
         } else {
-            val hide = manifest.representations.flatMap { r -> listOfNotNull(r.init?.url) + r.parts.map { it.url } }.toSet() - fetched.finalUrl
+            val hide = manifest.representations.flatMap { r -> listOfNotNull(r.init?.url) + r.parts.map { it.url } }.toSet() + manifest.leftOut - fetched.finalUrl
             // A picture quality's parts tell, when the page asks for them, which quality its player is on.
             val link = fetched.finalUrl.substringBefore('#')
             val qualityOf = HashMap<String, String>()
@@ -109,7 +111,7 @@ class DashLoader(client: OkHttpClient) {
         }
         fun track(rep: DashRepresentation, kind: TrackKind) = StreamTrack(kind, StreamContainer.FRAGMENTED_MP4, rep.init, rep.parts)
         return if (audioUrl == null) {
-            val single = find(videoUrl)
+            val single = find(videoUrl, TrackKind.VIDEO)
             StreamPlan(listOf(track(single, TrackKind.MUXED)))
         } else {
             val video = find(videoUrl, TrackKind.VIDEO)

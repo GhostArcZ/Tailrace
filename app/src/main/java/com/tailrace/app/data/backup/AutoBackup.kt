@@ -26,6 +26,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -87,6 +88,9 @@ class AutoBackup @Inject constructor(
     /** One at a time: a backup, or a change to how they are made. */
     private val mutex = Mutex()
 
+    /** Counts the calls of [setPassword]. */
+    private val passwords = AtomicLong()
+
     val state: Flow<AutoBackupState> = store.data
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
         .map { p ->
@@ -124,8 +128,11 @@ class AutoBackup @Inject constructor(
 
     /** Locks the backups from the next one on, which is made at once; null: no longer locked. */
     suspend fun setPassword(password: String?) {
+        val mine = passwords.incrementAndGet()
         val key = password?.let { withContext(Dispatchers.Default) { BackupKey.of(it) } }
         mutex.withLock {
+            // Another one was set, or this one taken away, while its key was being made: the last word counts.
+            if (mine != passwords.get()) return
             val on = store.edit { p -> if (key == null) p.remove(Keys.key) else p[Keys.key] = key.encoded() }[Keys.folder] != null
             if (on) schedule.start()
         }
@@ -138,7 +145,12 @@ class AutoBackup @Inject constructor(
 
     /** Makes one backup and deletes the oldest beyond [KEEP]; false when it couldn't be saved. */
     suspend fun run(): Boolean = mutex.withLock {
-        val p = store.data.first()
+        val p = try {
+            store.data.first()
+        } catch (e: IOException) {
+            Log.w(TAG, "Couldn't read how the automatic backups are set up", e)
+            return false
+        }
         val folder = p[Keys.folder] ?: return true
         // The app was stopped in the middle of the last one: half a backup is none.
         p[Keys.unfinished]?.let(::discard)

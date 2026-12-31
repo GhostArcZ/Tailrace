@@ -1,5 +1,6 @@
 package com.tailrace.app.background
 
+import android.os.Build
 import kotlinx.coroutines.CancellationException
 import android.util.Log
 import com.tailrace.app.TailraceApp
@@ -10,16 +11,14 @@ import com.tailrace.app.di.ApplicationScope
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.engine.DownloadEngine
 import com.tailrace.app.engine.DownloadStore
-import com.tailrace.app.engine.NetworkKind
 import com.tailrace.app.engine.StartScheduler
-import com.tailrace.app.engine.networkKind
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -27,8 +26,6 @@ interface ReceiverEntryPoint {
     fun engine(): DownloadEngine
 
     fun store(): DownloadStore
-
-    fun host(): AndroidTransferHost
 
     fun scheduler(): StartScheduler
 
@@ -44,9 +41,10 @@ private fun BroadcastReceiver.runAsync(context: Context, block: suspend Receiver
     // creates one; the "package replaced" broadcast from installing the test build lands before
     // that. In the real app this is always TailraceApp.
     if (context.applicationContext !is TailraceApp) return
-    val pending = goAsync()
+    // First, as it can fail: a broadcast taken over and never finished stops the app.
     val entry = context.entryPoint()
-    entry.scope().launch {
+    val pending = goAsync()
+    val work = entry.scope().launch {
         try {
             entry.block()
         } catch (e: CancellationException) {
@@ -55,6 +53,12 @@ private fun BroadcastReceiver.runAsync(context: Context, block: suspend Receiver
             // E.g. cancelling from a notification a file that needs the user's consent to delete:
             // there's no screen to ask on here, and a crash would stop every other download.
             Log.w(TAG, "Broadcast action failed", e)
+        }
+    }
+    entry.scope().launch {
+        try {
+            // The system stops an app that holds a broadcast for long. The work goes on without it.
+            withTimeoutOrNull(BROADCAST_MS) { work.join() }
         } finally {
             pending.finish()
         }
@@ -62,6 +66,9 @@ private fun BroadcastReceiver.runAsync(context: Context, block: suspend Receiver
 }
 
 private const val TAG = "Tailrace"
+
+/** Android allows ten seconds (less on some phones). */
+private const val BROADCAST_MS = 8_000L
 
 /** Pause / Resume / Retry from a notification. Cancel opens the app to confirm instead. */
 class NotificationActionReceiver : BroadcastReceiver() {
@@ -96,16 +103,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
 class ScheduledStartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_START) return
-        val kind = intent.getStringExtra(EXTRA_KIND)?.let { n -> NetworkKind.entries.firstOrNull { it.name == n } } ?: NetworkKind.ANY
         runAsync(context) {
             engine().onWake()
-            host().enqueueWorker(kind)
+            // Waits for the pass: it starts what is due, and asks for the host that keeps the app running
+            // (the service, or a job or worker where that may not start).
+            engine().reconcileNow()
         }
     }
 
     companion object {
         const val ACTION_START = "com.tailrace.app.action.SCHEDULED_START"
-        const val EXTRA_KIND = "kind"
     }
 }
 
@@ -116,13 +123,16 @@ class ScheduledStartReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in handled) return
+        // Only the system sends this one, but before Android 12 it doesn't know it, and lets any app.
+        if (intent.action == EXACT_ALARMS_CHANGED && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         runAsync(context) {
-            store().observeAll().first()
-                .filter { it.status == DownloadStatus.SCHEDULED && it.scheduledAt != null }
-                .forEach {
-                    scheduler().cancel(it.id)
-                    scheduler().schedule(it.id, it.scheduledAt ?: 0, it.networkKind)
-                }
+            val now = System.currentTimeMillis()
+            store().all().forEach { d ->
+                val at = d.scheduledAt ?: return@forEach
+                // One whose time has come is started by the pass below.
+                if (d.status != DownloadStatus.SCHEDULED || at <= now) return@forEach
+                scheduler().schedule(d.id, at)
+            }
             engine().onWake()
             // Waits for the pass, which arms the alarm for the download hours.
             engine().reconcileNow()
@@ -130,12 +140,13 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     private companion object {
+        const val EXACT_ALARMS_CHANGED = "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
         val handled = setOf(
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
+            EXACT_ALARMS_CHANGED,
         )
     }
 }

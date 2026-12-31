@@ -58,13 +58,14 @@ class BackupImportTest {
         downloads: List<BackupDownload> = emptyList(),
         bookmarks: List<BackupBookmark> = emptyList(),
         torrentVpnOnly: Boolean? = null,
+        sites: List<BackupSiteSettings> = emptyList(),
     ): ImportResult = runBlocking {
         val chosen = BackupSettings(
             defaultFolder = "Download", maxSimultaneous = 3, defaultConnections = 8, wifiOnlyByDefault = false, autoVerifyByDefault = true,
             useWallpaperColors = true, themeMode = "SYSTEM", speedLimitOn = false, speedLimitValue = 0.0, speedLimitUnit = "MBYTES", speedFormat = "BYTES",
             torrentVpnOnly = torrentVpnOnly,
         )
-        val file = BackupFile(exportedAt = 0, settings = chosen, downloads = downloads, bookmarks = bookmarks)
+        val file = BackupFile(exportedAt = 0, settings = chosen, downloads = downloads, bookmarks = bookmarks, siteSettings = sites)
         backup.import(ByteArrayInputStream(Json { encodeDefaults = true }.encodeToString(BackupFile.serializer(), file).toByteArray()))
     }
 
@@ -88,6 +89,23 @@ class BackupImportTest {
         assertEquals(1, result.downloads)
         assertEquals(1, result.skipped)
         assertEquals(listOf("https://e.example/a.zip"), db.downloadDao().observeAll().first().map { it.url })
+    }
+
+    @Test
+    fun `only links something can be downloaded from come back`() = runBlocking {
+        val result = import(
+            listOf(download("file:///data/data/com.tailrace.app/x"), download("content://a/b"), download("https://e.example/a.zip"), download("blob:https://e.example/1")),
+        )
+        assertEquals(2, result.downloads)
+        assertEquals(2, result.skipped)
+    }
+
+    @Test
+    fun `a site is kept under the name the Browser looks it up by`() = runBlocking {
+        import(sites = listOf(BackupSiteSettings("News.Example", blockPopups = true, allowAds = false), BackupSiteSettings("news.example", blockPopups = false, allowAds = true)))
+        val site = db.bookmarkDao().observeSites().first().single()
+        assertEquals("news.example", site.host)
+        assertTrue(site.blockPopups)
     }
 
     @Test

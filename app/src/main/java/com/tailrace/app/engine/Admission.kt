@@ -142,8 +142,8 @@ object Admission {
                 .thenBy { it.id },
         )
         val slots = (maxSimultaneous - (running - sharing).size).coerceAtLeast(0)
-        // A torrent that was sharing (the app was stopped meanwhile) goes on at once: it takes no slot.
-        val (resharing, downloading) = ordered.partition { it.status == DownloadStatus.SEEDING }
+        // A torrent that was sharing (the app was stopped, or it waited for something) goes on at once: it takes no slot.
+        val (resharing, downloading) = ordered.partition { it.status == DownloadStatus.SEEDING || it.hasOnlySharingLeft }
         return AdmissionPlan(
             start = resharing.map { it.id } + downloading.take(slots).map { it.id },
             waitForNetwork = waiting,

@@ -11,7 +11,12 @@
         <exclude domain="external" path="." />
         <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="visible_parts.xml" />
+        <exclude domain="sharedpref" path="unfinished_copies.xml" />
+        <exclude domain="sharedpref" path="launch.xml" />
+        <exclude domain="sharedpref" path="copied_link.xml" />
         <exclude domain="file" path="torrents" />
+        <exclude domain="file" path="parts" />
+        <exclude domain="file" path="downloads" />
         <exclude domain="file" path="datastore/proxy.preferences_pb" />
         <exclude domain="file" path="datastore/auto_backup.preferences_pb" />
     </cloud-backup>
@@ -20,7 +25,12 @@
         <exclude domain="external" path="." />
         <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="visible_parts.xml" />
+        <exclude domain="sharedpref" path="unfinished_copies.xml" />
+        <exclude domain="sharedpref" path="launch.xml" />
+        <exclude domain="sharedpref" path="copied_link.xml" />
         <exclude domain="file" path="torrents" />
+        <exclude domain="file" path="parts" />
+        <exclude domain="file" path="downloads" />
         <exclude domain="file" path="datastore/proxy.preferences_pb" />
         <exclude domain="file" path="datastore/auto_backup.preferences_pb" />
     </device-transfer>

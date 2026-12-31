@@ -15,6 +15,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -122,6 +123,71 @@ class BrowserRelayTest {
         val request = Request.Builder().url("http://$site:${origin.port}/form").post(sent.toRequestBody()).build()
         assertEquals("ok", browser(at).newCall(request).execute().use { it.body.string() })
         assertEquals(sent, origin.takeRequest().body?.utf8())
+    }
+
+    @Test
+    fun aBodySentInPiecesArrivesWholeAndIsAnsweredAtOnce() {
+        origin.enqueue(MockResponse(body = "got it"))
+        val at = relay.open(settings)
+        val started = System.nanoTime()
+        connectTo(at).use { page ->
+            page.send("POST http://$site/form HTTP/1.1\r\nHost: $site\r\nTransfer-Encoding: chunked\r\n${signIn(at)}\r\n5\r\nhello\r\n")
+            page.send("6\r\n world\r\n0\r\n\r\n")
+            assertTrue(page.head().startsWith("HTTP/1.1 200"))
+            assertEquals("got it", String(page.getInputStream().readNBytes(6)))
+        }
+        assertTrue("without a pause at its end", System.nanoTime() - started < 900_000_000L)
+        assertEquals("hello world", origin.takeRequest(5, TimeUnit.SECONDS)?.body?.utf8())
+    }
+
+    @Test
+    fun aSecondRequestOnAConnectionNeverReachesTheServer() {
+        java.net.ServerSocket(0).use { server ->
+            server.soTimeout = 5_000
+            val way = TestSocks(server.localPort)
+            try {
+                val at = relay.open(settings.copy(port = way.port))
+                connectTo(at).use { page ->
+                    page.send("GET http://$site/one HTTP/1.1\r\nHost: $site\r\n${signIn(at)}\r\nGET http://$site/two HTTP/1.1\r\nHost: $site\r\n${signIn(at)}\r\n")
+                    val remote = server.accept().apply { soTimeout = 5_000 }
+                    assertTrue(remote.head().startsWith("GET /one"))
+                    remote.send("HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n0123456789")
+                    assertTrue(page.head().contains("Connection: close"))
+                    page.send("GET http://$site/three HTTP/1.1\r\n${signIn(at)}\r\n")
+                    remote.soTimeout = 300
+                    assertThrows(java.net.SocketTimeoutException::class.java) { remote.getInputStream().read() }
+                    remote.send("abcdefghij")
+                    remote.close()
+                    assertEquals("0123456789abcdefghij", String(page.getInputStream().readAllBytes()))
+                }
+            } finally {
+                way.close()
+            }
+        }
+    }
+
+    @Test
+    fun aSpaceBeforeAColonAndALongBodyWithoutASignInAreRefused() {
+        val at = relay.open(settings)
+        connectTo(at).use { page ->
+            page.send("POST http://$site/ HTTP/1.1\r\nHost: $site\r\nContent-Length : 5\r\n${signIn(at)}\r\nhello")
+            assertTrue(page.head().startsWith("HTTP/1.1 400"))
+        }
+        connectTo(at).use { page ->
+            page.send("POST http://$site/ HTTP/1.1\r\nHost: $site\r\nContent-Length: 9000000\r\n\r\n")
+            assertTrue(page.head().contains("Connection: close"))
+            assertEquals(-1, page.getInputStream().read())
+        }
+    }
+
+    @Test
+    fun aSitesOwnWishForAProxySignInIsNotPassedOn() {
+        origin.enqueue(MockResponse(code = 407, headers = okhttp3.Headers.headersOf("Proxy-Authenticate", "Basic realm=\"Tailrace\"")))
+        val at = relay.open(settings)
+        connectTo(at).use { page ->
+            page.send("GET http://$site/ HTTP/1.1\r\nHost: $site\r\n${signIn(at)}\r\n")
+            assertTrue(page.head().startsWith("HTTP/1.1 502"))
+        }
     }
 
     @Test

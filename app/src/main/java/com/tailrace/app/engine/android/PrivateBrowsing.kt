@@ -63,13 +63,22 @@ class PrivateBrowsing @Inject constructor() {
         return current.name
     }
 
-    /** The last private tab is closed and its WebViews are destroyed: everything they kept goes. */
-    fun end() {
-        val ended = profile ?: return
+    /**
+     * The last private tab is closed and its WebViews are destroyed: everything they kept goes, but for
+     * what the downloads still running may need, until [forget]. Returns the session's name, if there was one.
+     */
+    fun end(): String? {
+        val ended = profile ?: return null
         profile = null
         name = null
         runCatching { ended.serviceWorkerController.setServiceWorkerClient(null) }
         clear(ended)
+        return ended.name
+    }
+
+    /** No download needs the cookies of the ended [session] any more. */
+    fun forget(session: String) {
+        sent.keys.removeAll { it.startsWith("$session ") }
     }
 
     /** Empties the store of the private tabs that are open. */
@@ -103,7 +112,7 @@ class PrivateBrowsing @Inject constructor() {
 
     /** The `Cookie` header for a download from a private tab of [session]. */
     fun cookieHeader(url: HttpUrl, session: String): String? {
-        val site = "$session ${url.scheme}://${url.host}"
+        val site = "$session ${url.scheme}://${url.host}:${url.port}"
         val jar = profile?.takeIf { it.name == session }?.cookieManager ?: return sent[site]
         return jar.getCookie(url.toString())?.also { sent[site] = it }
     }

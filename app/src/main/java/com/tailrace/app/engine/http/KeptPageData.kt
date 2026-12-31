@@ -92,6 +92,17 @@ class KeptPageData(private val dir: File?) {
         }
     }
 
+    /**
+     * The private tabs are closed: what their pages gave goes, unless one of [inUse], the links still
+     * being downloaded, needs it.
+     */
+    fun forgetPrivate(inUse: Collection<String>) {
+        val needed = inUse.mapNotNullTo(HashSet()) { url -> url.toHttpUrlOrNull()?.let(::idIn) }
+        synchronized(entries) {
+            entries.entries.removeAll { (id, entry) -> (entry.private && id !in needed).also { if (it) chars -= entry.text.length } }
+        }
+    }
+
     private fun textOf(id: String): String? {
         synchronized(entries) { entries[id] }?.let { return it.text }
         val file = File(dir ?: return null, id)

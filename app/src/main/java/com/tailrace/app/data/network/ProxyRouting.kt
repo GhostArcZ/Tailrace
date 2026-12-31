@@ -5,6 +5,7 @@ import com.tailrace.app.domain.model.ProxyType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.Connection
@@ -100,11 +101,17 @@ class ProxyRouting @Inject constructor() {
         _browserProxyApplied.value = BrowserProxyState(proxied = proxied, revision = next, ready = true, unsupported = unsupported)
     }
 
+    /** WebView is about to be given another proxy, or none: until it says it has it, nothing of the Browser's goes out (see [browserProxied]). */
+    fun browserProxyChanging() {
+        _browserProxyApplied.update { it.copy(ready = false) }
+    }
+
     /** Keeps the saved sign-in only: not that of an older setting, or of one that was being tested. */
     fun forgetDrafts() {
         val settings = current
-        socksLogins.keys.removeAll { it != key(settings) || !settings.auth }
-        if (settings.type == ProxyType.SOCKS5 && settings.auth) remember(settings)
+        val signsIn = settings.type == ProxyType.SOCKS5 && settings.auth
+        socksLogins.keys.removeAll { !signsIn || it != key(settings) }
+        if (signsIn) remember(settings)
     }
 
     /**
@@ -170,7 +177,7 @@ class ProxyRouting @Inject constructor() {
 
     /** Sends a client's requests the way Settings says: as downloads go, or as the Browser goes. */
     fun route(builder: OkHttpClient.Builder, asBrowser: Boolean = false): OkHttpClient.Builder = builder
-        .sendingThrough(if (asBrowser) forBrowser else forDownloads)
+        .sendingThrough(settings = if (asBrowser) forBrowser else forDownloads)
         .proxyAuthenticator(authenticator)
         .apply { if (networkInterceptors().none { it === guard }) addNetworkInterceptor(guard) }
         .eventListener(tracker)
@@ -228,11 +235,16 @@ class ProxyRouting @Inject constructor() {
     }
 
     companion object {
-        /** Sends the client's connections and name lookups through the proxy [settings] gives, asked each time (null: directly). */
-        fun OkHttpClient.Builder.sendingThrough(settings: () -> ProxySettings?): OkHttpClient.Builder {
-            val given = build().dns
-            return proxySelector(selecting(settings)).dns(ProxiedDns((given as? ProxiedDns)?.plain ?: given, settings))
+        /**
+         * Sends the client's connections and name lookups through the proxy [settings] gives, asked each time
+         * (null: directly). [names] looks up what goes out directly: the client's own way unless given.
+         */
+        fun OkHttpClient.Builder.sendingThrough(names: Dns? = null, settings: () -> ProxySettings?): OkHttpClient.Builder {
+            return proxySelector(selecting(settings)).dns(ProxiedDns(directNames(names ?: build().dns), settings))
         }
+
+        /** How [dns] looks names up when nothing goes through a proxy. */
+        fun directNames(dns: Dns): Dns = (dns as? ProxiedDns)?.plain ?: dns
 
         private fun selecting(settings: () -> ProxySettings?): ProxySelector = object : ProxySelector() {
             override fun select(uri: URI?): List<Proxy> = listOf(proxyFor(settings()))
@@ -256,6 +268,8 @@ class ProxyRouting @Inject constructor() {
             override fun authenticate(route: Route?, response: Response): Request? {
                 val p = settings()
                 if (p.type != ProxyType.HTTP || !p.auth) return null
+                // Asked by a proxy that was set before: this one's password isn't for it.
+                if (route != null && route.proxy != proxyFor(p)) return null
                 if (response.request.header(PROXY_AUTH) != null) return null
                 return response.request.newBuilder()
                     .header(PROXY_AUTH, Credentials.basic(p.username, p.password, Charsets.UTF_8))

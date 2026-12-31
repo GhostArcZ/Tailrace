@@ -116,8 +116,15 @@ object HlsParser {
         // A VOD playlist never changes: complete even when a server leaves out its end marker.
         var vod = false
         var refusal: StreamRefusal? = null
+        // The initialization part the pieces that follow go with, and all there are: see [withTheirInits].
         var init: StreamPart? = null
+        var hasInits = false
+        val inits = ArrayList<StreamPart?>()
         var key: StreamKey? = null
+        // Keys given one after another are for the same pieces, each for another kind of player: one
+        // the app can use is enough, whatever stands beside it.
+        var onlyLicensed = false
+        var inKeys = false
         var duration = 0.0
         var discontinuity = false
         var range: Pair<Long?, Long>? = null // offset (null = continue), length
@@ -146,36 +153,49 @@ object HlsParser {
                     val a = attributes(line.substringAfter(':'))
                     val method = a["METHOD"].orEmpty().uppercase()
                     val format = a["KEYFORMAT"] ?: "identity"
+                    if (!inKeys) {
+                        inKeys = true
+                        key = null
+                        onlyLicensed = false
+                    }
                     when {
-                        method == "NONE" -> key = null
-                        method == "AES-128" && format == "identity" -> {
+                        method == "NONE" -> {
+                            key = null
+                            onlyLicensed = false
+                        }
+                        method == "AES-128" && format.equals("identity", ignoreCase = true) -> {
                             val uri = a["URI"]?.let { resolve(base, it) }?.let(budget::address)
-                            if (uri == null) {
-                                refusal = StreamRefusal.UNSUPPORTED
-                            } else {
-                                key = StreamKey(uri, a["IV"]?.let(::hex))
-                            }
+                            val iv = a["IV"]?.let(::hex)
+                            // With another IV than the one meant, the start of every piece would come out damaged.
+                            if (uri == null || iv == null && a["IV"] != null) refusal = StreamRefusal.UNSUPPORTED else key = StreamKey(uri, iv)
                         }
                         // SAMPLE-AES, or a key format (FairPlay, Widevine) that needs a licence server.
-                        else -> refusal = StreamRefusal.PROTECTED
+                        else -> onlyLicensed = true
                     }
                 }
                 line.startsWith("#EXT-X-MAP:") -> {
                     val a = attributes(line.substringAfter(':'))
                     val uri = a["URI"]?.let { resolve(base, it) }?.let(budget::address) ?: continue
                     val r = a["BYTERANGE"]?.let(::byteRange)
+                    // Left out, all of the file would be taken for it.
+                    if (a["BYTERANGE"] != null && (r == null || r.second == 0L)) refusal = StreamRefusal.UNSUPPORTED
+                    if (key == null && onlyLicensed) refusal = StreamRefusal.PROTECTED
                     // A map's range without an offset starts at the first byte (RFC 8216, 4.3.2.5); it never carries on.
                     val map = StreamPart(uri, 0.0, offset = r?.let { it.first ?: 0L }, length = r?.second, key = key, sequence = sequence)
-                    // A second, different init part (a change of format mid-stream) can't go into one file.
-                    if (init != null && (init.url != map.url || init.offset != map.offset)) refusal = StreamRefusal.UNSUPPORTED
-                    if (init == null) init = map
+                    // Said again (after a break, or with a new key), it is still the same one.
+                    init = inits.firstOrNull { it != null && it.url == map.url && it.offset == map.offset } ?: map
+                    hasInits = true
                 }
                 !line.startsWith("#") -> {
-                    val uri = resolve(base, line)?.let(budget::address) ?: continue
+                    inKeys = false
+                    if (key == null && onlyLicensed) refusal = StreamRefusal.PROTECTED
+                    // One without an address that can be asked is missing, like one said to be.
+                    val uri = resolve(base, line)?.let(budget::address)
+                    if (uri == null) gap = true
                     var offset: Long? = null
                     var length: Long? = null
                     val r = range
-                    if (r != null) {
+                    if (r != null && uri != null) {
                         val start = r.first ?: rangeEnds[uri] ?: 0L
                         offset = start
                         length = r.second
@@ -184,7 +204,8 @@ object HlsParser {
                         rangeEnds[uri] = start + r.second
                     }
                     range = null
-                    if (gap) {
+                    // Nothing can be asked for with a range of no bytes: servers send all of the file, or refuse.
+                    if (gap || uri == null || length == 0L) {
                         // A break marked on it holds for the part after it.
                         gap = false
                         gaps++
@@ -193,6 +214,7 @@ object HlsParser {
                         continue
                     }
                     parts += StreamPart(uri, duration, offset, length, key, sequence + parts.size + gaps, discontinuity, skippedSec = gapSec)
+                    inits += init
                     duration = 0.0
                     discontinuity = false
                 }
@@ -202,12 +224,34 @@ object HlsParser {
         if (parts.isEmpty() && refusal == null) refusal = StreamRefusal.UNSUPPORTED
         if (vod) ended = true
         if (!ended && refusal == null) refusal = StreamRefusal.LIVE
-        return HlsPlaylist.Media(init, parts, ended, containerOf(init, parts), refusal)
+        val container = if (hasInits) StreamContainer.FRAGMENTED_MP4 else containerOf(parts)
+        val first = inits.firstOrNull() ?: init.takeIf { parts.isEmpty() }
+        return if (inits.all { it == first }) {
+            HlsPlaylist.Media(first, parts, ended, container, refusal)
+        } else {
+            HlsPlaylist.Media(null, withTheirInits(parts, inits), ended, container, refusal)
+        }
+    }
+
+    /**
+     * A stream whose format changes on the way (an advert put in a show) has an initialization part for
+     * each of its forms ([inits], by piece). Each run then starts with its own, and is a run of its own
+     * where the form changes: the remuxer puts them end to end, as it does the periods of a DASH stream.
+     */
+    private fun withTheirInits(parts: List<StreamPart>, inits: List<StreamPart?>): List<StreamPart> = buildList {
+        parts.forEachIndexed { i, part ->
+            val init = inits[i]
+            if (i > 0 && !part.discontinuity && init == inits[i - 1]) {
+                add(part)
+            } else {
+                if (init != null) add(init.copy(discontinuity = i > 0, skippedSec = part.skippedSec))
+                add(part.copy(discontinuity = i > 0 && init == null))
+            }
+        }
     }
 
     /** A fragmented MP4 has an initialization part or `.m4s`/`.mp4` pieces; anything else is a transport stream. */
-    private fun containerOf(init: StreamPart?, parts: List<StreamPart>): StreamContainer {
-        if (init != null) return StreamContainer.FRAGMENTED_MP4
+    private fun containerOf(parts: List<StreamPart>): StreamContainer {
         val ext = parts.firstOrNull()?.url?.toHttpUrlOrNull()?.pathSegments?.lastOrNull()?.substringAfterLast('.', "")?.lowercase()
         return if (ext in setOf("m4s", "mp4", "m4v", "m4a", "cmfv", "cmfa")) StreamContainer.FRAGMENTED_MP4 else StreamContainer.TRANSPORT_STREAM
     }
@@ -239,12 +283,13 @@ object HlsParser {
             if (eq < 0) break
             val name = text.substring(i, eq).trim().uppercase()
             i = eq + 1
+            while (i < text.length && text[i] == ' ') i++
             val value: String
             if (i < text.length && text[i] == '"') {
                 val close = text.indexOf('"', i + 1).let { if (it < 0) text.length else it }
                 value = text.substring(i + 1, close)
-                i = close + 1
-                if (i < text.length && text[i] == ',') i++
+                // Up to the comma, whatever stands before it.
+                i = text.indexOf(',', close + 1).let { if (it < 0) text.length else it + 1 }
             } else {
                 val comma = text.indexOf(',', i).let { if (it < 0) text.length else it }
                 value = text.substring(i, comma).trim()

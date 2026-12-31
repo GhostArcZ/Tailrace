@@ -48,6 +48,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -143,6 +144,9 @@ class StreamTask(
     private val live = AtomicInteger(0)
     private val retrying = AtomicInteger(0)
     private val retrySignal = RetrySignal()
+
+    /** Not in use now: one for each part under way is enough, however many parts there are. */
+    private val buffers = ConcurrentLinkedQueue<ByteBuffer>()
     private val requests = StreamRequests(client, limiter) { download.session() }
     private val subtitles = SubtitleFetch(requests, loader, retry, retrySignal) { d, stored ->
         readWithRetries(SubtitleFetch.MAX_RETRIES) { loader.currentSubtitle(d.url, stored, d.subtitleLanguage, d.session()) }
@@ -518,9 +522,11 @@ class StreamTask(
             delay(HELP_CHECK_MS)
             if (limiter?.limited == true || partsTimed.get() == 0) continue
             val usual = partNanos.get() / partsTimed.get()
-            val late = System.nanoTime() - maxOf(HELP_AFTER_NANOS, usual * HELP_AFTER_TIMES)
-            underWay.entries.filter { (at, fetch) -> !fetch.helped && fetch.since < late && sweeps[at.first]?.isLocked != true }
-                .sortedBy { it.value.since }
+            val now = System.nanoTime()
+            val late = maxOf(HELP_AFTER_NANOS, usual * HELP_AFTER_TIMES)
+            // By how long ago they began: the clock itself can stand anywhere, also just before its end.
+            underWay.entries.filter { (at, fetch) -> !fetch.helped && now - fetch.since > late && sweeps[at.first]?.isLocked != true }
+                .sortedByDescending { now - it.value.since }
                 .take((parallel - live.get()).coerceAtLeast(0))
                 .forEach { (at, fetch) ->
                     fetch.helped = true
@@ -788,6 +794,8 @@ class StreamTask(
             val offset = part.offset
             val length = part.length
             if (part.url != asked.url || offset == null || length == null || track to j in have) continue
+            // The same file once more, for a later period: it is asked for again.
+            if (offset < position) continue
             val tmp = File(dir, "t$track-$j.sweep")
             var counted = 0L
             var kept = false
@@ -856,7 +864,7 @@ class StreamTask(
 
     private suspend fun write(source: BurstReader, target: File, cipher: Cipher?, limit: Long?, onBytes: (Long) -> Unit): Long {
         val context = currentCoroutineContext()
-        val buffer = ByteBuffer.allocate(BUFFER_BYTES)
+        val buffer = buffers.poll() ?: ByteBuffer.allocate(BUFFER_BYTES)
         // Room for a block that was held back as well.
         val plain = cipher?.let { ByteArray(BUFFER_BYTES + 2 * it.blockSize) }
         var received = 0L
@@ -888,6 +896,8 @@ class StreamTask(
                 }
             } catch (e: IOException) {
                 throw diskErrorOf(e) ?: e
+            } finally {
+                buffers.offer(buffer)
             }
         }
         return target.length()
@@ -921,10 +931,8 @@ class StreamTask(
             try {
                 RandomAccessFile(tmp, "rw").use { out ->
                     out.setLength(0)
-                    // The remux can't be stopped part-way: a pause is seen just before and just after it.
-                    currentCoroutineContext().ensureActive()
-                    remuxer.mux(joins.map { it.files }, out.fd)
-                    currentCoroutineContext().ensureActive()
+                    val context = currentCoroutineContext()
+                    remuxer.mux(joins.map { it.files }, out.fd) { context.ensureActive() }
                     out.fd.sync()
                 }
             } catch (e: CancellationException) {
@@ -975,8 +983,8 @@ class StreamTask(
     /** The MP4 written straight into [part]: when app storage has no room for it beside the joined tracks. */
     private suspend fun muxStraight(layout: StreamLayout, joins: List<JoinedTrack>, part: PartHandle): Pair<String, String>? {
         try {
-            currentCoroutineContext().ensureActive()
-            remuxer.mux(joins.map { it.files }, part.fd)
+            val context = currentCoroutineContext()
+            remuxer.mux(joins.map { it.files }, part.fd) { context.ensureActive() }
             part.channel.force(false)
             return null
         } catch (e: CancellationException) {

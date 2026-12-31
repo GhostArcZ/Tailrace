@@ -278,12 +278,14 @@ class DownloadTask(
     /** One connection: range after range, until all of the file is here. */
     private suspend fun fetchParts(channel: FileChannel) {
         var speed = 0L
+        // One for all this connection fetches. Direct: what is read goes to the file without another copy.
+        val buffer = ByteBuffer.allocateDirect(BUFFER_BYTES)
         while (true) {
             // Under a speed cap the connections share it, and one more request makes none faster.
             val split = download.resumable && download.totalBytes != null && gate.hasRoom && limiter?.limited != true
             val part = parts.next(split, speed)
             if (part != null) {
-                speed = runPart(part, channel)
+                speed = runPart(part, channel, buffer)
                 parts.finish(part)
                 finishedParts.update { it + 1 }
             } else {
@@ -296,7 +298,7 @@ class DownloadTask(
     }
 
     /** Fetches [part] to its end, however many tries that takes. Returns the speed the last one reached. */
-    private suspend fun runPart(part: FilePart, channel: FileChannel): Long {
+    private suspend fun runPart(part: FilePart, channel: FileChannel, buffer: ByteBuffer): Long {
         live.incrementAndGet()
         try {
             var retries = 0
@@ -306,12 +308,12 @@ class DownloadTask(
                 val since = retrySignal.mark()
                 // A slot first: a server that allows fewer connections than the download has
                 // segments is served by the segments taking turns.
-                gate.enter()
+                val entered = gate.enter()
                 var accepted = false
                 val failure = try {
-                    return transfer(part, channel) {
+                    return transfer(part, channel, buffer) {
                         accepted = true
-                        gate.accepted()
+                        gate.accepted(entered)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -321,7 +323,7 @@ class DownloadTask(
                     currentCoroutineContext().ensureActive()
                     TransferException(DownloadError.CONNECTION_LOST, retryable = true, message = describe(e), cause = e)
                 } finally {
-                    gate.leave(accepted)
+                    gate.leave(accepted, entered)
                 }
                 // Another connection took over the rest and ended this one, which had stalled.
                 if (parts.isWhole(part)) return 0
@@ -385,7 +387,7 @@ class DownloadTask(
      * One request for what is missing of [part]. [onAccepted] runs when the server has taken it (a
      * good status), before the body is read. Returns the speed it reached, in bytes a second.
      */
-    private suspend fun transfer(part: FilePart, channel: FileChannel, onAccepted: () -> Unit): Long {
+    private suspend fun transfer(part: FilePart, channel: FileChannel, buffer: ByteBuffer, onAccepted: () -> Unit): Long {
         val range = parts.begin(part, download.resumable)
         val from = range.first
         val request = Request.Builder().url(download.url).header(HttpProber.ACCEPT_ENCODING, HttpProber.IDENTITY)
@@ -413,7 +415,7 @@ class DownloadTask(
                 )
                 parts.receiving(part, wholeFile = response.code == OK)
                 onAccepted()
-                copy(response.body.source(), channel, part, from)
+                copy(response.body.source(), channel, part, from, buffer)
             }
         } finally {
             speed = parts.ended(part)
@@ -468,13 +470,12 @@ class DownloadTask(
         }
     }
 
-    private suspend fun copy(source: BufferedSource, channel: FileChannel, part: FilePart, from: Long) {
-        // Direct: what is read goes to the file without another copy.
-        val buffer = ByteBuffer.allocateDirect(BUFFER_BYTES)
+    private suspend fun copy(source: BufferedSource, channel: FileChannel, part: FilePart, from: Long, buffer: ByteBuffer) {
         val reader = BurstReader(source)
         var position = from
         val context = currentCoroutineContext()
-        while (!parts.isClaimed(part)) {
+        var claimed = parts.isClaimed(part)
+        while (!claimed) {
             context.ensureActive()
             // Under a cap, small reads keep the speed even instead of bursty.
             buffer.clear()
@@ -498,8 +499,8 @@ class DownloadTask(
                     cause = e,
                 )
             }
-            parts.wrote(part, count)
-            if (firstBytes.compareAndSet(false, true)) onFirstBytes()
+            claimed = parts.wrote(part, count)
+            if (!firstBytes.get() && firstBytes.compareAndSet(false, true)) onFirstBytes()
             noteReceiving(part)
         }
         if (part.endInclusive >= 0 && !parts.isClaimed(part)) throw IOException("connection closed at $position of ${part.endInclusive + 1}")

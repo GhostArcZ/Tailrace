@@ -103,20 +103,30 @@ class ManifestFetcher(private val client: OkHttpClient) {
         }
     }
 
-    /** The whole text, or null when it is longer than [max] bytes. */
+    /** The whole text, or null when it is longer than [max] bytes. Of something else than a manifest, only its start. */
     private fun readCapped(stream: InputStream, max: Int): String? {
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
+        var looked = false
         while (true) {
             val n = stream.read(buffer)
             if (n < 0) break
             out.write(buffer, 0, n)
             if (out.size() > max) return null
+            if (!looked && out.size() >= SURE_BYTES) {
+                looked = true
+                val start = out.toString(Charsets.UTF_8.name())
+                // A video, say: there is no use in the megabytes that follow.
+                if (!HlsParser.looksLikePlaylist(start) && !start.trimStart('\uFEFF', ' ', '\t', '\r', '\n').let { it.isEmpty() || it.startsWith("<") }) return start
+            }
         }
         return out.toString(Charsets.UTF_8.name())
     }
 
     companion object {
         const val MAX_BYTES = 16 * 1024 * 1024
+
+        /** So much of a file tells whether it can be a manifest. */
+        private const val SURE_BYTES = 1024
     }
 }

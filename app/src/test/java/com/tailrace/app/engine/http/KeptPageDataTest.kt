@@ -61,6 +61,18 @@ class KeptPageDataTest {
     }
 
     @Test
+    fun whatPrivatePagesGaveGoesWithThemUnlessItIsBeingDownloaded() {
+        val kept = KeptPageData(temp.newFolder())
+        val open = kept.playlist("#EXTM3U\n1", "a", dash = false, private = false)
+        val seen = kept.playlist("#EXTM3U\n2", "a", dash = false, private = true)
+        val running = kept.playlist("#EXTM3U\n3", "a", dash = false, private = true)
+        kept.forgetPrivate(inUse = listOf(running, "https://example.com/a.mp4"))
+        assertEquals(200, kept.get(open).use { it.code })
+        assertEquals(410, kept.get(seen).use { it.code })
+        assertEquals(200, kept.get(running).use { it.code })
+    }
+
+    @Test
     fun whatIsDownloadedOutlivesTheAppAndNothingElseDoes() {
         val dir = temp.newFolder()
         val kept = KeptPageData(dir)

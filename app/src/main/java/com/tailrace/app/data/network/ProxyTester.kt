@@ -6,6 +6,7 @@ import com.tailrace.app.domain.model.ProxySettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -21,6 +22,9 @@ class ProxyTester @Inject constructor(
     suspend fun check(settings: ProxySettings): ProxyCheck = withContext(Dispatchers.IO) {
         if (!settings.active) return@withContext ProxyCheck.Failed("Off")
         val probe = client.newBuilder()
+            // Connections of its own: one the app has open to the same proxy, signed in as before, would say
+            // nothing of what was typed, nor is one made for the test to be used by anything else.
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .sendingThrough { settings }
             .proxyAuthenticator(ProxyRouting.proxyAuthenticator { settings })
             .connectTimeout(TIMEOUT_S, TimeUnit.SECONDS)

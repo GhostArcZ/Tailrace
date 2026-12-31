@@ -87,4 +87,20 @@ class TorrentProxyPolicyTest {
             assertFalse(p.peerSources.lsd)
         }
     }
+
+    @Test
+    fun withoutTheVpnThatIsRequiredNothingIsConnected() {
+        for (proxy in listOf(ProxySettings(), socks, http.copy(forTorrentPeers = true))) {
+            val p = torrentProxyPolicy(proxy, emptyList(), sealed = true)
+            assertFalse(p.enableOutgoingTcp || p.enableIncomingTcp || p.enableUtp)
+            assertFalse(p.enableDht || p.enableLsd || p.enableUpnp || p.enableNatPmp)
+        }
+    }
+
+    @Test
+    fun peersThroughAProxyCantComeInAroundIt() {
+        assertFalse(torrentProxyPolicy(socks.copy(forTorrentPeers = true), emptyList(), sealed = false).enableIncomingTcp)
+        assertTrue(torrentProxyPolicy(socks, emptyList(), sealed = false).enableIncomingTcp)
+        assertTrue(torrentProxyPolicy(ProxySettings(), emptyList(), sealed = false).enableOutgoingTcp)
+    }
 }

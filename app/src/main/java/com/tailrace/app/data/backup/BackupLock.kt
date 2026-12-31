@@ -30,6 +30,8 @@ class BackupKey(val salt: ByteArray, val iterations: Int, val secret: ByteArray)
     fun encoded(): String = listOf(iterations.toString(), base64(salt), base64(secret)).joinToString(":")
 
     companion object {
+        private const val KEY_BYTES = 32
+
         /** What OWASP asks of PBKDF2 with SHA-256; a second or a few on a phone, and each guess costs as much. */
         private const val ITERATIONS = 600_000
 
@@ -54,7 +56,7 @@ class BackupKey(val salt: ByteArray, val iterations: Int, val secret: ByteArray)
         fun decode(text: String): BackupKey? = runCatching {
             val (iterations, salt, secret) = text.split(':')
             BackupKey(fromBase64(salt), iterations.toInt(), fromBase64(secret))
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it.iterations in 1..MAX_ITERATIONS && it.salt.isNotEmpty() && it.secret.size == KEY_BYTES }
     }
 }
 
@@ -72,6 +74,9 @@ internal object BackupLock {
     private const val HEAD_BYTES = 200
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** The object [LockedFile.lock] is; no text in a backup without a password can look like it, as its quotes are escaped. */
+    private val LOCK = Regex("\"lock\"\\s*:\\s*\\{")
+
     fun lock(backup: ByteArray, key: BackupKey): ByteArray {
         // The key may lock many backups (automatic ones): the IV is new each time.
         val iv = ByteArray(IV_BYTES).also(SecureRandom()::nextBytes)
@@ -81,15 +86,17 @@ internal object BackupLock {
     }
 
     /** Whether [raw] is a backup [lock] made: it says so at its start. */
-    fun isLocked(raw: ByteArray): Boolean = "\"lock\"" in raw.decodeToString(0, minOf(raw.size, HEAD_BYTES))
+    fun isLocked(raw: ByteArray): Boolean = LOCK.containsMatchIn(raw.decodeToString(0, minOf(raw.size, HEAD_BYTES)))
 
     /** The backup inside [raw]. Throws [WrongPasswordException], or an [IOException] when it is no locked backup of ours. */
     fun unlock(raw: ByteArray, password: String): ByteArray {
         try {
             val file = json.decodeFromString(LockedFile.serializer(), raw.decodeToString())
             if (file.app != BackupFile.APP || file.lock.version != VERSION) throw IOException("Not a Tailrace backup")
+            val iv = fromBase64(file.lock.iv)
+            if (iv.size != IV_BYTES) throw IOException("Not a Tailrace backup")
             val key = BackupKey.of(password, fromBase64(file.lock.salt), file.lock.iterations)
-            return cipher(Cipher.DECRYPT_MODE, key, fromBase64(file.lock.iv)).doFinal(fromBase64(file.data))
+            return cipher(Cipher.DECRYPT_MODE, key, iv).doFinal(fromBase64(file.data))
         } catch (e: BadPaddingException) {
             throw WrongPasswordException()
         } catch (e: SerializationException) {

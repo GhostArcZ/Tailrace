@@ -96,8 +96,8 @@ object Subtitles {
 
     /** By how many seconds a piece's own times are behind the stream's clock. */
     private fun mapOffset(line: String): Double? {
-        val ticks = Regex("""MPEGTS:(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: return null
-        val local = Regex("""LOCAL:([\d:.]+)""").find(line)?.groupValues?.get(1)?.let(::millis) ?: return null
+        val ticks = MAP_TICKS.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: return null
+        val local = MAP_LOCAL.find(line)?.groupValues?.get(1)?.let(::millis) ?: return null
         return ticks / TICKS_PER_SECOND - local / 1000.0
     }
 
@@ -130,6 +130,8 @@ object Subtitles {
     private fun time(ms: Long): String =
         "%02d:%02d:%02d.%03d".format(java.util.Locale.ROOT, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
 
+    private val MAP_TICKS = Regex("""MPEGTS:(\d+)""")
+    private val MAP_LOCAL = Regex("""LOCAL:([\d:.]+)""")
     private val BLANK_LINES = Regex("\n[ \t]*\n")
     private val TIMING = Regex("""^\s*([\d:.,]+)\s*-->\s*([\d:.,]+)(.*)$""")
     private const val TICKS_PER_SECOND = 90_000.0

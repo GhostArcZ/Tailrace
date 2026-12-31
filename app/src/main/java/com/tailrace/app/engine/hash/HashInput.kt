@@ -30,7 +30,10 @@ object HashInput {
         val first = words.firstOrNull().orEmpty()
         val restIsHex = words.drop(1).all { hex.matches(it) }
         if (words.size > 1 && !restIsHex && first.length in knownLengths && hex.matches(first)) return first
-        return words.joinToString("")
+        val joined = words.joinToString("")
+        // "<hash>  2024": a file name can be all hex too. Groups are shorter than a hash of this length, and make one together.
+        if (words.size == 2 && restIsHex && first.length in knownLengths && first.length > HashAlgorithm.CRC32.hexLength && joined.length !in knownLengths) return first
+        return joined
     }
 
     /**

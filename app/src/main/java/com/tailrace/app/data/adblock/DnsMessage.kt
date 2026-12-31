@@ -13,6 +13,9 @@ object DnsMessage {
     private const val NXDOMAIN = 3
     private const val MAX_LABEL = 63
 
+    /** A whole name as text; with the lengths before its labels and the zero after them it is 255 bytes. */
+    private const val MAX_NAME = 253
+
     /** What a server answered: its result code, the addresses, and the least time to keep them (seconds). */
     data class Answer(val rcode: Int, val addresses: List<ByteArray>, val ttlSeconds: Long?) {
         /**
@@ -25,6 +28,7 @@ object DnsMessage {
 
     /** A question for [host]'s addresses of [type], id 0 as RFC 8484 asks (it caches better). */
     fun query(host: String, type: Int = TYPE_A): ByteArray {
+        require(host.trimEnd('.').length <= MAX_NAME && host.all { it.code in 0x21..0x7E }) { "Not a host name: $host" }
         val out = ByteArrayOutputStream()
         // id 0, recursion desired, one question.
         out.write(byteArrayOf(0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0))
@@ -45,6 +49,7 @@ object DnsMessage {
     /** Reads an answer. Throws [IllegalArgumentException] when it isn't a well-formed one. */
     fun parse(message: ByteArray): Answer {
         require(message.size >= 12) { "Too short for a DNS message" }
+        require(message[2].toInt() and 0x80 != 0) { "A question, not an answer" }
         fun u16(at: Int): Int {
             require(at + 1 < message.size) { "Cut short" }
             return ((message[at].toInt() and 0xFF) shl 8) or (message[at + 1].toInt() and 0xFF)
@@ -59,7 +64,11 @@ object DnsMessage {
                 val len = message[i].toInt() and 0xFF
                 when {
                     len == 0 -> return i + 1
-                    len and 0xC0 == 0xC0 -> return i + 2
+                    len and 0xC0 == 0xC0 -> {
+                        require(i + 1 < message.size) { "Cut short" }
+                        return i + 2
+                    }
+                    len > MAX_LABEL -> throw IllegalArgumentException("Not a label")
                     else -> i += 1 + len
                 }
             }
@@ -68,7 +77,10 @@ object DnsMessage {
         val questions = u16(4)
         val answers = u16(6)
         var i = 12
-        repeat(questions) { i = skipName(i) + 4 }
+        repeat(questions) {
+            i = skipName(i) + 4
+            require(i <= message.size) { "Cut short" }
+        }
         val addresses = ArrayList<ByteArray>()
         var ttl: Long? = null
         repeat(answers) {

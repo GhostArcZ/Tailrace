@@ -4,6 +4,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import com.tailrace.app.engine.TimeSource
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -140,6 +142,15 @@ class AutoBackupTest {
         weeks(1)
         assertFalse(auto.state.first().failing)
         assertEquals(before.drop(1), files.saved.keys.toList().dropLast(1))
+    }
+
+    @Test
+    fun aPasswordTakenAwayWhileItsKeyIsMadeStaysAway() = runBlocking {
+        // Up to where the key is being made, which takes a good part of a second.
+        val setting = launch(start = CoroutineStart.UNDISPATCHED) { auto.setPassword("correct horse") }
+        auto.setPassword(null)
+        setting.join()
+        assertFalse(auto.state.first().locked)
     }
 
     @Test

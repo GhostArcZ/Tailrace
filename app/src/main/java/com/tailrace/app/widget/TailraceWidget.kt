@@ -1,5 +1,7 @@
 package com.tailrace.app.widget
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -92,12 +94,13 @@ class TailraceWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val loadedAt = refreshes.value
         val first = load(context)
         provideContent {
             // Glance keeps this running for a while after each update, and doesn't start over for the
             // next one: what is shown has to be read again in here, or it would stay at [first].
             val asked by refreshes.collectAsState()
-            val content by produceState(first, asked) { value = load(context) }
+            val content by produceState(first, asked) { if (asked != loadedAt) value = load(context) }
             GlanceTheme { WidgetBody(context, content) }
         }
     }
@@ -118,7 +121,7 @@ class TailraceWidget : GlanceAppWidget() {
 
     private suspend fun load(context: Context): WidgetContent {
         val entry = context.widgetEntry()
-        val list = entry.store().observeAll().first()
+        val list = entry.store().all()
         val live = entry.engine().live.value
         val speedFormat = entry.settings().settings.first().speedFormat
         val locale = context.resources.configuration.locales.get(0) ?: Locale.getDefault()
@@ -151,6 +154,15 @@ class TailraceWidget : GlanceAppWidget() {
 
         /** What "Resume all" would start (see [DownloadEngine.resumeAll]). */
         fun pausedIn(list: List<DownloadEntity>): Int = list.count { it.status == DownloadStatus.PAUSED && !it.hasOnlySharingLeft }
+
+        /** Whether one is on a home screen; null until asked. Kept in step by [TailraceWidgetReceiver]. */
+        @Volatile
+        internal var placed: Boolean? = null
+
+        /** Asks the system once: each question goes to another process, and the answer rarely changes. */
+        fun isPlaced(context: Context): Boolean = placed ?: runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, TailraceWidgetReceiver::class.java)).isNotEmpty()
+        }.getOrDefault(true).also { placed = it }
 
         /** Redraws every placed widget. A failure (no widget host, a launcher that went away) is not the caller's problem. */
         suspend fun refresh(context: Context) {
@@ -312,5 +324,16 @@ class ResumeAllAction : ActionCallback {
 
 class TailraceWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TailraceWidget()
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        TailraceWidget.placed = true
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+    }
+
+    /** The last one was taken off. */
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        TailraceWidget.placed = false
+    }
 }
 

@@ -59,8 +59,11 @@ class ConnectionGate(
     /** Those still starting that aren't overdue. */
     private fun startingNow(now: Long): List<Long> = startingSince.filter { (now - it) / NANOS_PER_MS < startGateMs }
 
-    /** Suspends until a slot is free and few enough other connections are starting; then holds the slot. */
-    suspend fun enter() {
+    /**
+     * Suspends until a slot is free and few enough other connections are starting; then holds the slot.
+     * Returns when it was let in, for [accepted] and [leave] to know which one they are told of.
+     */
+    suspend fun enter(): Long {
         while (true) {
             val seen = version.value
             val waitMs = synchronized(this) {
@@ -74,7 +77,7 @@ class ConnectionGate(
                     running < limit && starting.size < maxOf(1, accepted) -> {
                         running++
                         startingSince.addLast(now)
-                        return
+                        return now
                     }
                     running < limit -> startGateMs - (now - starting.first()) / NANOS_PER_MS
                     // Nothing says here that another download is done: looked at now and then.
@@ -90,17 +93,22 @@ class ConnectionGate(
     }
 
     /** The server accepted the connection that [enter] let in: the next one may start. */
-    fun accepted() {
+    fun accepted(entered: Long? = null) {
         synchronized(this) {
             accepted++
             host.opened()
-            startingSince.removeFirstOrNull()
+            started(entered)
         }
         changed()
     }
 
+    /** The one let in at [entered] (the oldest when that isn't said) no longer counts as starting. */
+    private fun started(entered: Long?) {
+        if (entered == null || !startingSince.remove(entered)) startingSince.removeFirstOrNull()
+    }
+
     /** The connection is over (finished, failed or cancelled), whether or not it was [accepted]. */
-    fun leave(wasAccepted: Boolean) {
+    fun leave(wasAccepted: Boolean, entered: Long? = null) {
         synchronized(this) {
             running--
             if (wasAccepted) {
@@ -108,7 +116,7 @@ class ConnectionGate(
                 host.closed()
                 freedAt = clock()
             } else {
-                startingSince.removeFirstOrNull()
+                started(entered)
             }
         }
         changed()

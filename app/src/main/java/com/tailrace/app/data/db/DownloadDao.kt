@@ -22,7 +22,7 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE id = :id")
     suspend fun get(id: Long): DownloadEntity?
 
-    @Query("SELECT * FROM downloads WHERE deletedAt IS NULL")
+    @Query("SELECT * FROM downloads WHERE deletedAt IS NULL ORDER BY queueOrder, id")
     suspend fun all(): List<DownloadEntity>
 
     @Query("SELECT id FROM downloads")

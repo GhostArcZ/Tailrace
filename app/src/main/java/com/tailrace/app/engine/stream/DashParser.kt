@@ -46,11 +46,13 @@ data class DashManifest(
     val subtitles: List<SubtitleTrack> = emptyList(),
     /** Full per-segment subtitle definitions keyed by [DashSubtitleTrack.id] for segmented/multi-period tracks. */
     val subtitleTracks: List<DashSubtitleTrack> = emptyList(),
+    /** The files of qualities left out for being protected, while others can be saved. */
+    val leftOut: Set<String> = emptySet(),
 )
 
 /** Reads MPEG-DASH manifests (ISO/IEC 23009-1), the on-demand and live-profile forms, of one period or several. */
 object DashParser {
-    fun looksLikeManifest(text: String): Boolean = text.trimStart('\uFEFF', ' ', '\t', '\r', '\n').let { it.startsWith("<") && "<MPD" in it.take(4000) }
+    fun looksLikeManifest(text: String): Boolean = text.trimStart('\uFEFF', ' ', '\t', '\r', '\n').let { it.startsWith("<") && ROOT.containsMatchIn(it.take(4000)) }
 
     /** Null when [text] isn't a manifest. */
     fun parse(text: String, baseUrl: String): DashManifest? {
@@ -69,7 +71,7 @@ object DashParser {
         } catch (e: Exception) {
             return null
         }
-        if (root.tagName != "MPD") return null
+        if (!root.isNamed("MPD")) return null
         if (root.getAttribute("type").equals("dynamic", ignoreCase = true)) return DashManifest(0.0, emptyList(), StreamRefusal.LIVE)
         val periods = root.children("Period")
         if (periods.isEmpty()) return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
@@ -88,7 +90,7 @@ object DashParser {
             val start = starts[i]
             val toNext = starts.getOrNull(i + 1)?.let { next -> start?.let { next - it } }
             val toEnd = if (i == periods.lastIndex) total?.let { t -> start?.let { t - it } } else null
-            val known = ownDurations[i] ?: toNext ?: toEnd
+            val known = ownDurations[i] ?: toNext ?: toEnd ?: listedLength(periods[i])
             known?.takeIf { it > 0 } ?: return DashManifest(0.0, emptyList(), StreamRefusal.UNSUPPORTED)
         }
         val duration = durations.sum()
@@ -96,6 +98,7 @@ object DashParser {
         val mpdBase = resolve(baseUrl, root.children("BaseURL").firstOrNull()?.text())
         var refusal: StreamRefusal? = null
         val perPeriod = mutableListOf<List<DashRepresentation>>()
+        val lockedPerPeriod = mutableListOf<List<DashRepresentation>>()
         val subtitlesPerPeriod = mutableListOf<List<DashSubtitleTrack>>()
         // One budget for the whole manifest: a template on the adaptation set is expanded once per representation.
         val budget = ManifestBudget(MAX_PARTS)
@@ -103,6 +106,8 @@ object DashParser {
             periods.forEachIndexed { i, period ->
                 val base = resolve(mpdBase, period.children("BaseURL").firstOrNull()?.text())
                 val reps = mutableListOf<DashRepresentation>()
+                val locked = mutableListOf<DashRepresentation>()
+                var anyLocked = false
                 val periodSubs = mutableListOf<DashSubtitleTrack>()
                 for (set in period.children("AdaptationSet")) {
                     // Fast-forward pictures (DASH-IF trick mode): key frames only, about one a second. Saved,
@@ -110,16 +115,25 @@ object DashParser {
                     if (set.isTrickMode()) continue
                     val setBase = resolve(base, set.children("BaseURL").firstOrNull()?.text())
                     subtitleOf(set, period, setBase, durations[i], budget)?.let { periodSubs += it }
-                    if (set.hasProtection() || set.children("Representation").any { it.hasProtection() }) refusal = StreamRefusal.PROTECTED
-                    for (rep in set.children("Representation")) representation(rep, set, period, setBase, durations[i], budget)?.let { reps += it }
+                    for (rep in set.children("Representation")) {
+                        val isLocked = set.hasProtection() || rep.hasProtection()
+                        anyLocked = anyLocked || isLocked
+                        representation(rep, set, period, setBase, durations[i], budget)?.let { if (isLocked) locked += it else reps += it }
+                    }
                 }
-                perPeriod += reps
+                // A trailer or the low qualities can be free beside protected ones. Without a picture
+                // or any sound that can be read, though, what is left isn't the video.
+                if (anyLocked && reps.isEmpty() || locked.any { l -> reps.none { it.kind == l.kind } }) refusal = StreamRefusal.PROTECTED
+                perPeriod += toldApart(reps)
+                lockedPerPeriod += locked
                 subtitlesPerPeriod += periodSubs
             }
         } catch (e: ManifestTooLarge) {
             return DashManifest(duration, emptyList(), StreamRefusal.UNSUPPORTED)
         }
-        val reps = if (perPeriod.size == 1) perPeriod.single() else joinPeriods(perPeriod)
+        val free = if (perPeriod.size == 1) perPeriod.single() else joinPeriods(perPeriod)
+        val locked = lockedPerPeriod.flatten()
+        val reps = if (refusal == null) free else free + locked
         val joinedSubs = if (subtitlesPerPeriod.size == 1) subtitlesPerPeriod.single() else joinSubtitlePeriods(subtitlesPerPeriod, durations)
         val manifestLink = baseUrl.substringBefore('#')
         val subtitles = joinedSubs.map { track ->
@@ -130,8 +144,36 @@ object DashParser {
             }
         }.distinctBy { it.url }
         if (refusal == null && reps.isEmpty()) refusal = StreamRefusal.UNSUPPORTED
-        return DashManifest(duration, reps, refusal, subtitles, joinedSubs)
+        val leftOut = if (refusal == null) locked.flatMapTo(HashSet()) { r -> listOfNotNull(r.init?.url) + r.parts.map { it.url } } else emptySet()
+        return DashManifest(duration, reps, refusal, subtitles, joinedSubs, leftOut)
     }
+
+    /**
+     * A quality is found again by its id, which is meant to be its own in the whole period. Where two of a
+     * kind share one all the same, the later ones get a number: else the first would be saved for all of them.
+     */
+    private fun toldApart(reps: List<DashRepresentation>): List<DashRepresentation> {
+        val seen = HashMap<Pair<TrackKind, String>, Int>()
+        return reps.map { rep ->
+            val n = seen.merge(rep.kind to rep.id, 1, Int::plus)!!
+            if (n == 1) rep else rep.copy(id = "${rep.id}~$n")
+        }
+    }
+
+    /** How long [period] is by the segments it lists, for a manifest that says it nowhere else. */
+    private fun listedLength(period: Element): Double? = period.children("AdaptationSet").mapNotNull { set ->
+        val levels = listOfNotNull(set.children("Representation").firstOrNull(), set, period)
+        val template = levels.mapNotNull { level -> (level.children("SegmentTemplate") + level.children("SegmentList")).firstOrNull() }
+        val segments = template.child("SegmentTimeline")?.children("S") ?: return@mapNotNull null
+        var sum = 0.0
+        for (s in segments) {
+            val d = s.getAttribute("d").toLongOrNull()?.takeIf { it > 0 } ?: continue
+            // Repeated up to the end of the period: that is what isn't known.
+            val r = (s.getAttribute("r").toIntOrNull() ?: 0).takeIf { it >= 0 } ?: return@mapNotNull null
+            sum += d * (r + 1.0)
+        }
+        (sum / timescale(template)).takeIf { it > 0 && it <= MAX_SECONDS }
+    }.maxOrNull()
 
     /** A text adaptation set of WebVTT subtitles (single file, SegmentTemplate, or SegmentList). */
     private fun subtitleOf(set: Element, period: Element, setBase: String?, periodSec: Double, budget: ManifestBudget): DashSubtitleTrack? {
@@ -312,7 +354,7 @@ object DashParser {
         var lastMayBeMissing = false
         val entries = timeline(templates, periodSec, budget) ?: run {
             val timescale = timescale(templates)
-            val d = templates.attr("duration").toDoubleOrNull()?.takeIf { it > 0 }
+            val d = templates.attr("duration").toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }
             // Neither a timeline nor a duration: one segment is the whole period.
             val length = if (d == null) 1.0 else periodSec * timescale / d
             val count = wholeCount(length)
@@ -334,7 +376,7 @@ object DashParser {
      */
     private fun wholeCount(length: Double): Long = ceil(length - ROUNDING).toLong().coerceAtLeast(1)
 
-    private fun timescale(levels: List<Element>): Double = levels.attr("timescale").toDoubleOrNull()?.takeIf { it > 0 } ?: 1.0
+    private fun timescale(levels: List<Element>): Double = levels.attr("timescale").toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() } ?: 1.0
 
     /** Each segment of a `SegmentTimeline`: when it starts, in media time, and how long it is in seconds. Null without one. */
     private fun timeline(levels: List<Element>, periodSec: Double, budget: ManifestBudget): List<Pair<Long, Double>>? {
@@ -372,7 +414,7 @@ object DashParser {
         val urls = lists.firstNotNullOfOrNull { l -> l.children("SegmentURL").ifEmpty { null } }.orEmpty()
         budget.take(urls.size.toLong())
         val lengths = timeline(lists, periodSec, budget)?.map { it.second }
-        val each = lists.attr("duration").toDoubleOrNull()?.takeIf { it > 0 }?.let { it / timescale(lists) }
+        val each = lists.attr("duration").toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }?.let { it / timescale(lists) }
             // Not said: the period shared out evenly is what the size estimate can go by.
             ?: (periodSec / urls.size.coerceAtLeast(1))
         val from = base.toHttpUrlOrNull()
@@ -387,15 +429,20 @@ object DashParser {
         val range = e.getAttribute(rangeAttr).split('-')
         val start = range.getOrNull(0)?.toLongOrNull()
         val end = range.getOrNull(1)?.toLongOrNull()
-        return if (start != null && end != null && end >= start) StreamPart(url, seconds, offset = start, length = end - start + 1) else StreamPart(url, seconds)
+        return if (start != null && end != null && start >= 0 && end >= start && end < Long.MAX_VALUE) StreamPart(url, seconds, offset = start, length = end - start + 1) else StreamPart(url, seconds)
     }
 
-    /** `$Number%05d$`, `$Time$`, `$RepresentationID$`, `$Bandwidth$` and `$$`. */
+    /** `$Number%05d$`, `$Time$`, `$RepresentationID$`, `$Bandwidth$` and `$$`. A width is filled with zeros, in hexadecimal (`%08x`) as well. */
     fun expand(template: String, id: String, bandwidth: Long, number: Long?, time: Long?): String =
         IDENTIFIER.replace(template) { m ->
             // No number is longer than this; one padded to a billion digits is an attack.
-            val width = m.groupValues[3].toIntOrNull()?.coerceAtMost(MAX_DIGITS) ?: 0
-            fun pad(v: Long) = v.toString().padStart(width, '0')
+            val width = m.groupValues[2].let { if (it.length > 2) MAX_DIGITS else it.toIntOrNull() ?: 0 }.coerceAtMost(MAX_DIGITS)
+            fun pad(v: Long) = when (m.groupValues[3]) {
+                "x" -> v.toString(16)
+                "X" -> v.toString(16).uppercase()
+                "o" -> v.toString(8)
+                else -> v.toString()
+            }.padStart(width, '0')
             when (m.groupValues[1]) {
                 "" -> "$"
                 "RepresentationID" -> id
@@ -472,18 +519,23 @@ object DashParser {
         val out = mutableListOf<Element>()
         var n: Node? = firstChild
         while (n != null) {
-            if (n is Element && n.tagName == name) out += n
+            if (n is Element && n.isNamed(name)) out += n
             n = n.nextSibling
         }
         return out
     }
 
+    /** Its name, with or without a prefix: some manifests say `<mpd:Period>`. */
+    private fun Element.isNamed(name: String): Boolean = tagName.endsWith(name) && (tagName.length == name.length || tagName[tagName.length - name.length - 1] == ':')
+
     private fun Element.text(): String = textContent.trim()
 
     private fun Element.hasProtection(): Boolean = children("ContentProtection").isNotEmpty()
 
+    private val ROOT = Regex("""<(?:[\w.-]+:)?MPD\b""")
+
     /** `$Number%05d$` and the like, in a template of addresses. */
-    private val IDENTIFIER = Regex("""\$\$|\$(RepresentationID|Number|Bandwidth|Time)(%0(\d+)d)?\$""")
+    private val IDENTIFIER = Regex("""\$\$|\$(RepresentationID|Number|Bandwidth|Time)(?:%0*(\d*)([diuxXo]))?\$""")
 
     private val DURATION = Regex("""^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$""")
 

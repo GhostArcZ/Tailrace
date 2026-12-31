@@ -24,9 +24,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 class WidgetUpdater(
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+    /** Whether there is a widget to refresh: without one, nothing is worked out for it. */
+    private val placed: () -> Boolean = { true },
     private val refresh: suspend () -> Unit,
 ) {
-    constructor(context: Context, scope: CoroutineScope) : this(scope, refresh = { TailraceWidget.refresh(context) })
+    constructor(context: Context, scope: CoroutineScope) :
+        this(scope, placed = { TailraceWidget.isPlaced(context) }, refresh = { TailraceWidget.refresh(context) })
 
     private val mutex = Mutex()
     private val refreshMutex = Mutex()
@@ -35,9 +38,9 @@ class WidgetUpdater(
     private var pending: String? = null
     private var trailing: Job? = null
     private val refreshNeeded = AtomicBoolean(false)
-    private var refreshJob: Job? = null
 
     suspend fun onChange(list: List<DownloadEntity>, live: Map<Long, LiveStats>) {
+        if (!placed()) return
         val key = keyOf(list, live)
         var triggerRefresh = false
         mutex.withLock {
@@ -84,14 +87,10 @@ class WidgetUpdater(
 
     /** Runs launcher IPC off the caller's critical path (coalescing rapid bursts). */
     private fun scheduleRefresh() {
-        refreshNeeded.set(true)
-        if (refreshJob?.isActive == true) return
-        refreshJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            refreshMutex.withLock {
-                while (refreshNeeded.getAndSet(false)) {
-                    refresh()
-                }
-            }
+        // One is asked for and hasn't begun: it will show this change too.
+        if (refreshNeeded.getAndSet(true)) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            refreshMutex.withLock { if (refreshNeeded.getAndSet(false)) refresh() }
         }
     }
 

@@ -25,6 +25,12 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** What the summary notification says. */
+data class HostSummary(val title: String, val text: String?)
+
+/** What a running download's notification shows: its [permille] (null: not known) and a line of [text]. */
+data class DownloadProgress(val status: DownloadStatus, val name: String, val text: String, val permille: Int?)
+
 /** Builds and posts download notifications. Posting is skipped when the user hasn't allowed it. */
 @Singleton
 class DownloadNotifications @Inject constructor(
@@ -49,21 +55,22 @@ class DownloadNotifications @Inject constructor(
         )
     }
 
-    /** The background host's notification; also the group summary for per-download ones. */
-    fun hostNotification(active: Int = 0, bytesPerSecond: Long = 0, etaSeconds: Long? = null): Notification {
-        val title = if (active > 0) {
-            context.resources.getQuantityString(R.plurals.notif_downloading, active, active)
-        } else {
-            context.getString(R.string.notif_preparing)
-        }
-        val text = buildList {
-            if (bytesPerSecond > 0) add(Formatters.speed(bytesPerSecond, format = speedFormat))
-            etaSeconds?.let { add(context.getString(R.string.about_time_left, duration(it))) }
-        }.joinToString(" · ")
-        return NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+    /** Whether the user lets the app post any. */
+    fun allowed(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /** What the summary says; null while it isn't shown. A host that starts later shows the same. */
+    @Volatile
+    private var hostSummary: HostSummary? = null
+
+    /** The background host's notification, which is also the group summary for per-download ones: as it is shown now. */
+    fun hostNotification(): Notification = hostNotification(hostSummary ?: HostSummary(context.getString(R.string.notif_preparing), null))
+
+    private fun hostNotification(summary: HostSummary): Notification =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_download)
-            .setContentTitle(title)
-            .setContentText(text.ifEmpty { null })
+            .setContentTitle(summary.title)
+            .setContentText(summary.text)
             .setContentIntent(openApp(null))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -72,12 +79,11 @@ class DownloadNotifications @Inject constructor(
             .setGroupSummary(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .build()
-    }
 
-    fun showProgress(d: DownloadEntity, live: LiveStats?) {
+    /** What [showProgress] would show of [d] now. Two that are equal look the same. */
+    fun progressOf(d: DownloadEntity, live: LiveStats?): DownloadProgress {
         val total = live?.totalBytes ?: d.totalBytes
         val done = maxOf(d.downloadedBytes, live?.downloadedBytes ?: 0)
-        val waiting = d.status.isWaitingForCondition
         val text = when (d.status) {
             DownloadStatus.WAITING_FOR_NETWORK -> context.getString(if (d.wifiOnly) R.string.status_waiting_wifi else R.string.status_waiting_network)
             DownloadStatus.WAITING_FOR_CHARGER -> context.getString(R.string.status_waiting_charger)
@@ -98,28 +104,31 @@ class DownloadNotifications @Inject constructor(
                 live?.etaSeconds?.let { add(context.getString(R.string.about_time_left, duration(it))) }
             }.joinToString(" · ")
         }
+        val permille = total?.takeIf { it > 0 && !d.status.isFinishing }?.let { (done.toDouble() / it * PROGRESS_MAX).toInt().coerceIn(0, PROGRESS_MAX) }
+        return DownloadProgress(d.status, d.fileName, text, permille)
+    }
+
+    fun showProgress(d: DownloadEntity, shown: DownloadProgress) {
+        val waiting = d.status.isWaitingForCondition
         val builder = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_download)
-            .setContentTitle(d.fileName)
-            .setContentText(text)
+            .setContentTitle(shown.name)
+            .setContentText(shown.text)
             .setContentIntent(openApp(d.id))
             .setOngoing(!waiting)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setGroup(GROUP)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-        // The transfer is over while the file is checked and saved: no byte progress, no Pause.
-        val finishing = d.status == DownloadStatus.PROCESSING || d.status == DownloadStatus.VERIFYING || d.status == DownloadStatus.PUBLISHING
-        val determinate = total != null && total > 0 && !finishing
-        val progress = if (determinate) ((done * PROGRESS_MAX) / total).toInt().coerceIn(0, PROGRESS_MAX) else 0
         // An ordinary progress notification on every version. Android 16's Live
         // Updates were tried and dropped: they didn't look like this app.
-        if (determinate) {
-            builder.setProgress(PROGRESS_MAX, progress, false)
+        if (shown.permille != null) {
+            builder.setProgress(PROGRESS_MAX, shown.permille, false)
         } else if (!waiting) {
             builder.setProgress(0, 0, true)
         }
-        if (!finishing) {
+        // The transfer is over while the file is checked and saved: no byte progress, no Pause.
+        if (!d.status.isFinishing) {
             builder.addAction(0, context.getString(R.string.pause), action(NotificationActionReceiver.ACTION_PAUSE, d.id))
         }
         // Cancel throws data away, so it opens the app to ask first. Not offered once the
@@ -159,8 +168,7 @@ class DownloadNotifications @Inject constructor(
         // A torrent of several files: its main file (a folder can't be opened).
         val (path, name, mime) = (if (d.kind == com.tailrace.app.domain.model.DownloadKind.TORRENT) torrents.get().records.openable(d) else null)
             ?: Triple(d.finalPath, d.fileName, d.mimeType)
-        val openFile = path?.takeUnless { FileActions.isApk(name, mime) }?.let { FileActions.viewIntent(context, it, name, mime) }
-            ?.let { PendingIntent.getActivity(context, d.id.toInt(), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
+        val openFile = path?.takeUnless { FileActions.isApk(name, mime) }?.let { OpenFinishedActivity.pendingIntent(context, d.id, it, name, mime) }
         val notification = NotificationCompat.Builder(context, CHANNEL_FINISHED)
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle(context.getString(R.string.notif_finished))
@@ -211,12 +219,17 @@ class DownloadNotifications @Inject constructor(
         post(TAG_RESULT, d.id, notification)
     }
 
-    fun updateHost(active: Int, bytesPerSecond: Long, etaSeconds: Long?) {
-        post(null, HOST_NOTIFICATION_ID.toLong(), hostNotification(active, bytesPerSecond, etaSeconds))
+    /** The summary while something downloads. */
+    fun activeSummary(active: Int, bytesPerSecond: Long, etaSeconds: Long?): HostSummary {
+        val text = buildList {
+            if (bytesPerSecond > 0) add(Formatters.speed(bytesPerSecond, format = speedFormat))
+            etaSeconds?.let { add(context.getString(R.string.about_time_left, duration(it))) }
+        }.joinToString(" · ")
+        return HostSummary(context.resources.getQuantityString(R.plurals.notif_downloading, active, active), text.ifEmpty { null })
     }
 
-    /** Host summary when nothing is actively downloading, only seeding or waiting on conditions. */
-    fun updateHostIdle(seeding: Int, uploadBytesPerSecond: Long, waiting: Int) {
+    /** The summary when nothing is actively downloading, only seeding or waiting on conditions. */
+    fun idleSummary(seeding: Int, uploadBytesPerSecond: Long, waiting: Int): HostSummary {
         val title = when {
             seeding > 0 -> context.resources.getQuantityString(R.plurals.notif_seeding, seeding, seeding)
             waiting > 0 -> context.resources.getQuantityString(R.plurals.notif_waiting, waiting, waiting)
@@ -227,22 +240,18 @@ class DownloadNotifications @Inject constructor(
         } else {
             null
         }
-        val notification = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
-            .setSmallIcon(R.drawable.ic_download)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(openApp(null))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setGroup(GROUP)
-            .setGroupSummary(true)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .build()
-        post(null, HOST_NOTIFICATION_ID.toLong(), notification)
+        return HostSummary(title, text)
     }
 
-    fun cancelHost() = manager.cancel(HOST_NOTIFICATION_ID)
+    fun updateHost(summary: HostSummary) {
+        hostSummary = summary
+        post(null, HOST_NOTIFICATION_ID.toLong(), hostNotification(summary))
+    }
+
+    fun cancelHost() {
+        hostSummary = null
+        manager.cancel(HOST_NOTIFICATION_ID)
+    }
 
     fun cancelProgress(id: Long) = manager.cancel(TAG_PROGRESS, id.toInt())
 
@@ -275,11 +284,16 @@ class DownloadNotifications @Inject constructor(
     }
 
     private fun post(tag: String?, id: Long, notification: Notification) {
-        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!allowed) return
-        manager.notify(tag, id.toInt(), notification)
+        if (!allowed()) return
+        try {
+            manager.notify(tag, id.toInt(), notification)
+        } catch (e: SecurityException) {
+            // Taken away between the question and the call.
+        }
     }
+
+    private val DownloadStatus.isFinishing: Boolean
+        get() = this == DownloadStatus.PROCESSING || this == DownloadStatus.VERIFYING || this == DownloadStatus.PUBLISHING
 
     private fun openApp(downloadId: Long?): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)

@@ -5,6 +5,21 @@ import java.nio.ByteBuffer
 
 internal fun isAdts(buffer: ByteBuffer, size: Int): Boolean = size >= ADTS_MIN_HEADER && isAdtsHeader(buffer, 0)
 
+/**
+ * [isAdts], and sure of it: one frame of bare AAC in some ten thousand begins like a header too, and
+ * must not be cut up. In a wrapper, a header's length leads to the next one or to the very end.
+ */
+internal fun isSurelyAdts(buffer: ByteBuffer, size: Int): Boolean {
+    if (!isAdts(buffer, size)) return false
+    var end = 0
+    var frames = 0
+    forEachAdtsFrame(buffer, size, sampleRate = 1) { offset, length, _, _ ->
+        end = offset + length
+        frames++
+    }
+    return frames > 1 || frames == 1 && end == size
+}
+
 /** 12 bits of ones, then layer 00: the start of an ADTS frame. */
 private fun isAdtsHeader(buffer: ByteBuffer, offset: Int): Boolean =
     buffer.get(offset).toInt() and 0xFF == 0xFF && buffer.get(offset + 1).toInt() and 0xF6 == 0xF0

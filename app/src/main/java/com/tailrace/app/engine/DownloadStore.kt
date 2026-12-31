@@ -4,11 +4,15 @@ import com.tailrace.app.data.db.DownloadEntity
 import com.tailrace.app.data.db.LinkHistoryEntity
 import com.tailrace.app.data.db.SegmentEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /** What the engine needs from persistence. Room in the app, in-memory in tests. */
 interface DownloadStore {
     /** Downloads not pending deletion. */
     fun observeAll(): Flow<List<DownloadEntity>>
+
+    /** The same list, once: no observer is set up for it. */
+    suspend fun all(): List<DownloadEntity> = observeAll().first()
 
     suspend fun get(id: Long): DownloadEntity?
 
@@ -23,6 +27,10 @@ interface DownloadStore {
 
     /** Reads, transforms and writes one download atomically. Returns the new value. */
     suspend fun update(id: Long, transform: (DownloadEntity) -> DownloadEntity): DownloadEntity?
+
+    /** [update] for each of [ids], in their order and in one transaction. Returns the new values. */
+    suspend fun updateAll(ids: Collection<Long>, transform: (DownloadEntity) -> DownloadEntity): List<DownloadEntity> =
+        ids.mapNotNull { update(it, transform) }
 
     suspend fun delete(id: Long)
 

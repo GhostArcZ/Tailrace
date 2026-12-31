@@ -3,6 +3,7 @@ package com.tailrace.app.engine.torrent
 import android.content.Context
 import com.tailrace.app.R
 import com.tailrace.app.domain.model.TorrentLive
+import com.tailrace.app.util.NumericAddress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.DataInputStream
 import java.io.InputStream
@@ -43,10 +44,9 @@ internal class CountryTable private constructor(private val codes: List<String>,
 
     /** The two letters of the country [address] ("1.2.3.4:6881", "[2001:db8::1]:6881") is registered in, or null. */
     fun countryOf(address: String): String? {
-        val host = address.substringBeforeLast(':', "").removePrefix("[").removeSuffix("]").substringBefore('%')
+        val host = address.substringBeforeLast(':', "").removePrefix("[").removeSuffix("]")
         // Only what is an address in digits: a name would be looked up on the network.
-        if (host.isEmpty() || host.any { it !in ADDRESS_CHARS } || (':' !in host && host.count { it == '.' } != 3)) return null
-        val ip = runCatching { InetAddress.getByName(host) }.getOrNull()
+        val ip = NumericAddress.parse(host)?.let(InetAddress::getByAddress)
         // The table fills some of the ranges for home networks with the registry's own country.
         if (ip == null || isPrivate(ip)) return null
         val index = when (ip) {
@@ -67,12 +67,9 @@ internal class CountryTable private constructor(private val codes: List<String>,
     }
 
     companion object {
-        private const val ADDRESS_CHARS = "0123456789abcdefABCDEF:."
-
-        fun read(file: InputStream): CountryTable {
-            val input = DataInputStream(GZIPInputStream(file).buffered(1 shl 16))
+        fun read(file: InputStream): CountryTable = DataInputStream(GZIPInputStream(file).buffered(1 shl 16)).use { input ->
             val codes = List(input.readUnsignedByte()) { String(charArrayOf(input.readByte().toInt().toChar(), input.readByte().toInt().toChar())) }
-            return CountryTable(codes, readRanges(input), readRanges(input))
+            CountryTable(codes, readRanges(input), readRanges(input))
         }
 
         private fun readRanges(input: DataInputStream): Ranges {

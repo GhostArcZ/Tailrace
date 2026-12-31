@@ -63,13 +63,16 @@ interface TransferHost {
 
 /** Wakes the app for a "Later" download (an exact alarm when allowed, an inexact one otherwise). */
 interface StartScheduler {
-    fun schedule(id: Long, atMs: Long, kind: NetworkKind)
+    fun schedule(id: Long, atMs: Long)
 
     fun cancel(id: Long)
 }
 
 fun interface TimeSource {
     fun nowMs(): Long
+
+    /** For measuring how long something takes: unlike [nowMs], setting the phone's clock doesn't change it. */
+    fun elapsedMs(): Long = nowMs()
 }
 
 /**

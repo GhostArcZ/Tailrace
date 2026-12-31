@@ -28,15 +28,17 @@ object FileActions {
         } else {
             val file = File(location)
             // A file outside the folders the provider shares can't be handed out: null, never a crash.
-            if (!file.exists()) null else runCatching { FileProvider.getUriForFile(context, "${context.packageName}.files", file) }.getOrNull()
+            if (!file.isFile) null else runCatching { FileProvider.getUriForFile(context, "${context.packageName}.files", file) }.getOrNull()
         }
 
-    fun exists(context: Context, location: String): Boolean =
+    /** Whether the file is there: a document is opened to see that, which its app may take a while over. */
+    suspend fun exists(context: Context, location: String): Boolean = withContext(Dispatchers.IO) {
         if (location.startsWith("content://")) {
             runCatching { context.contentResolver.openFileDescriptor(location.toUri(), "r")?.use { true } ?: false }.getOrDefault(false)
         } else {
-            File(location).exists()
+            File(location).isFile
         }
+    }
 
     /** The folder the user picked that the document at [location] is in; null for a file anywhere else. */
     fun pickedFolderOf(location: String): String? =
@@ -44,10 +46,13 @@ object FileActions {
 
     /** An app: opening it would be to install it. */
     fun isApk(fileName: String, mimeType: String?): Boolean =
-        fileName.endsWith(".apk", ignoreCase = true) || mimeType == "application/vnd.android.package-archive"
+        fileName.endsWith(".apk", ignoreCase = true) || mimeType.isType("application/vnd.android.package-archive")
 
     fun isTorrent(fileName: String, mimeType: String?): Boolean =
-        fileName.endsWith(".torrent", ignoreCase = true) || mimeType == "application/x-bittorrent"
+        fileName.endsWith(".torrent", ignoreCase = true) || mimeType.isType("application/x-bittorrent")
+
+    /** As servers write them: in any case, and maybe with something after a semicolon. */
+    private fun String?.isType(type: String): Boolean = this?.substringBefore(';')?.trim().equals(type, ignoreCase = true)
 
     fun viewIntent(context: Context, location: String, fileName: String, mimeType: String?): Intent? {
         val uri = shareableUri(context, location) ?: return null
@@ -56,8 +61,11 @@ object FileActions {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    fun open(context: Context, location: String?, fileName: String, mimeType: String?): Result {
-        if (location == null || !exists(context, location)) return Result.MISSING
+    suspend fun open(context: Context, location: String?, fileName: String, mimeType: String?): Result =
+        if (location == null || !exists(context, location)) Result.MISSING else openNow(context, location, fileName, mimeType)
+
+    /** [open] without a look at whether a document is still there. */
+    fun openNow(context: Context, location: String, fileName: String, mimeType: String?): Result {
         val intent = viewIntent(context, location, fileName, mimeType) ?: return Result.MISSING
         // A torrent file opens in Tailrace's own Add torrent sheet, not in whichever app claims it.
         if (isTorrent(fileName, mimeType)) intent.setDataAndType(intent.data, "application/x-bittorrent").setPackage(context.packageName)
@@ -66,7 +74,7 @@ object FileActions {
         return launch(context, intent)
     }
 
-    fun share(context: Context, location: String?, fileName: String, mimeType: String?): Result {
+    suspend fun share(context: Context, location: String?, fileName: String, mimeType: String?): Result {
         if (location == null || !exists(context, location)) return Result.MISSING
         val uri = shareableUri(context, location) ?: return Result.MISSING
         val send = Intent(Intent.ACTION_SEND)

@@ -27,6 +27,8 @@ internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
         val remote: SocketChannel,
         clientToRemote: ByteArray,
         remoteToClient: ByteArray,
+        /** Only what [remote] sends is passed on; the client is just watched for its end. */
+        val answerOnly: Boolean,
         val onClose: () -> Unit,
     ) {
         /** Buffers in append mode: `position` is how many bytes wait to be written. */
@@ -39,8 +41,8 @@ internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
 
         /** When bytes last went through, in [System.nanoTime]. */
         var movedAt = System.nanoTime()
-        var clientKey: SelectionKey? = null
-        var remoteKey: SelectionKey? = null
+        @Volatile var clientKey: SelectionKey? = null
+        @Volatile var remoteKey: SelectionKey? = null
         val closed = AtomicBoolean(false)
     }
 
@@ -52,15 +54,19 @@ internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
     private var selector: Selector? = null
     private var currentStop: AtomicBoolean? = null
 
-    /** Takes over [client] and [remote], which are connected; [onClose] runs once, when the tunnel is gone. */
+    /**
+     * Takes over [client] and [remote], which are connected; [onClose] runs once, when the tunnel is gone.
+     * [answerOnly]: the client's one request is through, and nothing else it sends may reach [remote].
+     */
     fun bridge(
         client: SocketChannel,
         remote: SocketChannel,
         initialClientToRemote: ByteArray = ByteArray(0),
         initialRemoteToClient: ByteArray = ByteArray(0),
+        answerOnly: Boolean = false,
         onClose: () -> Unit = {},
     ) {
-        val tunnel = Tunnel(client, remote, initialClientToRemote, initialRemoteToClient, onClose)
+        val tunnel = Tunnel(client, remote, if (answerOnly) ByteArray(0) else initialClientToRemote, initialRemoteToClient, answerOnly, onClose)
         try {
             client.configureBlocking(false)
             remote.configureBlocking(false)
@@ -96,9 +102,10 @@ internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
         val halfClosed = HashSet<Tunnel>()
         try {
             while (!stop.get()) {
-                sel.select(if (halfClosed.isEmpty()) 0L else lingerMs)
+                sel.select(if (halfClosed.isEmpty()) IDLE_MS else untilAbandoned(halfClosed))
                 if (stop.get()) break
                 register(sel, halfClosed)
+                if (sel.keys().isEmpty() && letGo(sel)) break
                 val keys = sel.selectedKeys().iterator()
                 while (keys.hasNext()) {
                     val key = keys.next()
@@ -121,6 +128,28 @@ internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
                 }
             }
         }
+    }
+
+    /**
+     * Nothing is open: the thread and its selector go, unless a tunnel has come meanwhile. The next one
+     * starts new ones, also one handed over just as the relay was closed, which nobody would end them for.
+     */
+    @Synchronized
+    private fun letGo(sel: Selector): Boolean {
+        if (pending.isNotEmpty()) return false
+        if (selector === sel) {
+            selector = null
+            currentStop = null
+            thread = null
+        }
+        return true
+    }
+
+    /** How long until the first of [halfClosed] may be ended. */
+    private fun untilAbandoned(halfClosed: Set<Tunnel>): Long {
+        val now = System.nanoTime()
+        val idle = halfClosed.maxOf { now - it.movedAt } / 1_000_000L
+        return (lingerMs - idle).coerceIn(1L, lingerMs)
     }
 
     private fun endAbandoned(halfClosed: MutableSet<Tunnel>) {
@@ -153,13 +182,15 @@ internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
         t.movedAt = System.nanoTime()
         try {
             if (!t.clientEof && t.c2r.hasRemaining() && t.client.read(t.c2r) < 0) t.clientEof = true
+            if (t.answerOnly) t.c2r.clear()
             if (!t.remoteEof && t.r2c.hasRemaining() && t.remote.read(t.r2c) < 0) t.remoteEof = true
             flush(t.c2r, t.remote)
             flush(t.r2c, t.client)
             // Everything an end sent has been passed on: it is told that nothing more comes.
             if (t.clientEof && t.c2r.position() == 0 && !t.remoteOutShut) {
                 t.remoteOutShut = true
-                t.remote.shutdownOutput()
+                // Its request is long through: some servers take this for the page having gone.
+                if (!t.answerOnly) t.remote.shutdownOutput()
             }
             if (t.remoteEof && t.r2c.position() == 0 && !t.clientOutShut) {
                 t.clientOutShut = true
@@ -229,5 +260,8 @@ internal class NioTunnelPump(private val lingerMs: Long = LINGER_MS) {
     private companion object {
         const val BUFFER = 32 * 1024
         const val LINGER_MS = 120_000L
+
+        /** How long the thread stays with nothing open: a page's next request is seldom far. */
+        const val IDLE_MS = 30_000L
     }
 }

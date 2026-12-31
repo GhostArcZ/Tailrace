@@ -51,7 +51,7 @@ internal class LocalLinks(private val session: TorrentSession) {
     private var scope: CoroutineScope? = null
     private var reprobing: Job? = null
 
-    /** Times libtorrent banned the seed (a ban of all its connections at once is one). */
+    /** Times libtorrent banned the seed (a ban of all its connections at once is one), since a link was found at fault. */
     private val bans = java.util.concurrent.atomic.AtomicInteger()
 
     /** Connections libtorrent has open to the local server now (they are not peers: the screens leave them out). */
@@ -101,7 +101,7 @@ internal class LocalLinks(private val session: TorrentSession) {
                 // A few at a time: a torrent can have a link for each of hundreds of files, and each check
                 // holds a piece in memory.
                 work.launch(Dispatchers.IO) {
-                    session.linkChecks.withPermit { link.probe(listOfNotNull(WebLink.planFor(shape, info, row.fileIndex) { own -> own.lastOrNull() })) }
+                    session.linkChecks.withPermit { link.probe(listOfNotNull(WebLink.planFor(shape, info, row.fileIndex) { own -> own.first })) }
                     if (link.verified) session.markLinkVerified(key)
                 }
             }
@@ -115,11 +115,13 @@ internal class LocalLinks(private val session: TorrentSession) {
         // Several links to one file are all served from (the server picks the least busy).
         current.files = usable.groupBy({ paths[it.fileIndex] }, { links.getValue(it.id) })
         val wanted = connections.coerceIn(1, MAX_CONNECTIONS)
-        val now = usable.map { it.id }.sorted().joinToString(",") + "/$wanted/${generation.get()}"
+        // Read once: a check that ends in between makes the next beat give new URLs.
+        val round = generation.get()
+        val now = usable.map { it.id }.sorted().joinToString(",") + "/$wanted/$round"
         if (now == signature && givenTo === h) return
         withContext(Dispatchers.IO) {
             runCatching { h.urlSeeds().filter(LocalWebServer::isLocalSeed).forEach { h.removeUrlSeed(it) } }
-            if (usable.isNotEmpty()) (1..wanted).forEach { n -> runCatching { h.addUrlSeed(server.url(current, generation.get(), n)) } }
+            if (usable.isNotEmpty()) (1..wanted).forEach { n -> runCatching { h.addUrlSeed(server.url(current, round, n)) } }
         }
         signature = now
         givenTo = h
@@ -154,14 +156,19 @@ internal class LocalLinks(private val session: TorrentSession) {
         if (reprobing?.isActive == true) return
         reprobing = work.launch(Dispatchers.IO) {
             route?.files = emptyMap()
+            var found = false
             ArrayList(links.values).filter { it.usable }.forEach { link ->
                 val key = "${link.seed.id}|${link.seed.url}"
                 session.forgetLinkVerified(key)
                 link.reset()
                 link.probe(plansFor(link.seed, PROBE_PIECES_AFTER_BAN))
+                if (!link.usable) found = true
                 if (link.verified) session.markLinkVerified(key)
             }
-            if (bans.get() >= MAX_BANS) {
+            if (found) {
+                // The one at fault is out: the others start with a clean slate.
+                bans.set(0)
+            } else if (bans.get() >= MAX_BANS) {
                 links.values.forEach {
                     if (it.usable) {
                         session.forgetLinkVerified("${it.seed.id}|${it.seed.url}")
@@ -177,7 +184,7 @@ internal class LocalLinks(private val session: TorrentSession) {
     private fun plansFor(row: WebSeedEntity, count: Int): List<ProbePlan> {
         val shape = layout ?: return emptyList()
         val info = info ?: return emptyList()
-        return List(count) { WebLink.planFor(shape, info, row.fileIndex) { own -> own.randomOrNull() } }.filterNotNull()
+        return List(count) { WebLink.planFor(shape, info, row.fileIndex) { own -> own.random() } }.filterNotNull()
     }
 
     /** "Try again" on a link that failed: checked once more, and the seed given afresh. */

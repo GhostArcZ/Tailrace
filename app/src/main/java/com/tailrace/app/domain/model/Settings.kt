@@ -204,7 +204,11 @@ object AdBlockServers {
     /** An address a server could have: https, a host, no spaces. */
     fun isValid(url: String): Boolean {
         val trimmed = url.trim()
-        if (!trimmed.startsWith("https://") || trimmed.any { it.isWhitespace() }) return false
-        return trimmed.removePrefix("https://").substringBefore('/').substringBefore(':').contains('.')
+        if (trimmed.any { it.isWhitespace() }) return false
+        val parsed = trimmed.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return false
+        // A sign-in in the address would be left out of the questions.
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        val labels = parsed.host.removeSuffix(".").split('.')
+        return labels.size > 1 && labels.none { it.isEmpty() }
     }
 }

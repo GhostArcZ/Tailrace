@@ -24,14 +24,19 @@ internal object PartContent {
     fun packets(part: File): LongRange {
         val size = part.length()
         val all = 0 until size
-        FileInputStream(part).use { source ->
-            val first = source.read()
-            if (first < 0 || first.toByte() == SYNC && size % PACKET == 0L) return all
+        if (size == 0L) return all
+        if (size % PACKET == 0L) {
+            // One byte says nothing: a GIF begins with the same one.
+            val first = head(part, PACKET * PACKETS_SURE)
+            if (!isGif(first) && (first.indices step PACKET).all { first[it] == SYNC }) return all
         }
         val head = head(part, SEARCH_BYTES + PACKET * PACKETS_SURE)
-        val start = (0..minOf(SEARCH_BYTES, head.size - 1)).firstOrNull { startsPackets(head, it) } ?: return all
+        val start = ((if (isGif(head)) 1 else 0)..minOf(SEARCH_BYTES, head.size - 1)).firstOrNull { startsPackets(head, it) } ?: return all
         return start until start + (size - start) / PACKET * PACKET
     }
+
+    /** "GIF8": as a packet's header these four bytes would be nonsense. */
+    private fun isGif(head: ByteArray) = head.size > 4 && head[0] == SYNC && String(head, 1, 3, Charsets.ISO_8859_1) == "IF8"
 
     private fun startsPackets(head: ByteArray, at: Int): Boolean {
         val last = at + PACKET * (PACKETS_SURE - 1)

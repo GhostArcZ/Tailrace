@@ -53,16 +53,17 @@ internal fun SocketChannel.readHead(preloaded: ByteArray = ByteArray(0), whileWa
     return null
 }
 
-/** What has arrived, handed to [into] without waiting for more, until it has [max] bytes. Throws when the other side is gone. */
+/** What has arrived, handed to [into] without waiting for more. Throws when the other side is gone, or sends more than [max] bytes ahead of its answer. */
 internal fun SocketChannel.takeWhatCame(into: java.io.ByteArrayOutputStream, max: Int) {
     val buf = ByteBuffer.allocate(HEAD_CHUNK)
     configureBlocking(false)
     try {
-        while (into.size() < max) {
+        while (true) {
             buf.clear()
             val n = read(buf)
             if (n < 0) throw IOException("The page is gone")
             if (n == 0) return
+            if (into.size() + n > max) throw IOException("Too much before the answer")
             into.write(buf.array(), 0, n)
         }
     } finally {
@@ -92,12 +93,92 @@ internal fun SocketChannel.passBody(leftover: ByteArray, bytes: Long, to: Socket
     return leftover.copyOfRange(fromLeftover, leftover.size)
 }
 
-internal fun SocketChannel.copyTo(to: SocketChannel) {
-    val buf = ByteBuffer.allocate(BUFFER)
+/**
+ * The same for a body sent in chunks (RFC 9112 §7.1), whose length only its own marks tell: handed on
+ * as it is, up to and with the empty line after its last chunk. Returns what came after it.
+ */
+internal fun SocketChannel.passChunkedBody(leftover: ByteArray, to: SocketChannel): ByteArray {
+    val body = ChunkedBody()
+    val buf = ByteBuffer.allocate(maxOf(BUFFER, leftover.size))
+    buf.put(leftover)
     while (true) {
+        val n = buf.position()
+        val own = body.take(buf.array(), n)
+        to.writeAll(buf.array(), 0, own)
+        if (body.over) return buf.array().copyOfRange(own, n)
         buf.clear()
-        val n = read(buf)
-        if (n < 0) return
-        to.writeAll(buf.array(), 0, n)
+        if (readSome(buf) < 0) throw IOException("Closed mid-body")
+    }
+}
+
+/** Follows a chunked body to its end. */
+internal class ChunkedBody {
+    private enum class At { SIZE, EXTENSION, SIZE_END, DATA, DATA_END, DATA_END_FEED, TRAILER, TRAILER_LINE, LAST_FEED, OVER }
+
+    private var at = At.SIZE
+    private var left = 0L
+    private var digits = 0
+    private var trailers = 0
+
+    val over: Boolean get() = at == At.OVER
+
+    /** How many of the [count] bytes of [data] are the body's; all of them until it is [over]. Throws when they are no chunked body. */
+    fun take(data: ByteArray, count: Int): Int {
+        var i = 0
+        while (i < count && at != At.OVER) {
+            if (at == At.DATA) {
+                val some = minOf(left, (count - i).toLong()).toInt()
+                i += some
+                left -= some
+                if (left == 0L) at = At.DATA_END
+            } else {
+                mark(data[i++].toInt().toChar())
+            }
+        }
+        return i
+    }
+
+    private fun mark(c: Char) {
+        at = when (at) {
+            At.SIZE -> when {
+                c.isHexDigit() -> {
+                    if (++digits > MAX_DIGITS) throw IOException("A chunk can't be that long")
+                    left = left * 16 + c.digitToInt(16)
+                    At.SIZE
+                }
+                digits == 0 -> throw IOException("Not a chunk's length")
+                c == '\r' -> At.SIZE_END
+                c == ';' || c == ' ' || c == '\t' -> At.EXTENSION
+                else -> throw IOException("Not a chunk's length")
+            }
+            At.EXTENSION -> if (c == '\r') At.SIZE_END else counted(c, At.EXTENSION)
+            At.SIZE_END -> {
+                expect(c, '\n')
+                digits = 0
+                trailers = 0
+                if (left == 0L) At.TRAILER else At.DATA
+            }
+            At.DATA_END -> expect(c, '\r', At.DATA_END_FEED)
+            At.DATA_END_FEED -> expect(c, '\n', At.SIZE)
+            At.TRAILER -> if (c == '\r') At.LAST_FEED else counted(c, At.TRAILER_LINE)
+            At.TRAILER_LINE -> if (c == '\n') At.TRAILER else counted(c, At.TRAILER_LINE)
+            At.LAST_FEED -> expect(c, '\n', At.OVER)
+            At.DATA, At.OVER -> at
+        }
+    }
+
+    private fun expect(c: Char, wanted: Char, then: At = at): At = if (c == wanted) then else throw IOException("Not a chunked body")
+
+    /** What isn't looked at: a line feed alone in it, which some take for its end, or too much of it isn't taken. */
+    private fun counted(c: Char, then: At): At {
+        if (c == '\n' || ++trailers > MAX_EXTRA) throw IOException("Not a chunked body")
+        return then
+    }
+
+    private fun Char.isHexDigit() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+    private companion object {
+        const val MAX_DIGITS = 15
+        const val MAX_EXTRA = 64 * 1024
     }
 }

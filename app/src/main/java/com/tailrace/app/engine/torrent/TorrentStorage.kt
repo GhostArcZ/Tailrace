@@ -101,7 +101,9 @@ internal class TorrentStorage(
         return withContext(Dispatchers.IO) {
             val items = scratch.listFiles().orEmpty()
             if (!target.mkdirs() && !target.isDirectory) return@withContext d
-            if (items.any { File(target, it.name).exists() }) return@withContext d
+            // Also what it hasn't begun to write: it would go on in somebody else's files of that name.
+            val names = items.mapTo(HashSet()) { it.name }.apply { session.records.storedMeta(id)?.let { add(it.root) } }
+            if (names.any { File(target, it).exists() }) return@withContext d
             val moved = runCatching {
                 items.forEach {
                     if (!it.copyRecursively(File(target, it.name), overwrite = false)) error("copy failed for ${it.name}")
@@ -112,9 +114,13 @@ internal class TorrentStorage(
                 items.forEach { File(target, it.name).deleteRecursively() }
                 return@withContext d
             }
-            scratch.deleteRecursively()
             val final = d.finalPath?.let(::File)?.takeIf { it.startsWith(scratch) }?.let { File(target, it.relativeTo(scratch).path).absolutePath }
-            store.update(id) { it.copy(partLocation = target.absolutePath, finalPath = final ?: it.finalPath) } ?: d
+            // Noted first, then the old files go: stopped in between, there are two copies and not none.
+            withContext(NonCancellable) {
+                val row = store.update(id) { it.copy(partLocation = target.absolutePath, finalPath = final ?: it.finalPath) }
+                if (row != null) scratch.deleteRecursively()
+                row ?: d
+            }
         }
     }
 
@@ -137,20 +143,27 @@ internal class TorrentStorage(
         }
         // Kept in app storage for a picked folder: copied there once.
         val done = d.finalPath
-        if (done != null && !File(done).startsWith(scratch)) return d
+        if (done != null && !File(done).startsWith(scratch)) {
+            // The app was stopped after the new copy was noted, before the old one was taken away.
+            replaces?.let { old -> dropReplaced(old, done) }
+            return d
+        }
         store.update(id) { if (it.status == DownloadStatus.CONNECTING || it.status == DownloadStatus.DOWNLOADING) it.copy(status = DownloadStatus.PUBLISHING) else it }
         // Export the new copy first so a failure (e.g. full disk or revoked grant) never destroys the old copy.
-        val old = replaces
         val published = withContext(Dispatchers.IO) { files.exportTorrent(d, content) }
-        if (old != null && old != published.location) {
-            withContext(Dispatchers.IO) { runCatching { files.deleteTorrentDocument(old) } }
-            replaces = null
-        } else if (old != null) {
-            replaces = null
-        }
         // It stays "Saving…" until it goes on sharing or ends: it is finished, not downloading.
         // Both or neither: a pause between them would leave the finished copy noted as an unfinished one.
-        return withContext(NonCancellable) { store.update(id) { it.copy(finalPath = published.location) }?.also { files.torrentCopyStored(id) } } ?: d
+        return withContext(NonCancellable) {
+            val row = store.update(id) { it.copy(finalPath = published.location) }?.also { files.torrentCopyStored(id) }
+            // The old one goes only once the new one is noted.
+            if (row != null) replaces?.let { old -> dropReplaced(old, published.location) }
+            row
+        } ?: d
+    }
+
+    private suspend fun dropReplaced(old: String, new: String) = withContext(Dispatchers.IO) {
+        if (old != new) runCatching { files.deleteTorrentDocument(old) }
+        replaces = null
     }
 
     /**
@@ -174,7 +187,7 @@ internal class TorrentStorage(
 
     /** Where the torrent's content is in app storage: its one file, or the folder it makes. */
     private fun finalPath(h: TorrentHandle, d: DownloadEntity): String? {
-        val info = h.torrentFile() ?: return d.finalPath
+        val info = h.torrentFile()?.takeIf { it.isValid && it.numFiles() > 0 } ?: return d.finalPath
         val first = info.files().filePath(0).replace('\\', '/')
         return File(h.savePath(), if (first.contains('/')) first.substringBefore('/') else first).absolutePath
     }

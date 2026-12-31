@@ -26,8 +26,14 @@ class TransferWorker @AssistedInject constructor(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        // Omitted for charging wake-ups so both ANY and UNMETERED downloads are hosted after reconciling.
         val kind = inputData.getString(KEY_KIND)?.let { name -> NetworkKind.entries.firstOrNull { it.name == name } }
+        if (kind == null) {
+            // The phone charges again: one look at what may go on now, which asks for a host for each
+            // kind of network. Staying here for both, it would hold back the one that waits for Wi-Fi.
+            engine.onWake()
+            engine.reconcileNow()
+            return Result.success()
+        }
         try {
             setForeground(getForegroundInfo())
         } catch (e: IllegalStateException) {

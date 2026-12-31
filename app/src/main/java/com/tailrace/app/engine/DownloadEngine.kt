@@ -3,7 +3,6 @@ package com.tailrace.app.engine
 import android.util.Log
 import com.tailrace.app.data.db.DownloadEntity
 import com.tailrace.app.data.db.LinkHistoryEntity
-import com.tailrace.app.data.db.WebSeedEntity
 import com.tailrace.app.data.repository.ProbeResult
 import com.tailrace.app.di.ApplicationScope
 import com.tailrace.app.domain.model.DownloadError
@@ -12,14 +11,11 @@ import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.FilePriority
 import com.tailrace.app.domain.model.HashAlgorithm
 import com.tailrace.app.domain.model.LinkReason
-import com.tailrace.app.domain.model.MagnetLinks
 import com.tailrace.app.domain.model.SeedGoal
 import com.tailrace.app.domain.model.SegmentProgress
-import com.tailrace.app.domain.model.TorrentLive
 import com.tailrace.app.domain.model.TorrentState
 import com.tailrace.app.domain.model.VerifyState
 import com.tailrace.app.domain.model.VpnState
-import com.tailrace.app.domain.model.WebSeed
 import com.tailrace.app.engine.hash.FileHasher
 import com.tailrace.app.engine.http.HttpProber
 import com.tailrace.app.engine.http.withSeparateConnections
@@ -30,14 +26,8 @@ import com.tailrace.app.engine.torrent.PriorityPlan
 import com.tailrace.app.engine.torrent.TorrentMeta
 import com.tailrace.app.engine.torrent.TorrentSession
 import com.tailrace.app.engine.torrent.TorrentTask
-import com.tailrace.app.engine.torrent.addTrackers
 import com.tailrace.app.engine.torrent.deleteTorrentContent
-import com.tailrace.app.engine.torrent.isTrackerUrl
 import com.tailrace.app.engine.torrent.moveEntries
-import com.tailrace.app.engine.torrent.parsePeer
-import com.tailrace.app.engine.torrent.removeTracker
-import com.tailrace.app.engine.torrent.withTracker
-import com.tailrace.app.engine.torrent.withoutTracker
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -57,7 +47,6 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -67,7 +56,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -76,7 +64,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
@@ -153,8 +140,8 @@ class DownloadEngine @Inject constructor(
         @Volatile var desiredStatus: DownloadStatus? = null
         val statusMutex = Mutex()
 
-        /** Up to when its row counts how long it ran (see [countTime]). */
-        var countedTo = time.nowMs()
+        /** Up to when its row counts how long it ran (see [countTime]), by [TimeSource.elapsedMs]. */
+        @Volatile var countedTo = time.elapsedMs()
 
         fun stop(reason: StopReason) {
             if (stopReason == null) stopReason = reason
@@ -204,6 +191,9 @@ class DownloadEngine @Inject constructor(
      * runs and for [IDLE_BEATS] after a download changed; none while the app only sits there.
      */
     val ticks: SharedFlow<Long> = _ticks
+
+    /** A torrent's trackers, peers, limits and web sources. */
+    val torrentControls = TorrentControls(store, files, torrents, time, ticks) { running[it]?.task as? TorrentTask }
 
     private val _live = MutableStateFlow<Map<Long, LiveStats>>(emptyMap())
     val live: StateFlow<Map<Long, LiveStats>> = _live.asStateFlow()
@@ -290,7 +280,7 @@ class DownloadEngine @Inject constructor(
                 // Fallen behind (the device slept): start the beat again from now.
                 if (System.nanoTime() - next > LIVE_INTERVAL_MS * NANOS_PER_MS) next = System.nanoTime()
                 publishLive()
-                val nowMs = time.nowMs()
+                val nowMs = time.elapsedMs()
                 val toCount = running.values.filter { nowMs - it.countedTo >= COUNT_TIME_MS }
                 // Beside the clock, which waits for nobody.
                 if (toCount.isNotEmpty()) scope.launch { toCount.forEach { r -> mutex.withLock { if (running[r.id] === r) countTime(r) } } }
@@ -303,7 +293,7 @@ class DownloadEngine @Inject constructor(
 
     /** What the app's end left behind that nothing else would put right. */
     private suspend fun pickUpAfterStop() {
-        store.observeAll().first().forEach { d ->
+        store.all().forEach { d ->
             // A check the user asked for that never ended: nothing would take "Checking" away.
             if (d.verifyState == VerifyState.VERIFYING && d.status != DownloadStatus.VERIFYING && !hashJobs.containsKey(d.id)) {
                 store.update(d.id) {
@@ -316,7 +306,7 @@ class DownloadEngine @Inject constructor(
             }
             // "Force stop" takes the app's alarms with it. One that is still there is only set again.
             val at = d.scheduledAt
-            if (d.status == DownloadStatus.SCHEDULED && at != null && at > time.nowMs()) scheduler.schedule(d.id, at, d.networkKind)
+            if (d.status == DownloadStatus.SCHEDULED && at != null && at > time.nowMs()) scheduler.schedule(d.id, at)
         }
     }
 
@@ -371,7 +361,7 @@ class DownloadEngine @Inject constructor(
         }
         store.addLink(LinkHistoryEntity(downloadId = id, url = download.url, addedAt = time.nowMs(), reason = LinkReason.INITIAL, etag = download.etag, size = download.totalBytes))
         val at = download.scheduledAt
-        if (download.status == DownloadStatus.SCHEDULED && at != null) scheduler.schedule(id, at, download.networkKind)
+        if (download.status == DownloadStatus.SCHEDULED && at != null) scheduler.schedule(id, at)
         userAction(download.networkKind)
         return id
     }
@@ -388,34 +378,48 @@ class DownloadEngine @Inject constructor(
      * except a finished torrent waiting to share again: [resumeAll] wouldn't bring it back.
      */
     suspend fun pauseAll(ids: Collection<Long>? = null) {
-        store.observeAll().first()
-            .filter { it.status.canPause && if (ids == null) !it.hasOnlySharingLeft else it.id in ids }
-            // Those in line first: a slot freed by a running one would start them for a moment.
-            .sortedBy { it.status.isTransferring }
-            .forEach { pause(it.id) }
+        // All at once: a slot freed by the first would otherwise start another for a moment.
+        val chosen = store.all().filter { it.status.canPause && if (ids == null) !it.hasOnlySharingLeft else it.id in ids }
+        val scheduled = HashSet<Long>()
+        val now = store.updateAll(chosen.map { it.id }) {
+            if (it.status == DownloadStatus.SCHEDULED) scheduled += it.id
+            when (it.status) {
+                DownloadStatus.SCHEDULED -> it.copy(status = DownloadStatus.PAUSED, scheduledAt = null)
+                in pausable -> it.copy(status = DownloadStatus.PAUSED)
+                else -> it
+            }
+        }
+        scheduled.forEach(scheduler::cancel)
+        now.forEach { if (it.status == DownloadStatus.PAUSED) running[it.id]?.stop(StopReason.USER) }
     }
 
     /** Starts every paused download again, the first in line first. A finished torrent that is paused stays so: it has only sharing to do. */
-    suspend fun resumeAll() {
-        store.observeAll().first()
-            .filter { it.status == DownloadStatus.PAUSED && !it.hasOnlySharingLeft }
-            .sortedWith(compareBy({ it.queueOrder }, { it.id }))
-            .forEach { resume(it.id) }
-    }
+    suspend fun resumeAll() = startAgain(store.all().filter { it.status == DownloadStatus.PAUSED && !it.hasOnlySharingLeft })
 
     /** Starts [ids] again, the first in line first: the paused ones go on, the failed ones are retried. */
     suspend fun resumeAll(ids: Collection<Long>) {
-        store.observeAll().first()
-            .filter { it.id in ids }
-            .sortedWith(compareBy({ it.queueOrder }, { it.id }))
-            .forEach {
-                when (it.status) {
-                    DownloadStatus.PAUSED -> resume(it.id)
-                    DownloadStatus.FAILED -> retry(it.id)
-                    else -> Unit
-                }
-            }
+        val wanted = ids.toSet()
+        startAgain(store.all().filter { it.id in wanted && (it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED) })
     }
+
+    private suspend fun startAgain(downloads: List<DownloadEntity>) {
+        // Some need more than to be put in line: a page's file is only saved again, a changed one starts over.
+        val (alone, together) = downloads.sortedWith(compareBy({ it.queueOrder }, { it.id })).partition {
+            it.isPageMade || (it.status == DownloadStatus.FAILED && it.startsOver)
+        }
+        val queued = store.updateAll(together.map { it.id }) {
+            if (it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED) {
+                it.copy(status = DownloadStatus.QUEUED, error = null, errorDetail = null, scheduledAt = null)
+            } else {
+                it
+            }
+        }
+        queued.map { it.networkKind }.distinct().forEach(::userAction)
+        alone.forEach { if (it.status == DownloadStatus.PAUSED) resume(it.id) else retry(it.id) }
+    }
+
+    /** What failed is no use to go on from: a retry fetches it from the start. */
+    private val DownloadEntity.startsOver: Boolean get() = error == DownloadError.FILE_CHANGED || error == DownloadError.HASH_MISMATCH
 
     /** A scheduled download that is paused or changed has no start time any more: its alarm goes too. */
     private suspend fun unschedule(id: Long) {
@@ -452,7 +456,7 @@ class DownloadEngine @Inject constructor(
     /** Retries a failed download. A changed file starts over; anything else resumes. */
     suspend fun retry(id: Long) {
         val d = store.get(id) ?: return
-        if (d.error == DownloadError.FILE_CHANGED || d.error == DownloadError.HASH_MISMATCH) restart(id) else resume(id)
+        if (d.startsOver) restart(id) else resume(id)
     }
 
     /**
@@ -506,15 +510,16 @@ class DownloadEngine @Inject constructor(
         // A torrent checks its pieces itself: there is nothing to throw away, only to go on.
         if (store.get(id)?.kind == DownloadKind.TORRENT) return resume(id)
         unschedule(id)
-        // One being checked or saved too: a reconcile in between would start that again.
-        store.update(id) { if (it.status in finishingTransfer) it.copy(status = DownloadStatus.PAUSED) else it }
+        // One being checked or saved too: a reconcile in between would start that again. And one held
+        // back by its check: a "Keep anyway" still waiting its turn would save it meanwhile.
+        store.update(id) { if (it.status in savedFrom) it.copy(status = DownloadStatus.PAUSED) else it }
         holdAndStop(id)
         // A save in flight (the transfer ended just now) must not finish a download that starts over.
         finishing.remove(id)?.cancelAndJoin()
         // A published copy that failed its check is replaced, not kept beside the new one.
         store.get(id)?.let { d ->
             withContext(Dispatchers.IO) {
-                d.finalPath?.let { path -> runCatching { files.deleteFinal(path, d.fileName) } }
+                d.finalPath?.takeIf { d.mayDeleteFinal() }?.let { path -> runCatching { files.deleteFinal(path, d.fileName) } }
                 d.subtitlePath?.let { path -> runCatching { files.deleteFinal(path, askUser = false) } }
             }
         }
@@ -552,7 +557,7 @@ class DownloadEngine @Inject constructor(
         // A torrent's content (a file, or a folder of them) is removed below, as a whole.
         var removal = d?.takeIf { it.kind != DownloadKind.TORRENT }?.finalPath?.takeIf { deleteFile }?.let { path ->
             try {
-                withContext(Dispatchers.IO) { files.deleteFinal(path, d.fileName, askUser) }
+                withContext(Dispatchers.IO) { if (d.mayDeleteFinal()) files.deleteFinal(path, d.fileName, askUser) else FileRemoval.DELETED }
             } catch (e: ConsentRequiredException) {
                 throw e
             } catch (e: Exception) {
@@ -563,7 +568,7 @@ class DownloadEngine @Inject constructor(
         } ?: FileRemoval.DELETED
         // Parked first, as for any stop: a reconcile in between would otherwise start it again
         // (a torrent so restarted wrote its data back after it was deleted), or save it once more.
-        store.update(id) { if (it.status in wantsToRun || it.status in parked || it.status in finishingTransfer) it.copy(status = DownloadStatus.PAUSED) else it }
+        store.update(id) { if (it.status in wantsToRun || it.status in parked || it.status in savedFrom) it.copy(status = DownloadStatus.PAUSED) else it }
         stopAndWait(id, StopReason.REMOVED)
         finishing.remove(id)?.cancelAndJoin()
         hashJobs.remove(id)?.cancelAndJoin()
@@ -576,7 +581,7 @@ class DownloadEngine @Inject constructor(
         store.get(id)?.let { now ->
             withContext(Dispatchers.IO) {
                 val path = now.finalPath
-                if (deleteFile && path != null && removal != FileRemoval.LEFT_ON_DEVICE && now.kind != DownloadKind.TORRENT) {
+                if (deleteFile && path != null && removal != FileRemoval.LEFT_ON_DEVICE && now.kind != DownloadKind.TORRENT && now.mayDeleteFinal()) {
                     val late = runCatching { files.deleteFinal(path, now.fileName, askUser = false) }.getOrNull()
                     if (late == FileRemoval.DELETED) removal = FileRemoval.DELETED
                 }
@@ -595,6 +600,9 @@ class DownloadEngine @Inject constructor(
         store.delete(id)
         return removal
     }
+
+    /** Its stored finished path may be deleted with it: not while its part is still there, when a file under that name is another's. */
+    private fun DownloadEntity.mayDeleteFinal(): Boolean = partLocation == null || files.ownsFinal(this)
 
     /**
      * Points the download at a new URL. Finished segments are kept unless [restart]; the new
@@ -653,7 +661,8 @@ class DownloadEngine @Inject constructor(
         mutex.withLock {
             val rows = ids.distinct().mapNotNull { store.get(it) }
             val places = rows.map { it.queueOrder }.sorted()
-            rows.forEachIndexed { i, d -> store.update(d.id) { it.copy(queueOrder = places[i]) } }
+            val placeOf = rows.withIndex().associate { (i, d) -> d.id to places[i] }
+            store.updateAll(placeOf.keys) { it.copy(queueOrder = placeOf.getValue(it.id)) }
         }
         wake.tryEmit(Unit)
     }
@@ -661,7 +670,7 @@ class DownloadEngine @Inject constructor(
     /** Puts [id] first in line: it starts as soon as a download slot is free. */
     suspend fun startNext(id: Long) {
         mutex.withLock {
-            val first = store.observeAll().first().minOfOrNull { it.queueOrder } ?: 0
+            val first = store.all().minOfOrNull { it.queueOrder } ?: 0
             store.update(id) { it.copy(queueOrder = first - 1) }
         }
         wake.tryEmit(Unit)
@@ -681,7 +690,9 @@ class DownloadEngine @Inject constructor(
         var finish = false
         mutex.withLock {
             store.update(id) {
-                if (it.status == DownloadStatus.SEEDING && it.finalPath != null && !running.containsKey(id)) {
+                val waitsToShare = it.status == DownloadStatus.SEEDING ||
+                    it.hasOnlySharingLeft && (it.status == DownloadStatus.QUEUED || it.status in parked)
+                if (waitsToShare && it.finalPath != null && !running.containsKey(id)) {
                     finish = true
                     it.copy(status = DownloadStatus.PUBLISHING)
                 } else {
@@ -710,104 +721,6 @@ class DownloadEngine @Inject constructor(
         if (sharing.status == DownloadStatus.SEEDING) userAction(sharing.networkKind)
     }
 
-    /**
-     * Where torrent [id]'s file [index] can be opened from now, finished or not: where libtorrent
-     * writes it (a part not yet fetched reads as zeros; the app that opens it copes), or its copy
-     * in a picked folder. Null when nothing of it is on disk yet.
-     */
-    suspend fun torrentFileToOpen(id: Long, index: Int): String? = withContext(Dispatchers.IO) {
-        val d = store.get(id)?.takeIf { it.kind == DownloadKind.TORRENT } ?: return@withContext null
-        val meta = torrents?.records?.storedMeta(id) ?: return@withContext null
-        val file = meta.files.firstOrNull { it.index == index } ?: return@withContext null
-        // The folder it is saved in: where it started (or was moved), else beside its content.
-        val dir = d.partLocation?.takeUnless { it.startsWith("content://") }?.let { File(it) }
-            ?: d.finalPath?.takeUnless { it.startsWith("content://") }?.let { File(it) }?.parentFile
-            ?: files.torrentScratch(id)
-        val onDisk = File(dir, meta.onDisk(file))
-        if (onDisk.isFile && onDisk.length() > 0) return@withContext files.openableTorrentFile(onDisk)
-        // Copied out to a picked folder (and gone from app storage): the copy.
-        val copy = d.finalPath?.takeIf { it.startsWith("content://") } ?: return@withContext null
-        files.torrentFileLocation(copy, file.path.takeIf { meta.rootIsFolder })
-    }
-
-    // region Torrent details: trackers, peers, limits, moving and saving
-
-    private fun torrentTask(id: Long) = running[id]?.task as? TorrentTask
-
-    /**
-     * A torrent's trackers, peers and what its file says, once a second while collected: from its
-     * running task, or (stopped) its resume data. Ends with null for anything but a torrent.
-     */
-    fun torrentLive(id: Long): Flow<TorrentLive?> = flow {
-        while (true) {
-            val d = store.get(id)
-            if (d == null || d.kind != DownloadKind.TORRENT) {
-                emit(null)
-                return@flow
-            }
-            val task = torrentTask(id)
-            val running = withContext(Dispatchers.IO) { task?.live() }
-            // Stopped: its resume data says where it was last run, which a move since has changed.
-            val base = running ?: withContext(Dispatchers.IO) { torrents?.records?.liveFromResume(id) ?: TorrentLive() }.let { stopped ->
-                val where = d.partLocation?.takeUnless { it.startsWith("content://") }
-                    ?: d.finalPath?.takeUnless { it.startsWith("content://") }?.let { File(it).parent }
-                stopped.copy(savePath = where)
-            }
-            emit(
-                base.copy(
-                    // App storage (waiting to be copied to a picked folder) says nothing to the user: the folder's name does.
-                    savePath = base.savePath?.takeUnless { files.isTorrentScratch(File(it)) },
-                    downloadLimit = d.speedLimit,
-                    uploadLimit = d.torrentUploadLimit,
-                    seedGoal = d.torrentSeedGoal?.let { g -> SeedGoal.entries.firstOrNull { it.name == g } },
-                ),
-            )
-            // On the engine's beat, right after the download's own figures change: the details
-            // screen then redraws once a second, not once for each.
-            withTimeoutOrNull(2 * LIVE_INTERVAL_MS) { ticks.first() }
-        }
-    }
-
-    /** Trackers added to a torrent: http(s) and udp links only, each once. */
-    suspend fun addTrackers(id: Long, urls: List<String>) {
-        val valid = urls.map { it.trim() }.filter(::isTrackerUrl).distinct()
-        if (valid.isEmpty()) return
-        torrentTask(id)?.let { return it.addTrackers(valid) }
-        withContext(Dispatchers.IO) {
-            torrents?.records?.editResume(id) { it.addTrackers(valid) }
-        }
-    }
-
-    /** A tracker taken off a torrent, or changed to [replacement]. A magnet link's own copy goes too, or it would come back. */
-    suspend fun removeTracker(id: Long, url: String, replacement: String? = null) {
-        val swap = replacement?.trim()?.takeIf(::isTrackerUrl)
-        if (replacement != null && swap == null) return
-        store.update(id) { d ->
-            if (!MagnetLinks.isMagnet(d.url)) return@update d
-            // Changed: the new address takes the old one's place in the link too.
-            val kept = withoutTracker(d.url, url)
-            d.copy(url = swap?.let { withTracker(kept, it) } ?: kept)
-        }
-        torrentTask(id)?.let { return it.removeTracker(url, swap) }
-        withContext(Dispatchers.IO) {
-            torrents?.records?.editResume(id) { it.removeTracker(url, swap) }
-        }
-    }
-
-    fun reannounce(id: Long) {
-        torrentTask(id)?.reannounce()
-    }
-
-    /** Connects a running torrent to "address:port" ("[v6]:port" for IPv6). */
-    fun addPeer(id: Long, address: String): Boolean {
-        val (host, port) = parsePeer(address) ?: return false
-        return torrentTask(id)?.addPeer(host, port) ?: false
-    }
-
-    suspend fun setTorrentUploadLimit(id: Long, bytesPerSecond: Long) {
-        torrentSettings(id) { it.copy(torrentUploadLimit = bytesPerSecond.coerceAtLeast(0)) }
-    }
-
     /** Torrents whose files are being moved: none of them starts until its move is over. */
     private val moving = ConcurrentHashMap.newKeySet<Long>()
 
@@ -823,7 +736,7 @@ class DownloadEngine @Inject constructor(
     suspend fun moveTorrent(id: Long, folder: String): Boolean = withContext(NonCancellable) {
         if (!moving.add(id)) return@withContext false
         try {
-            moveTorrentNow(id, folder)
+            withContext(Dispatchers.IO) { moveTorrentNow(id, folder) }
         } finally {
             moving -= id
             // Resumed while it moved: it waited in line, and starts now (in its new folder).
@@ -845,15 +758,13 @@ class DownloadEngine @Inject constructor(
             ?: return false.also { Log.w("DownloadEngine", "move $id: $folder can't be written by path") }
         if (target.absoluteFile == from.absoluteFile) return true
         val names = listOf(meta.root, meta.partsFile)
-        if (withContext(Dispatchers.IO) { names.any { File(target, it).exists() } }) return false
+        if (names.any { File(target, it).exists() }) return false
         val before = d.status
         holdAndStop(id)
-        val moved = withContext(Dispatchers.IO) {
-            if (!target.isDirectory && !target.mkdirs()) return@withContext false
-            if (!moveEntries(names, from, target)) return@withContext false
-            files.removeOwnTorrentDir(from, meta.root)
-            true
-        }
+        // It finished just now, before it could be stopped: its files are being saved from where they are.
+        if (finishing.containsKey(id) || store.get(id)?.status in finishingTransfer) return false
+        val moved = (target.isDirectory || target.mkdirs()) && moveEntries(names, from, target)
+        if (moved) files.removeOwnTorrentDir(from, meta.root)
         if (moved) {
             store.update(id) { now ->
                 now.copy(
@@ -873,26 +784,12 @@ class DownloadEngine @Inject constructor(
         return moved
     }
 
-    /** Writes the torrent's `.torrent` file (with its trackers as they are now) to the document [uri]. */
-    suspend fun saveTorrentFile(id: Long, uri: String): Boolean {
-        torrentTask(id)?.saveResumeNow()
-        val session = torrents ?: return false
-        return withContext(Dispatchers.IO) { session.writeDocument(uri, session.records.torrentFile(id)) }
-    }
-
-    // endregion
-
-    /** A torrent's own sharing goal (null: as Settings says); a running torrent goes by it at once. */
-    suspend fun setTorrentSeedGoal(id: Long, goal: SeedGoal?) {
-        store.update(id) { it.copy(torrentSeedGoal = goal?.name) }
-    }
-
     /** A torrent's file choices; a running torrent applies them at once. */
     suspend fun setTorrentFiles(id: Long, priorities: Map<Int, FilePriority>) {
         val skip = FilePriority.SKIP
         var more = false
         var beingSaved = false
-        torrentSettings(id) { old ->
+        torrentControls.change(id) { old ->
             // Decided from the row the change is made to (in the same transaction), not one read before it.
             val wants = priorities.any { (i, p) -> p != skip && old.priorityOf(i) == skip }
             more = wants && old.status == DownloadStatus.COMPLETED
@@ -940,16 +837,6 @@ class DownloadEngine @Inject constructor(
         userAction(queued.networkKind)
     }
 
-    /** A torrent's pieces in order or not; a running torrent applies it at once. */
-    suspend fun setSequential(id: Long, sequential: Boolean) {
-        torrentSettings(id) { it.copy(torrentSequential = sequential) }
-    }
-
-    /** A torrent's files: their first and last pieces first, or not; a running torrent applies it at once. */
-    suspend fun setFirstLastFirst(id: Long, on: Boolean) {
-        torrentSettings(id) { it.copy(torrentFirstLast = on) }
-    }
-
     /** Torrents to check against their hashes as soon as they start (Check files while not running). */
     private val recheckOnStart = ConcurrentHashMap.newKeySet<Long>()
 
@@ -986,52 +873,6 @@ class DownloadEngine @Inject constructor(
             return
         }
         userAction(queued.networkKind)
-    }
-
-    /** A web server's copy of one of torrent [id]'s files; a running torrent starts fetching from it at once. */
-    suspend fun addWebSeed(id: Long, url: String, fileIndex: Int) {
-        store.addWebSeed(WebSeedEntity(downloadId = id, fileIndex = fileIndex, url = url, addedAt = time.nowMs()))
-        (running[id]?.task as? TorrentTask)?.webSeedsChanged()
-    }
-
-    /** Adds multiple web sources to torrent [id] in one transaction and notifies its running task once. */
-    suspend fun addWebSeeds(id: Long, seeds: List<Pair<String, Int>>) {
-        if (seeds.isEmpty()) return
-        val now = time.nowMs()
-        store.addWebSeeds(
-            seeds.map { (url, fileIndex) ->
-                WebSeedEntity(downloadId = id, fileIndex = fileIndex, url = url, addedAt = now)
-            },
-        )
-        (running[id]?.task as? TorrentTask)?.webSeedsChanged()
-    }
-
-    suspend fun removeWebSeed(id: Long, seedId: Long) {
-        val row = store.webSeeds(id).firstOrNull { it.id == seedId }
-        store.removeWebSeed(id, seedId)
-        // A mirror of a torrent not running: out of its saved state too (a running one drops it itself).
-        if (row != null && row.fileIndex == WebSeed.ALL_FILES && !running.containsKey(id)) {
-            withContext(Dispatchers.IO) { runCatching { torrents?.records?.dropUrlSeed(id, row.url) } }
-        }
-        (running[id]?.task as? TorrentTask)?.webSeedsChanged()
-    }
-
-    /** A web source of torrent [id] that failed is tried again (at once, if the torrent runs). */
-    suspend fun retryWebSeed(id: Long, seedId: Long) {
-        (running[id]?.task as? TorrentTask)?.retryWebSeed(seedId)
-    }
-
-    private suspend fun torrentSettings(id: Long, change: (DownloadEntity) -> DownloadEntity) {
-        val meta = torrents?.records?.storedMeta(id)
-        store.update(id) { old ->
-            if (old.kind != DownloadKind.TORRENT) return@update old
-            val changed = change(old)
-            // The size is what is ticked: the list and the time left follow a file skipped or added.
-            val total = meta?.files?.filter { changed.priorityOf(it.index) != FilePriority.SKIP }?.sumOf { it.sizeBytes }
-            if (total != null) changed.copy(totalBytes = total) else changed
-        } ?: return
-        // The task reads the row again itself: what the last change left, whatever order they finished in.
-        (running[id]?.task as? SharingTask)?.settingsChanged()
     }
 
     /** Publishes a quarantined file even though its hash didn't match. */
@@ -1138,13 +979,16 @@ class DownloadEngine @Inject constructor(
         val hold = if (closedHours != null) DownloadStatus.WAITING_FOR_HOURS else powerHold
         // Read before the list: a copy that ends in between is finished in the list then, not torn.
         val copyingNow = copying.toSet()
-        var list = store.observeAll().first()
+        var list = store.all()
+        // Streams that only have to be combined, of those it matters for.
+        val whole = list.filter { it.kind == DownloadKind.STREAM && (it.status == DownloadStatus.PROCESSING || it.status in startable && !net.allows(it)) }
+            .let { streams -> if (streams.isEmpty()) emptySet() else withContext(Dispatchers.IO) { streams.filter(::hasAllParts).mapTo(HashSet()) { it.id } } }
         // "Combining" that isn't running and hasn't all its parts (the app was stopped at the wrong
         // moment): it needs the network again, so it waits in line like any other.
-        val stale = list.filter { it.status == DownloadStatus.PROCESSING && !running.containsKey(it.id) && !hasAllParts(it) }
+        val stale = list.filter { it.status == DownloadStatus.PROCESSING && !running.containsKey(it.id) && it.id !in whole }
         if (stale.isNotEmpty()) {
-            stale.forEach { d -> store.update(d.id) { if (it.status == DownloadStatus.PROCESSING) it.copy(status = DownloadStatus.QUEUED) else it } }
-            list = store.observeAll().first()
+            store.updateAll(stale.map { it.id }) { if (it.status == DownloadStatus.PROCESSING) it.copy(status = DownloadStatus.QUEUED) else it }
+            list = store.all()
         }
         // A page's file whose copy the app was stopped in: what there is of it is of no use, and can't be completed.
         val torn = list.filter { it.isPageMade && it.status == DownloadStatus.PAUSED && it.downloadedBytes != it.totalBytes && it.id !in copyingNow }
@@ -1153,12 +997,14 @@ class DownloadEngine @Inject constructor(
                 withContext(Dispatchers.IO) { files.delete(d) }
                 store.delete(d.id)
             }
-            list = store.observeAll().first()
+            list = store.all()
         }
         val byId = list.associateBy { it.id }
         // A connection that is waiting to retry may work now that the network is different.
         if (net != lastNetwork) running.values.forEach { it.task.retryNow() }
         lastNetwork = net
+        // Stopped just now by a battery rule or the time of day: held like those that already wait.
+        var stoppedByHold = false
         for ((id, r) in running) {
             val d = byId[id]
             // A limit changed while it runs takes effect within a moment.
@@ -1174,10 +1020,10 @@ class DownloadEngine @Inject constructor(
                 // A battery rule or the time of day holds transfers (not the combining of a stream's parts).
                 hold != null && (d.status == DownloadStatus.CONNECTING || d.status == DownloadStatus.DOWNLOADING || d.status == DownloadStatus.SEEDING) -> {
                     r.stop(StopReason.POWER)
-                    store.update(id) { if (it.status in keepRunning) it.copy(status = hold) else it }
+                    if (store.update(id) { if (it.status in keepRunning) it.copy(status = hold) else it }?.status == hold) stoppedByHold = true
                 }
                 // Combining a stream's parts needs no network: losing it changes nothing.
-                !net.allows(d) && !d.needsNoNetwork && !hasAllParts(d) -> {
+                !net.allows(d) && !d.needsNoNetwork && id !in whole -> {
                     r.stop(StopReason.NETWORK)
                     // Paused at this very moment: the user's choice stands.
                     store.update(id) { if (it.status in keepRunning) it.copy(status = DownloadStatus.WAITING_FOR_NETWORK) else it }
@@ -1188,7 +1034,7 @@ class DownloadEngine @Inject constructor(
         list.filter { (it.status == DownloadStatus.VERIFYING || it.status == DownloadStatus.PUBLISHING) && !running.containsKey(it.id) && !finishing.containsKey(it.id) }
             .forEach { launchFinish(it.id, verify = it.status == DownloadStatus.VERIFYING) }
         // A stream with every part on disk only has to combine them: no network needed.
-        val noNetwork = list.filter { !running.containsKey(it.id) && it.status in startable && !net.allows(it) && hasAllParts(it) }.mapTo(HashSet()) { it.id }
+        val noNetwork = list.filter { !running.containsKey(it.id) && it.status in startable && !net.allows(it) && it.id in whole }.mapTo(HashSet()) { it.id }
         val sharing = list.filter { it.status == DownloadStatus.SEEDING && running.containsKey(it.id) }.mapTo(HashSet()) { it.id }
         val plan = Admission.plan(list, running.keys, max, net, time.nowMs(), noNetwork, hold, vpnHold, sharing)
         plan.waitForVpn.forEach { id ->
@@ -1209,7 +1055,7 @@ class DownloadEngine @Inject constructor(
             store.update(id) { if (it.status in parked) it.copy(status = DownloadStatus.QUEUED) else it }
         }
         // Held for a charger: the app may be stopped meanwhile, so the system wakes it when one is plugged in.
-        val held = plan.waitForPower.isNotEmpty() || list.any { it.status in Admission.powerWaits }
+        val held = stoppedByHold || plan.waitForPower.isNotEmpty() || list.any { it.status in Admission.powerWaits }
         if (powerHold == null || closedHours != null) {
             // Outside the hours a charger may come and go: it is asked for again when they begin.
             chargingRequested = false
@@ -1221,7 +1067,7 @@ class DownloadEngine @Inject constructor(
         val opening = if (held) closedHours?.nextOpening(now)?.toInstant()?.toEpochMilli() else null
         if (opening != hoursWakeAt) {
             when {
-                opening != null -> scheduler.schedule(HOURS_WAKE_ID, opening, NetworkKind.ANY)
+                opening != null -> scheduler.schedule(HOURS_WAKE_ID, opening)
                 // One left from before the app was stopped finds nothing to do, and that is all it does.
                 hoursWakeAt != NOT_ASKED -> scheduler.cancel(HOURS_WAKE_ID)
             }
@@ -1231,7 +1077,7 @@ class DownloadEngine @Inject constructor(
         scheduleWake(plan.nextScheduledAt)
         // As they are after this pass: what was let go just now (the hours began) needs a host at once,
         // before the worker that woke the app finds nothing of its own kind to stay for.
-        requestHosts(store.observeAll().first())
+        requestHosts(store.all())
     }
 
     private suspend fun launchTask(id: Long) {
@@ -1243,9 +1089,10 @@ class DownloadEngine @Inject constructor(
             if (it.status !in wantsToRun && it.status !in parked) return@update it
             startable = true
             // A stream interrupted while combining carries on combining; a torrent that was sharing
-            // goes on sharing; anything else connects first.
-            val status = when (it.status) {
-                DownloadStatus.PROCESSING, DownloadStatus.SEEDING -> it.status
+            // goes on sharing (also after it waited for a network, a charger or a VPN); anything else connects first.
+            val status = when {
+                it.status == DownloadStatus.PROCESSING || it.status == DownloadStatus.SEEDING -> it.status
+                it.hasOnlySharingLeft && id !in recheckOnStart && id !in finishAfterCheck -> DownloadStatus.SEEDING
                 else -> DownloadStatus.CONNECTING
             }
             it.copy(status = status, error = null, errorDetail = null, startedAt = it.startedAt ?: now)
@@ -1423,11 +1270,12 @@ class DownloadEngine @Inject constructor(
      * runs, as the app may be stopped. A torrent that shares has its files already: that isn't counted.
      */
     private suspend fun countTime(r: Running) {
-        val now = time.nowMs()
+        val now = time.elapsedMs()
         val from = r.countedTo
         r.countedTo = now
         store.update(r.id) {
-            val ran = (minOf(now, it.completedAt ?: now) - from).coerceAtLeast(0)
+            val sinceDone = it.completedAt?.let { done -> (time.nowMs() - done).coerceAtLeast(0) } ?: 0
+            val ran = (now - from - sinceDone).coerceAtLeast(0)
             if (it.activeMs == null || ran == 0L) it else it.copy(activeMs = it.activeMs + ran)
         }
     }
@@ -1605,7 +1453,7 @@ class DownloadEngine @Inject constructor(
             if (_torrentLive.value.isNotEmpty()) _torrentLive.value = emptyMap()
             return
         }
-        val now = time.nowMs()
+        val now = time.elapsedMs()
         // One that still reads how far it was is left out: the screens show what was saved until then.
         _live.value = running.values.filter { it.task.isCounted }.associate { r ->
             val done = r.task.downloadedBytes
@@ -1629,14 +1477,14 @@ class DownloadEngine @Inject constructor(
      */
     private suspend fun purgeDeleted() {
         store.deletedBefore(time.nowMs() - LEGACY_UNDO_WINDOW_MS).forEach { d ->
-            files.delete(d)
+            withContext(Dispatchers.IO) { files.delete(d) }
             store.delete(d.id)
         }
     }
 
     /** Versions before 0.6 kept unfinished data in app storage; it moves into the destination once. */
     private suspend fun migrateLegacyParts() {
-        store.observeAll().first().filter { it.status != DownloadStatus.COMPLETED && it.partLocation == null }.forEach { d ->
+        store.all().filter { it.status != DownloadStatus.COMPLETED && it.partLocation == null }.forEach { d ->
             val location = try {
                 withContext(Dispatchers.IO) { files.migrateLegacy(d) }
             } catch (e: CancellationException) {
@@ -1655,7 +1503,7 @@ class DownloadEngine @Inject constructor(
 
         /** The scheduler's id for the opening of the download hours: no download's. */
         internal const val HOURS_WAKE_ID = -1L
-        private const val LIVE_INTERVAL_MS = 1_000L
+        internal const val LIVE_INTERVAL_MS = 1_000L
         private const val IDLE_BEATS = 5
 
         /** How often the time a download runs is written down while it does. */
@@ -1678,6 +1526,9 @@ class DownloadEngine @Inject constructor(
 
         /** Transferred and being checked or saved: not running, not finished yet. */
         private val finishingTransfer = setOf(DownloadStatus.VERIFYING, DownloadStatus.PUBLISHING)
+
+        /** What a download can be saved from: those, or held back by its check until the user keeps it anyway. */
+        private val savedFrom = finishingTransfer + DownloadStatus.QUARANTINED
         private val wantsToRun = setOf(DownloadStatus.QUEUED, DownloadStatus.CONNECTING, DownloadStatus.DOWNLOADING, DownloadStatus.PROCESSING, DownloadStatus.SEEDING)
 
         /** What the queue may start: wanting to run, or waiting for a network. */

@@ -70,15 +70,15 @@ class HlsLoader(private val client: OkHttpClient) {
             is HlsPlaylist.Master -> {
                 val hide = own(playlist)
                 // The best quality tells whether the stream can be saved at all (not live, not protected).
-                val supported = supported(playlist)
+                val supported = qualitiesOf(playlist)
                 // The best quality whose playlist can be read: one quality's address may be refused
                 // (a token for another quality, a server down) while the others play.
-                var best: HlsVariant? = null
+                var best: String? = null
                 var media: HlsPlaylist.Media? = null
                 for (variant in supported.take(QUALITIES_TRIED)) {
-                    media = readMedia(variant.url, source)
+                    media = readMedia(variant.videoUrl, source)
                     if (media != null) {
-                        best = variant
+                        best = variant.videoUrl
                         break
                     }
                 }
@@ -90,7 +90,7 @@ class HlsLoader(private val client: OkHttpClient) {
                 val qualityOf = HashMap<String, String>()
                 if (usable) {
                     for (variant in qualitiesRead(playlist)) {
-                        val parts = if (variant === best) media else readMedia(variant.url, source)
+                        val parts = if (variant.url == best) media else readMedia(variant.url, source)
                         parts?.parts?.forEach { qualityOf[it.url] = variant.url }
                         parts?.init?.let { qualityOf[it.url] = variant.url }
                     }
@@ -153,7 +153,13 @@ class HlsLoader(private val client: OkHttpClient) {
 
     /** The qualities that can be saved, the best first. */
     private fun supported(master: HlsPlaylist.Master): List<HlsVariant> =
-        master.variants.filter { StreamCodecs.supported(it.codecs) }.distinctBy { it.url }.sortedByDescending { it.bandwidth }
+        // One picture can be listed several times, each with another sound: only those that can be saved count.
+        master.variants.filter { StreamCodecs.supported(it.codecs) }.sortedByDescending { it.bandwidth }.distinctBy { it.url }
+
+    /** [supported] as the qualities to choose from; both are in the same order, the best picture first. */
+    private fun qualitiesOf(master: HlsPlaylist.Master): List<StreamQuality> = StreamQualities.bestFirst(
+        supported(master).map { v -> StreamQuality(label(v), v.url, audioUrlFor(v, master.renditions), v.bandwidth, v.width, v.height, v.codecs, v.frameRate) },
+    )
 
     /** ...those read for their parts, and the tracks read for theirs. */
     private fun qualitiesRead(master: HlsPlaylist.Master): List<HlsVariant> = supported(master).take(MAX_QUALITIES_READ)
@@ -229,11 +235,9 @@ class HlsLoader(private val client: OkHttpClient) {
 
     private suspend fun probeMaster(url: String, master: HlsPlaylist.Master, source: ManifestSource): StreamProbe {
         // Only qualities that can be saved: a master often repeats a height in HEVC, Dolby Vision or with E-AC-3 sound.
-        val variants = master.variants.distinctBy { it.url }.filter { StreamCodecs.supported(it.codecs) }.sortedByDescending { it.bandwidth }
+        val variants = supported(master)
         if (variants.isEmpty()) return StreamProbe.Refused(StreamRefusal.UNSUPPORTED)
-        val qualities = StreamCodecs.distinctLabels(
-            StreamQualities.bestFirst(variants.map { v -> StreamQuality(label(v), v.url, audioUrlFor(v, master.renditions), v.bandwidth, v.width, v.height, v.codecs, v.frameRate) }),
-        )
+        val qualities = StreamCodecs.distinctLabels(qualitiesOf(master))
         // Check up to QUALITIES_TRIED top variants (matching classify()): a broken top variant shouldn't fail the stream.
         var media: HlsPlaylist.Media? = null
         var firstHttpError: Int? = null
@@ -298,7 +302,8 @@ class HlsLoader(private val client: OkHttpClient) {
         if (parts.isEmpty() || media.durationSec <= 0) return null
         if (parts.all { it.length != null }) return parts.sumOf { it.length!! } + (media.init?.length ?: 0)
         val sizes = coroutineScope {
-            listOf(parts.first(), parts[parts.size / 2]).distinct().filter { it.durationSec > 0 }
+            val played = parts.filter { it.durationSec > 0 }
+            listOf(played.first(), played[played.size / 2]).distinct()
                 .map { part -> async { (part.length ?: fetcher.contentLength(part.url, session))?.let { it to part.durationSec } } }
                 .awaitAll().filterNotNull()
         }

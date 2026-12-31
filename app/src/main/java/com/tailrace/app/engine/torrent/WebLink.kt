@@ -174,6 +174,8 @@ internal class WebLink(
      * (libtorrent checks every piece it takes, and the next request says what is wrong).
      */
     fun probe(plans: List<ProbePlan>) {
+        // Started over meanwhile ([reset]): what this one found is no longer asked for.
+        val mine = ready
         try {
             // With nothing to compare against, one byte: its size and that it sends parts.
             val list = plans.ifEmpty { listOf(ProbePlan(0, minOf(1L, fileSize), null)) }
@@ -182,20 +184,21 @@ internal class WebLink(
                 fetch(plan.offset, plan.length, budgetMs = PROBE_BUDGET_MS, waitForProbe = false).use { body ->
                     val bytes = ByteArray(plan.length.toInt())
                     readFully(body.stream, bytes)
-                    if (plan.matches?.invoke(bytes) == false) throw fail(WebSeedProblem.BAD_DATA, "the piece's hash is wrong")
+                    if (plan.matches?.invoke(bytes) == false && ready === mine) throw fail(WebSeedProblem.BAD_DATA, "the piece's hash is wrong")
                 }
             }
+            if (ready !== mine) return
             if (state == WebSeedState.Checking) state = WebSeedState.Idle
             verified = plans.isNotEmpty() && plans.all { it.matches != null }
         } catch (e: LinkGone) {
             // Failed already.
         } catch (e: IOException) {
-            if (state == WebSeedState.Checking) state = WebSeedState.Idle
+            if (ready === mine && state == WebSeedState.Checking) state = WebSeedState.Idle
         } catch (e: IllegalArgumentException) {
             // Not an address OkHttp can ask.
             fail(WebSeedProblem.UNREACHABLE, e.message)
         } finally {
-            ready.countDown()
+            mine.countDown()
         }
     }
 
@@ -305,7 +308,7 @@ internal class WebLink(
                     throw TryAgain(busy = false, cause = e)
                 }
                 val checked = try {
-                    check(response, offset)
+                    check(response, offset, length)
                 } catch (e: Throwable) {
                     response.close()
                     throw e
@@ -352,7 +355,7 @@ internal class WebLink(
         .build()
 
     /** The answer, when it is the part asked for of the torrent's file; else the exception that says what to do. */
-    private fun check(response: Response, offset: Long): Response {
+    private fun check(response: Response, offset: Long, length: Long): Response {
         val code = response.code
         when {
             // The whole file came: this server can't send parts.
@@ -366,11 +369,16 @@ internal class WebLink(
         }
         // "bytes 100-199/5000": the part asked for, of a file the size of the torrent's.
         val range = response.header("Content-Range")?.let { CONTENT_RANGE.find(it) }
-        if (range != null) {
-            if (range.groupValues[1].toLongOrNull() != offset) throw TryAgain(busy = false, message = "another part: ${range.value}")
-            range.groupValues[3].toLongOrNull()?.let { total ->
-                if (total != fileSize) throw fail(WebSeedProblem.SIZE_MISMATCH, "$total bytes on the server")
-            }
+        if (range == null) {
+            // It doesn't say which part it is: only one as long as asked for can be the right one.
+            if (response.body.contentLength() != length) throw TryAgain(busy = false, message = "a part that isn't named")
+            return response
+        }
+        // A shorter part is fine: libtorrent keeps what it got and asks for the rest.
+        val last = range.groupValues[2].toLongOrNull()
+        if (range.groupValues[1].toLongOrNull() != offset || last == null || last < offset) throw TryAgain(busy = false, message = "another part: ${range.value}")
+        range.groupValues[3].toLongOrNull()?.let { total ->
+            if (total != fileSize) throw fail(WebSeedProblem.SIZE_MISMATCH, "$total bytes on the server")
         }
         return response
     }
@@ -483,34 +491,44 @@ internal class WebLink(
 
         private val CONTENT_RANGE = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""")
 
-        /** A probe for [file] (of [layout]) from one of its own pieces, [pick]ed; null when it has none small enough. */
-        fun planFor(layout: TorrentLayout, info: org.libtorrent4j.TorrentInfo, file: Int, pick: (List<Int>) -> Int?): ProbePlan? {
-            val own = layout.ownPieces(file).filter { layout.pieceSize(it) <= MAX_PROBE_BYTES }
-            val piece = pick(own) ?: return null
+        /**
+         * A probe for [file] (of [layout]) from one of its own pieces, [pick]ed; null when it has none
+         * small enough, or the torrent has no hashes of whole pieces (v2 alone): there is nothing to compare with.
+         */
+        fun planFor(layout: TorrentLayout, info: org.libtorrent4j.TorrentInfo, file: Int, pick: (IntRange) -> Int?): ProbePlan? {
+            val own = layout.ownPieces(file)
+            if (own.isEmpty()) return null
+            // All are of one size, but for the torrent's last.
+            val fitting = if (layout.pieceSize(own.first) <= MAX_PROBE_BYTES) own else own.last..own.last
+            val piece = pick(fitting)?.takeIf { layout.pieceSize(it) <= MAX_PROBE_BYTES } ?: return null
             val segments = layout.segments(piece)
             val real = segments.filter { !it.pad }
             if (real.isEmpty() || real.any { it.file != file }) return null
             val offset = real.first().fileOffset
             val length = real.sumOf { it.length }
-            val hash = runCatching { info.hashForPiece(piece) }.getOrNull()?.takeIf { !it.isAllZeros }?.toHex()
-            val matches: ((ByteArray) -> Boolean)? = hash?.let { expected ->
-                { bytes ->
-                    val digest = MessageDigest.getInstance("SHA-1")
-                    // Padding is zeros, in its place among the piece's bytes.
-                    var at = 0
-                    segments.forEach { s ->
-                        if (s.pad) {
-                            digest.update(ByteArray(s.length.toInt()))
-                        } else {
-                            digest.update(bytes, at, s.length.toInt())
-                            at += s.length.toInt()
+            val expected = runCatching { info.hashForPiece(piece) }.getOrNull()?.takeIf { !it.isAllZeros }?.toHex() ?: return null
+            return ProbePlan(offset, length) { bytes ->
+                val digest = MessageDigest.getInstance("SHA-1")
+                // Padding is zeros, in its place among the piece's bytes.
+                var at = 0
+                segments.forEach { s ->
+                    if (s.pad) {
+                        var left = s.length
+                        while (left > 0) {
+                            val n = minOf(left, ZEROS.size.toLong()).toInt()
+                            digest.update(ZEROS, 0, n)
+                            left -= n
                         }
+                    } else {
+                        digest.update(bytes, at, s.length.toInt())
+                        at += s.length.toInt()
                     }
-                    digest.digest().joinToString("") { "%02x".format(it) } == expected
                 }
+                digest.digest().joinToString("") { "%02x".format(it) } == expected
             }
-            return ProbePlan(offset, length, matches)
         }
+
+        private val ZEROS = ByteArray(4096)
 
         /** A piece bigger than this isn't read just to check a link. */
         private const val MAX_PROBE_BYTES = 8L * 1024 * 1024

@@ -140,7 +140,11 @@ object AppModule {
     fun provideApplicationScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Provides
-    fun provideTimeSource(): TimeSource = TimeSource { System.currentTimeMillis() }
+    fun provideTimeSource(): TimeSource = object : TimeSource {
+        override fun nowMs() = System.currentTimeMillis()
+
+        override fun elapsedMs() = android.os.SystemClock.elapsedRealtime()
+    }
 
     private const val CONNECT_TIMEOUT_S = 15L
     private const val READ_TIMEOUT_S = 30L

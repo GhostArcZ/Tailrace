@@ -57,14 +57,33 @@ class DnsMessageTest {
         DnsMessage.parse(whole.copyOf(whole.size - 3))
     }
 
+    @Test
+    fun whatIsNoAnswerIsRefused() {
+        val whole = answer(0, byteArrayOf(1, 2, 3, 4) to 60)
+        val question = whole.copyOf().also { it[2] = 1 }
+        val pointerAtTheEnd = answer(0) .copyOf(13).also { it[12] = 0xC0.toByte() }
+        val reserved = whole.copyOf().also { it[12] = 0x41 }
+        val questionCutShort = answer(0).let { it.copyOf(it.size - 2) }
+        for (bad in listOf(question, pointerAtTheEnd, reserved, questionCutShort)) {
+            assertThrows(IllegalArgumentException::class.java) { DnsMessage.parse(bad) }
+        }
+    }
+
+    @Test
+    fun onlyAHostNameIsAskedAbout() {
+        assertThrows(IllegalArgumentException::class.java) { DnsMessage.query("caf\u00e9.example") }
+        assertThrows(IllegalArgumentException::class.java) { DnsMessage.query(List(130) { "a" }.joinToString(".")) }
+        assertEquals(255 + 16, DnsMessage.query(List(127) { "a" }.joinToString(".")).size)
+    }
+
     /** A server the user typed may send anything, and it is all read into memory. */
     @Test
     fun anAnswerLongerThanADnsMessageIsRefused() {
         val whole = answer(0, byteArrayOf(0, 0, 0, 0) to 60)
         MockWebServer().use { server ->
             server.start()
-            server.enqueue(MockResponse.Builder().body(Buffer().write(whole)).build())
-            server.enqueue(MockResponse.Builder().body(Buffer().write(whole.copyOf(1_000_000))).build())
+            server.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/dns-message").body(Buffer().write(whole)).build())
+            server.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/dns-message").body(Buffer().write(whole.copyOf(1_000_000))).build())
             val lookup = OkHttpDohLookup(OkHttpClient())
             val address = server.url("/dns-query").toString()
             assertTrue(lookup.lookup(address, "ads.example.com").blocked)
@@ -155,6 +174,9 @@ class AdBlockerTest {
         assertFalse(AdBlockServers.isValid("https://localhost/dns-query"))
         assertFalse(AdBlockServers.isValid("https://dns example.com/"))
         assertFalse(AdBlockServers.isValid("dns.adguard-dns.com"))
+        for (bad in listOf("https://.", "https://a..b/", "https://doh.example.org:99999/", "https://user:word@doh.example.org/")) {
+            assertFalse(bad, AdBlockServers.isValid(bad))
+        }
     }
 
     @Test

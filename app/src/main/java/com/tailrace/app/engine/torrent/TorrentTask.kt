@@ -7,8 +7,8 @@ import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.FileCategory
 import com.tailrace.app.domain.model.FilePriority
 import com.tailrace.app.domain.model.SeedGoal
-import com.tailrace.app.domain.model.TorrentFile
 import com.tailrace.app.domain.model.TorrentState
+import com.tailrace.app.engine.DiskErrors
 import com.tailrace.app.engine.DownloadStore
 import com.tailrace.app.engine.PartFiles
 import com.tailrace.app.engine.SharingTask
@@ -23,7 +23,9 @@ import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentStatus
+import org.libtorrent4j.swig.status_flags_t
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -258,6 +260,9 @@ class TorrentTask(
         var firstBytes = false
         var lastResume = System.currentTimeMillis()
         var finishedAt: Long? = null
+        // It had everything before (it shares, or was finished when a check was asked for): if it
+        // turns out not to any more, that is a download again.
+        var hadAll = d.status == DownloadStatus.SEEDING
         // Since when every file has been left out.
         var idleSince: Long? = null
         var markedSeeding = d.status == DownloadStatus.SEEDING
@@ -291,14 +296,16 @@ class TorrentTask(
                         localLinks.handleReplaced()
                     }
                     applyFlags(h, d)
+                    session.takeChecked(h)
                     withContext(Dispatchers.IO) { h.forceRecheck() }
+                    if (finishedAt != null) hadAll = true
                     finishedAt = null
                     checkAskedAt = System.currentTimeMillis()
                 }
                 freshHandle = false
-                val status = withContext(Dispatchers.IO) { h.status(TorrentHandle.QUERY_PIECES) }
-                val checkingNow = status.state() == TorrentStatus.State.CHECKING_FILES || status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
-                if (checkingNow) checkAskedAt = null
+                val status = withContext(Dispatchers.IO) { h.status(if (piecesKnown) status_flags_t() else TorrentHandle.QUERY_PIECES) }
+                val checkingNow = status.state().isChecking
+                if (checkingNow || checkAskedAt != null && session.takeChecked(h)) checkAskedAt = null
                 val awaitingCheck = checkAskedAt?.let { System.currentTimeMillis() - it < CHECK_START_MS } == true
                 if (!awaitingCheck) checkAskedAt = null
                 val checking = checkingNow || awaitingCheck
@@ -342,6 +349,7 @@ class TorrentTask(
                     }
                 }
                 if (settingsDirty.getAndSet(false)) {
+                    goal = null
                     // The row as it is now: settings changed quickly one after another are taken
                     // as the last one left them, whatever order their writes finished in.
                     d = store.get(id) ?: d
@@ -351,7 +359,11 @@ class TorrentTask(
                 // does, it says nothing of finished or not (a file skipped and wanted again in quick
                 // succession could otherwise end the torrent without it).
                 val settled = reconcile(h, d, checking = checking, seeding = status.isSeeding) && !settingsDirty.get()
-                h.setDownloadLimit(ownLimit().coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
+                val limit = ownLimit().coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+                if (limitGiven != h to limit) {
+                    withContext(Dispatchers.IO) { h.setDownloadLimit(limit) }
+                    limitGiven = h to limit
+                }
                 publishProgress(status, checking)
                 uploadBytesPerSecond = status.uploadPayloadRate().toLong()
                 // libtorrent counts the web sources' bytes with the peers' (they are peers to it).
@@ -377,13 +389,14 @@ class TorrentTask(
                 }
                 peersAcrossFinish(h, d, status, checking)
                 syncWebSeeds(h, fetchScope, run = status.hasMetadata() && !doneNow && !checking)
-                state = stateOf(h, status, d, checking = checking, checkingNow = checkingNow)
+                state = withContext(Dispatchers.IO) { stateOf(h, status, d, checking = checking, checkingNow = checkingNow) }
 
                 val done = !checking && settled && doneNow
-                if (!doneNow && !checking && settled && finishedAt != null) {
+                if (!doneNow && !checking && settled && status.hasMetadata() && (finishedAt != null || hadAll)) {
                     // A check found damage (or more was asked for): it downloads again, and is
                     // finished (announced, shared) again once it has it all.
                     finishedAt = null
+                    hadAll = false
                     markedSeeding = false
                     d = storage.copyAgain(h, d)
                     // Downloading again: it is finished anew (and listed by then) once it has it all.
@@ -392,11 +405,12 @@ class TorrentTask(
                 if (done) {
                     if (finishedAt == null) {
                         finishedAt = System.currentTimeMillis()
+                        hadAll = false
                         saveResume(h)
                         d = storage.exportOnce(h, d)
                     }
                     // It shares from the files it wrote (a picked folder's: from its own copy in app storage).
-                    val goal = if (finishAfterCheck) SeedGoal.OFF else seedGoal()
+                    val goal = if (finishAfterCheck) SeedGoal.OFF else goalNow()
                     val ratio = status.allTimeUpload().toFloat() / status.totalWanted().coerceAtLeast(1)
                     if (goal == SeedGoal.OFF || onlyEmptyFiles || goal.reached(ratio) || stopSharing.get()) {
                         // A change that came in during this beat is taken up first: it may want more.
@@ -434,12 +448,36 @@ class TorrentTask(
         }
     }
 
+    /** The download limit last given, and the handle it was given to. */
+    private var limitGiven: Pair<TorrentHandle, Int>? = null
+
+    /** The sharing goal, and when it was read: it lies in the database and the settings, and is asked for on every beat. */
+    private var goal: SeedGoal? = null
+    private var goalReadAt = 0L
+
+    private suspend fun goalNow(): SeedGoal {
+        val now = System.nanoTime()
+        goal?.takeIf { now - goalReadAt < GOAL_EVERY_NS }?.let { return it }
+        return seedGoal().also {
+            goal = it
+            goalReadAt = now
+        }
+    }
+
+    private val TorrentStatus.State.isChecking: Boolean
+        get() = this == TorrentStatus.State.CHECKING_FILES || this == TorrentStatus.State.CHECKING_RESUME_DATA
+
     /** Whether all files asked for are empty ones (and at least one is): they are made, if libtorrent hasn't. */
     private suspend fun makeEmptyFiles(d: DownloadEntity, dir: File): Boolean = withContext(Dispatchers.IO) {
         val meta = session.records.storedMeta(id) ?: return@withContext false
         val wanted = meta.files.filter { d.priorityOf(it.index) != FilePriority.SKIP }
         if (wanted.isEmpty() || wanted.any { it.sizeBytes > 0 }) return@withContext false
-        wanted.forEach { f -> File(dir, meta.onDisk(f)).run { parentFile?.mkdirs(); createNewFile() } }
+        try {
+            wanted.forEach { f -> File(dir, meta.onDisk(f)).run { parentFile?.mkdirs(); createNewFile() } }
+        } catch (e: IOException) {
+            val reason = if (DiskErrors.isOutOfSpace(e)) DownloadError.STORAGE_FULL else DownloadError.SAVE_FAILED
+            throw TransferException(reason, retryable = false, message = e.message ?: e.toString(), cause = e)
+        }
         true
     }
 
@@ -602,6 +640,9 @@ class TorrentTask(
     private var filesPendingSince: Long? = null
     private var verifiedAt = 0L
 
+    /** How long until the next look: longer each time all was as given, as each reads the priority of every piece. */
+    private var verifyEveryMs = VERIFY_EVERY_MS
+
     /** The last plan, and the choices it was made from: worked out again only when they change. */
     private var lastPlan: PriorityPlan? = null
     private var planFrom: Pair<String?, Boolean>? = null
@@ -632,6 +673,7 @@ class TorrentTask(
         sentPieces = plan?.derived
         filesPendingSince = plan?.let { System.currentTimeMillis() }
         verifiedAt = 0L
+        verifyEveryMs = VERIFY_EVERY_MS
     }
 
     /**
@@ -654,6 +696,7 @@ class TorrentTask(
             sentFiles = plan.files
             sentPieces = plan.derived
             filesPendingSince = now
+            verifyEveryMs = VERIFY_EVERY_MS
             settled = false
         }
         filesPendingSince?.let { since ->
@@ -666,8 +709,9 @@ class TorrentTask(
             h.prioritizePieces(plan.pieces.toPriorities())
             sentPieces = plan.pieces
         }
-        if (checking || now - verifiedAt < VERIFY_EVERY_MS) return@withContext settled
+        if (checking || now - verifiedAt < verifyEveryMs) return@withContext settled
         verifiedAt = now
+        verifyEveryMs = (verifyEveryMs * 2).coerceAtMost(VERIFY_AT_LEAST_EVERY_MS)
         if (!h.filePriorities().matches(plan.files)) {
             // Given again, a few times: were libtorrent to keep other values for good, neither is
             // it asked forever nor does the torrent wait on it to finish.
@@ -684,6 +728,7 @@ class TorrentTask(
             // (A torrent that has every piece reads as all normal: libtorrent drops its picker then.)
             android.util.Log.w("TorrentTask", "torrent $id: piece priorities differ from the plan, setting them again")
             sentPieces = null
+            verifyEveryMs = VERIFY_EVERY_MS
             wake.trySend(Unit)
         }
         settled
@@ -719,13 +764,15 @@ class TorrentTask(
         if (store.get(id) == null) return
         withContext(Dispatchers.IO) { session.records.saveResume(id, bytes) }
         // What is on disk now, for the list while the torrent is stopped (and what it has sent).
-        val status = runCatching { h.status() }.getOrNull()
+        val status = withContext(Dispatchers.IO) { runCatching { h.status() }.getOrNull() }
+        // While its files are checked what is done climbs from zero: what was known before stays.
+        val figures = status?.takeIf { s -> s.hasMetadata() && s.totalWanted() > 0 && !s.state().isChecking }
         store.update(id) {
             it.copy(
                 uploadedBytes = maxOf(it.uploadedBytes, status?.allTimeUpload() ?: 0),
                 // Both from the one status: what is done against what is wanted of the same moment.
-                downloadedBytes = status?.takeIf { s -> s.hasMetadata() && s.totalWanted() > 0 }?.totalWantedDone() ?: it.downloadedBytes,
-                totalBytes = status?.takeIf { s -> s.hasMetadata() && s.totalWanted() > 0 }?.totalWanted() ?: it.totalBytes,
+                downloadedBytes = figures?.totalWantedDone() ?: it.downloadedBytes,
+                totalBytes = figures?.totalWanted() ?: it.totalBytes,
             )
         }
     }
@@ -779,6 +826,9 @@ class TorrentTask(
     private var cachedPieceCount = -1
     private var cachedBucketsFinished = false
 
+    /** The map can't change any more (everything wanted is here): the next beat needn't ask for every piece again. */
+    private var piecesKnown = false
+
     private fun stateOf(h: TorrentHandle, status: TorrentStatus, d: DownloadEntity, checking: Boolean = false, checkingNow: Boolean = false): TorrentState {
         val now = System.currentTimeMillis()
         if (now - trackersReadAt >= TRACKERS_EVERY_MS) {
@@ -797,14 +847,22 @@ class TorrentTask(
             f.copy(
                 downloadedBytes = done,
                 priority = d.priorityOf(f.index),
-                location = if (root != null && done >= f.sizeBytes) files.torrentFileLocation(root, f.path.takeIf { meta?.rootIsFolder == true }) else null,
+                // An empty file left out is as long as it should be, but isn't there.
+                location = if (root != null && done >= f.sizeBytes && (f.sizeBytes > 0 || d.priorityOf(f.index) != FilePriority.SKIP)) files.torrentFileLocation(root, f.path.takeIf { meta?.rootIsFolder == true }) else null,
             )
         }
         val filesByIndex = if (seedRows.isEmpty()) emptyMap() else torrentFiles.associateBy { it.index }
-        val pieces = status.pieces()
         val pieceCount = info?.numPieces() ?: 0
-        val piecesDone = pieces?.count() ?: 0
-        val pieceBuckets = cachedBuckets(pieces, pieceCount, piecesDone, status.isFinished && !checking)
+        val piecesDone = status.numPieces()
+        val settled = status.isFinished && !checking
+        val pieceBuckets = if (piecesKnown && settled && piecesDone == cachedPiecesDone) {
+            cachedBuckets
+        } else {
+            // The status of this beat may have come without its pieces: then on the next one.
+            val pieces = if (piecesKnown) null else status.pieces()
+            if (pieces == null) cachedBuckets else cachedBuckets(pieces, pieceCount, piecesDone, settled)
+        }
+        piecesKnown = settled && cachedBuckets.isNotEmpty() && cachedPiecesDone == piecesDone
         val mirrorCtx = if (seedRows.any { it.fileIndex == com.tailrace.app.domain.model.WebSeed.ALL_FILES }) {
             mirrors.captureContext(h)
         } else {
@@ -868,8 +926,8 @@ class TorrentTask(
         if (size == 0) return emptyList()
         val n = minOf(BUCKETS, size)
         return List(n) { b ->
-            val from = b * size / n
-            val to = (b + 1) * size / n
+            val from = (b.toLong() * size / n).toInt()
+            val to = ((b + 1L) * size / n).toInt()
             var have = 0
             for (i in from until to) if (pieces.getBit(i)) have++
             have.toFloat() / (to - from).coerceAtLeast(1)
@@ -902,8 +960,10 @@ class TorrentTask(
         private const val NOTHING_WANTED_MS = 60_000L
         private const val RESUME_EVERY_MS = 60_000L
         private const val TRACKERS_EVERY_MS = 10_000L
-        /** How often libtorrent's priorities are checked against the plan. */
+        /** How soon libtorrent's priorities are checked against the plan, and how seldom once they keep matching. */
         private const val VERIFY_EVERY_MS = 5_000L
+        private const val VERIFY_AT_LEAST_EVERY_MS = 60_000L
+        private const val GOAL_EVERY_NS = 5_000_000_000L
         /** How long file priorities given may take to be applied before pieces are set anyway. */
         private const val FILES_APPLY_MS = 10_000L
         /** How many times file priorities libtorrent doesn't keep are given again. */

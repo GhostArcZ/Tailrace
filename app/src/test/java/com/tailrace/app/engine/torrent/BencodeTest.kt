@@ -102,4 +102,42 @@ class BencodeTest {
         val tree = (resume["trees"] as List<*>).first { ((it as Map<*, *>)["hashes"] as ByteArray).isNotEmpty() } as Map<*, *>
         assertNull(PieceLayers.layerOf(tree, leaves = 256, blocksPerPiece = 4, pieces = 46, root = ByteArray(32)))
     }
+
+    @Test
+    fun lengthsAndNumbersThatAreNoneAreRefused() {
+        for (bad in listOf("2147483647:a", "-1:a", "+1:a", ":a", "ie", "i-e", "i+5e", "d1:a2147483647:be", "l1:a")) {
+            assertThrows(bad, Exception::class.java) { Bencode.decode(bad.toByteArray()) }
+        }
+        assertThrows(Exception::class.java) { Bencode.rawValues("d1:a2147483647:be".toByteArray()) }
+        assertEquals(-5L, Bencode.decode("i-5e".toByteArray()))
+        assertEquals(setOf("a", "b"), Bencode.rawValues("d1:ali1e1:xd1:yi2eee1:bi3ee".toByteArray()).keys)
+    }
+
+    /** A tree of eight blocks and four pieces, kept whole, as leaves alone, and with the pieces' level left out. */
+    @Test
+    fun aPieceLayerIsTheSameHoweverMuchOfTheTreeWasKept() {
+        fun sha(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(b)
+        val leaves = 8
+        val nodes = arrayOfNulls<ByteArray>(2 * leaves - 1)
+        // The last two blocks are past the end of the file.
+        for (i in 0 until leaves) nodes[leaves - 1 + i] = if (i < 6) sha(byteArrayOf(i.toByte())) else ByteArray(32)
+        for (i in leaves - 2 downTo 0) nodes[i] = sha(nodes[2 * i + 1]!! + nodes[2 * i + 2]!!)
+        val root = nodes[0]!!
+        fun kept(wanted: (Int) -> Boolean): Map<*, *> {
+            val mask = ByteArray((nodes.size + 7) / 8)
+            var hashes = ByteArray(0)
+            nodes.forEachIndexed { i, node ->
+                if (!wanted(i)) return@forEachIndexed
+                mask[i / 8] = (mask[i / 8].toInt() or (0x80 shr i % 8)).toByte()
+                hashes += node!!
+            }
+            return mapOf("hashes" to hashes, "mask" to mask)
+        }
+        val layer = nodes[3]!! + nodes[4]!! + nodes[5]!!
+        assertArrayEquals(layer, PieceLayers.layerOf(mapOf("hashes" to nodes.fold(ByteArray(0)) { all, n -> all + n!! }), leaves, 2, 3, root))
+        assertArrayEquals(layer, PieceLayers.layerOf(kept { it >= 7 }, leaves, 2, 3, root))
+        assertArrayEquals(layer, PieceLayers.layerOf(kept { it == 0 || it >= 7 && it < 13 }, leaves, 2, 3, root))
+        assertArrayEquals(layer, PieceLayers.layerOf(kept { it in 3..6 }, leaves, 2, 3, root))
+        assertNull("another file's", PieceLayers.layerOf(kept { it >= 7 }, leaves, 2, 3, ByteArray(32)))
+    }
 }
