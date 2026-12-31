@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -63,6 +64,8 @@ android {
     }
 
     packaging {
+        // What libraries bring along and nothing in the app reads (their licences are in About).
+        resources.excludes += listOf("DebugProbesKt.bin", "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/*.version", "kotlin-tooling-metadata.json")
         // libtorrent's library is ~16 MB per ABI: compressed in the APK, the download is about a third.
         jniLibs.useLegacyPackaging = true
     }
@@ -99,8 +102,23 @@ android {
     }
 }
 
+baselineProfile {
+    // What the app needs to start lies together in the APK (startup-prof.txt says what that is).
+    dexLayoutOptimization = true
+}
+
 // The builds the baseline profile is recorded with and the benchmarks measure run on an emulator too.
 androidComponents {
+    // One APK per phone type: each its own version number, as stores want it (the 64-bit one the higher,
+    // for phones that take both), and each above any older version's. Android takes the APK for all phones
+    // for an older one then: who has one of these goes on with these.
+    if (perPhoneType) onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+            val rank = listOf("armeabi-v7a", "arm64-v8a").indexOf(abi) + 1
+            output.versionCode.set(output.versionCode.map { it * 10 + rank })
+        }
+    }
     finalizeDsl { android ->
         // Not with an APK per phone type: Android's plugin takes one list of ABIs or the other.
         if (!perPhoneType) android.buildTypes.matching { it.name.startsWith("nonMinified") || it.name.startsWith("benchmark") }.configureEach {
@@ -164,7 +182,6 @@ dependencies {
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
 
     implementation(libs.androidx.datastore.preferences)
-    implementation(libs.material.components)
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
@@ -173,7 +190,6 @@ dependencies {
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
     implementation(libs.okhttp)
-    implementation(libs.bouncycastle.prov)
     // Installs the baseline profile (src/release/generated/baselineProfiles) so startup and the
     // first scrolls run compiled code.
     implementation(libs.androidx.profileinstaller)
@@ -188,6 +204,10 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
 
     testImplementation(libs.junit)
+    // Another BLAKE3, to check the app's own against.
+    testImplementation(libs.bouncycastle.prov)
+    // Google's own reckoning with colors, to check ui/theme/Hct.kt against.
+    testImplementation(libs.material.components)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
     testImplementation(libs.okhttp.mockwebserver)

@@ -86,7 +86,7 @@ The unit tests cover segment math, resume rules, hash vectors for all six algori
 
 ## Tech stack
 
-Kotlin 2.4 · Jetpack Compose (BOM 2026.11) · Material 3 1.5 (Expressive APIs) · Material 3 Adaptive · Navigation Compose · Hilt · Room · DataStore · WorkManager · OkHttp · libtorrent4j (libtorrent 2) · kotlinx.coroutines · Bouncy Castle (BLAKE3)
+Kotlin 2.4 · Jetpack Compose (BOM 2026.11) · Material 3 1.5 (Expressive APIs) · Material 3 Adaptive · Navigation Compose · Hilt · Room · DataStore · WorkManager · OkHttp · libtorrent4j (libtorrent 2) · kotlinx.coroutines
 
 ## Project layout
 

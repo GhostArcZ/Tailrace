@@ -14,13 +14,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +48,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.tailrace.app.BuildConfig
@@ -228,7 +227,6 @@ private fun openStorePage(context: Context, packageName: String) {
 
 internal enum class License(val title: String, @RawRes val text: Int) {
     APACHE_2_0("Apache License 2.0", R.raw.license_apache_2_0),
-    MIT_BOUNCY_CASTLE("MIT License", R.raw.license_bouncy_castle),
     MIT_LIBTORRENT4J("MIT License", R.raw.license_libtorrent4j),
     BSD_LIBTORRENT("BSD 3-Clause License", R.raw.license_libtorrent),
     OFL_GOOGLE_SANS_FLEX("SIL Open Font License 1.1", R.raw.license_ofl_google_sans_flex),
@@ -245,12 +243,10 @@ internal data class OpenSourceComponent(val name: String, val authors: String, v
  */
 internal val OpenSourceComponents = listOf(
     OpenSourceComponent("AndroidX and Jetpack Compose", "The Android Open Source Project", License.APACHE_2_0),
-    OpenSourceComponent("Material Components for Android", "Google LLC", License.APACHE_2_0),
     OpenSourceComponent("Dagger and Hilt", "The Dagger Authors", License.APACHE_2_0),
     OpenSourceComponent("Kotlin and kotlinx", "JetBrains s.r.o. and Kotlin contributors", License.APACHE_2_0),
     OpenSourceComponent("OkHttp and Okio", "Square, Inc.", License.APACHE_2_0),
     OpenSourceComponent("Public Suffix List (bundled with OkHttp)", "The Public Suffix List contributors", License.MPL_2_0_PUBLIC_SUFFIX),
-    OpenSourceComponent("Bouncy Castle", "The Legion of the Bouncy Castle Inc.", License.MIT_BOUNCY_CASTLE),
     OpenSourceComponent("libtorrent4j", "FrostWire and contributors", License.MIT_LIBTORRENT4J),
     OpenSourceComponent("libtorrent (Rasterbar)", "Arvid Norberg and contributors", License.BSD_LIBTORRENT),
     // Guava ListenableFuture, Error Prone annotations, JSR 305, JSpecify, JetBrains annotations, javax.inject, Jakarta Inject.
@@ -274,13 +270,15 @@ internal fun LicensesContent(modifier: Modifier = Modifier) {
     val open = OpenSourceComponents.getOrNull(openIndex)
     BackHandler(enabled = open != null) { openIndex = -1 }
 
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.xxl
+    // Nothing where the sheet leaves the room for the navigation bar already.
+    val bottom = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     if (open == null) {
         Column(
             modifier = modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = bottom),
+                .windowInsetsPadding(bottom)
+                .padding(bottom = Spacing.xxl),
         ) {
             Text(
                 stringResource(R.string.licenses_title),
@@ -329,7 +327,7 @@ internal fun LicensesContent(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LicenseText(component: OpenSourceComponent, onBack: () -> Unit, bottom: Dp, modifier: Modifier) {
+private fun LicenseText(component: OpenSourceComponent, onBack: () -> Unit, bottom: WindowInsets, modifier: Modifier) {
     val resources = LocalResources.current
     val text by produceState<String?>(initialValue = null, key1 = component.license) {
         value = withContext(Dispatchers.IO) {
@@ -365,7 +363,8 @@ private fun LicenseText(component: OpenSourceComponent, onBack: () -> Unit, bott
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = Spacing.xxl, end = Spacing.xxl, top = Spacing.m, bottom = bottom),
+                    .windowInsetsPadding(bottom)
+                    .padding(start = Spacing.xxl, end = Spacing.xxl, top = Spacing.m, bottom = Spacing.xxl),
             )
         }
     }
