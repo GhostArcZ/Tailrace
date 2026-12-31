@@ -74,7 +74,8 @@ class LiveMuxTest {
 
     @Test
     fun `the video is combined while its last part is still on the way`() = runBlocking {
-        hls.slow("/ts/seg2.ts", 1_000)
+        // Joining rests for a second between two parts: the last one has to take longer than that.
+        hls.slow("/ts/seg2.ts", 3_000)
         val id = newStream()
         val remux = GrowingRemuxer()
         val job = launch(Dispatchers.IO) { task(id, remux).run() }
