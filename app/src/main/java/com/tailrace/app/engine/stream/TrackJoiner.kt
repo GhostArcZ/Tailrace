@@ -23,7 +23,7 @@ internal class JoinedTrack(val done: File, val files: List<File>)
  * the stream has discontinuities), while the download goes on: whatever has come in without a
  * gap before it is appended, so little is left to do once the last part is here. A fragmented
  * MP4 gets its init part at the start of every file, and a transport stream's packets are numbered
- * on from part to part ([PacketNumbers]).
+ * on from part to part ([PacketNumbers]) and its pictures lose what is empty behind them ([PictureEnds]).
  *
  * A run being written is `t<k>-g<n>.join.tmp`, renamed to its [JoinedTrack.files] entry once
  * complete. How far the joining got is kept in `t<k>.joined` ("next part, bytes of the run
@@ -280,16 +280,24 @@ internal class TrackJoiner(
     }
 
     private fun appendPackets(source: FileChannel, from: Long, end: Long, out: FileChannel) {
-        val bytes = ByteArray(PacketNumbers.BUFFER_BYTES)
+        var bytes = ByteArray(PacketNumbers.BUFFER_BYTES)
         var at = from
+        // At the start of [bytes]: a picture whose end hasn't been read yet.
+        var held = 0
         while (at < end) {
-            val size = minOf(bytes.size.toLong(), end - at).toInt()
-            val read = ByteBuffer.wrap(bytes, 0, size)
-            while (read.hasRemaining()) if (source.read(read, at + read.position()) < 0) throw IOException("A part became shorter while it was joined")
-            numbers.carryOn(bytes, size, startsPart = at == from)
-            val write = ByteBuffer.wrap(bytes, 0, size)
-            while (write.hasRemaining()) out.write(write)
+            if (held > bytes.size / 2) bytes = bytes.copyOf(bytes.size * 2)
+            val size = minOf((bytes.size - held).toLong(), end - at).toInt()
+            val read = ByteBuffer.wrap(bytes, held, size)
+            while (read.hasRemaining()) if (source.read(read, at + read.position() - held) < 0) throw IOException("A part became shorter while it was joined")
+            numbers.carryOn(bytes, held + size, startsPart = at == from, from = held)
             at += size
+            val all = held + size
+            // No picture is that big: what is broken isn't collected for ever.
+            val ready = PictureEnds.trim(bytes, all, isEnd = at == end || all >= LONGEST_PICTURE_BYTES)
+            val write = ByteBuffer.wrap(bytes, 0, ready)
+            while (write.hasRemaining()) out.write(write)
+            held = all - ready
+            bytes.copyInto(bytes, 0, ready, all)
         }
     }
 
@@ -313,6 +321,8 @@ internal class TrackJoiner(
     private companion object {
         /** Enough of a part to see whether it begins with a tag. */
         const val TAG_HEADER_BYTES = 10
+
+        const val LONGEST_PICTURE_BYTES = 8 shl 20
     }
 }
 
