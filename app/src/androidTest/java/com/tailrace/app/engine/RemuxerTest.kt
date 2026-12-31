@@ -461,10 +461,11 @@ class RemuxerTest {
 
     private fun joinEnded(name: String, parts: List<ByteArray>): File {
         val numbers = PacketNumbers()
+        val pictures = PictureEnds()
         val bytes = (listOfNotNull(TransportHead.of(parts.first())) + parts).map { part ->
             part.copyOf().also {
                 numbers.carryOn(it, it.size)
-                PictureEnds.trim(it, it.size, isEnd = true)
+                pictures.trim(it, it.size) { false }
             }
         }.reduce(ByteArray::plus)
         return File(dir, name).also { it.writeBytes(bytes + TransportTail.of(bytes, bytes)!!) }

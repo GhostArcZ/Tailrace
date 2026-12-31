@@ -21,7 +21,8 @@ internal class JoinedTrack(val done: File, val files: List<File>)
 /**
  * Joins one track's parts, in order, into one file per run of the same timeline (one, unless
  * the stream has discontinuities), while the download goes on: whatever has come in without a
- * gap before it is appended, so little is left to do once the last part is here. A fragmented
+ * gap before it is appended, so little is left to do once the last part is here (a part
+ * that may end with something empty waits for the one behind it: see [PictureEnds]). A fragmented
  * MP4 gets its init part at the start of every file, and a transport stream's packets are numbered
  * on from part to part ([PacketNumbers]) and its pictures lose what is empty behind them ([PictureEnds]).
  *
@@ -56,6 +57,7 @@ internal class TrackJoiner(
 
     /** Of the run being written. */
     private var numbers = PacketNumbers()
+    private var pictures = PictureEnds()
 
     val done: Boolean get() = joined.done.exists()
 
@@ -126,6 +128,7 @@ internal class TrackJoiner(
         next = first
         kept = 0L
         numbers = PacketNumbers()
+        pictures = PictureEnds()
     }
 
     /** Appends every part that is here and has none missing before it. */
@@ -143,15 +146,20 @@ internal class TrackJoiner(
                 val runStart = track.hasInit && next == starts[run]
                 val init = if (runStart) arrived(dir, k, 0) else null
                 if (part == null || runStart && init == null) break
+                val wanted = wanted(part, startsRun = next == starts[run])
+                val isLast = next + 1 == starts[run + 1]
+                val behind = if (isLast) null else arrived(dir, k, next + 1)
+                // Whether what is empty at its end is behind a picture or in one is seen in the part behind it.
+                if (!isLast && behind == null && holdsPackets(part, wanted) && PictureEnds.mayEndEmpty(readEnd(part, wanted))) break
                 val channel = out ?: RandomAccessFile(tmpOf(run), "rw").channel.also {
                     it.truncate(kept)
                     it.position(kept)
                     out = it
                 }
-                val wanted = wanted(part, startsRun = next == starts[run])
                 if (next == starts[run]) written += beginRun(init, part, wanted, channel)
                 if (init != null) written += append(init, channel)
-                written += append(part, channel, wanted)
+                val start by lazy(LazyThreadSafetyMode.NONE) { behind?.let { read(it, wanted(it, startsRun = false)) } }
+                written += append(part, channel, wanted) { pid -> !isLast && start?.let { PictureEnds.startsWithPicture(it, pid) } != true }
                 appended += next
                 next++
                 if (next == starts[run + 1]) {
@@ -161,6 +169,7 @@ internal class TrackJoiner(
                     channel.close()
                     out = null
                     numbers = PacketNumbers()
+                    pictures = PictureEnds()
                     save(next, 0L)
                     kept = 0L
                     written = 0L
@@ -217,6 +226,9 @@ internal class TrackJoiner(
         ByteArray(minOf(wanted.last + 1 - wanted.first, TransportHead.SEARCH_BYTES.toLong()).toInt()).also(source::readFully)
     }
 
+    /** The end of the [wanted] bytes of [part], as much of it as a start is looked for in. */
+    private fun readEnd(part: File, wanted: LongRange) = read(part, maxOf(wanted.first, wanted.last + 1 - TransportHead.SEARCH_BYTES)..wanted.last)
+
     /** So that the last picture and sound aren't lost: see [TransportTail]. */
     private fun endLastUnits(run: Int, out: FileChannel) {
         val size = out.position()
@@ -262,12 +274,12 @@ internal class TrackJoiner(
         }
     }
 
-    /** Appends the [wanted] bytes of [part]. Returns how much that was. */
-    private fun append(part: File, out: FileChannel, wanted: LongRange = 0 until part.length()): Long = FileInputStream(part).channel.use { source ->
+    /** Appends the [wanted] bytes of [part]; for [goesOn] see [PictureEnds.trim]. Returns how much that was. */
+    private fun append(part: File, out: FileChannel, wanted: LongRange = 0 until part.length(), goesOn: (Int) -> Boolean = { true }): Long = FileInputStream(part).channel.use { source ->
         val from = wanted.first
         val end = wanted.last + 1
         if (holdsPackets(part, wanted)) {
-            appendPackets(source, from, end, out)
+            appendPackets(source, from, end, out, goesOn)
             return end - from
         }
         var at = from
@@ -279,7 +291,7 @@ internal class TrackJoiner(
         maxOf(0, end - from)
     }
 
-    private fun appendPackets(source: FileChannel, from: Long, end: Long, out: FileChannel) {
+    private fun appendPackets(source: FileChannel, from: Long, end: Long, out: FileChannel, goesOn: (Int) -> Boolean) {
         var bytes = ByteArray(PacketNumbers.BUFFER_BYTES)
         var at = from
         // At the start of [bytes]: a picture whose end hasn't been read yet.
@@ -292,8 +304,9 @@ internal class TrackJoiner(
             numbers.carryOn(bytes, held + size, startsPart = at == from, from = held)
             at += size
             val all = held + size
-            // No picture is that big: what is broken isn't collected for ever.
-            val ready = PictureEnds.trim(bytes, all, isEnd = at == end || all >= LONGEST_PICTURE_BYTES)
+            var ready = pictures.trim(bytes, all, goesOn.takeIf { at == end })
+            // Hardly a picture is that big: what is broken isn't collected for ever.
+            if (all - ready >= LONGEST_PICTURE_BYTES) ready = pictures.trim(bytes, all) { true }
             val write = ByteBuffer.wrap(bytes, 0, ready)
             while (write.hasRemaining()) out.write(write)
             held = all - ready

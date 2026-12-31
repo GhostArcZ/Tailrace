@@ -254,7 +254,9 @@ result without re-encoding.
   extractor needs help for that. It takes a jump in the numbers of a transport stream's packets for lost data
   and drops the picture and the sound it is reading, and many servers number each part from 0: so the packets
   are numbered on from part to part, except inside a part or where something really is cut short
-  (`PacketNumbers`). A packet that is sent twice counts once. The extractor also drops the last picture and
+  (`PacketNumbers`). A packet that is sent twice counts once. Empty bytes behind a picture would give its time
+  to the next, so they are taken away (`PictureEnds`), but only once the next picture shows that it is over:
+  the last picture of a part is looked at together with the part behind it. The extractor also drops the last picture and
   sound of a file, because only the next tells it where they end: so an empty start of each is put behind
   every run (`TransportTail`). And it moves whatever is earlier than the first time it sees, often the first
   sound, onto that time: so every run begins with an empty piece of sound that is earlier than all
