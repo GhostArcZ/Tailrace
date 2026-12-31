@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 /**
  * A page sized with viewport-height units (100vh, 100dvh) must see the real height in the Browser
  * tab. Hosted by Compose without match-parent layout params, the WebView measured zero and sites'
- * modals, such as seedr.cc's login form, collapsed to nothing.
+ * modals, such as a login form, collapsed to nothing.
  */
 class WebViewViewportTest {
     @get:Rule
