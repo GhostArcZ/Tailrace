@@ -27,10 +27,10 @@ internal class PacketNumbers private constructor(private val streams: MutableMap
         var isNewPart = false
     }
 
-    /** Changes the numbers of the packets in the first [size] bytes of [bytes], which begin with one. [startsPart]: a new part begins with them. */
-    fun carryOn(bytes: ByteArray, size: Int, startsPart: Boolean = true) {
+    /** Changes the numbers of the packets of [bytes] between [from] and [size], where one begins. [startsPart]: a new part begins with them. */
+    fun carryOn(bytes: ByteArray, size: Int, startsPart: Boolean = true, from: Int = 0) {
         if (startsPart) streams.values.forEach { it.isNewPart = true }
-        for (at in 0..size - PACKET step PACKET) {
+        for (at in from..size - PACKET step PACKET) {
             if (bytes[at] == SYNC) carryOn(bytes, at, (bytes.at(at + 1) and 0x1f shl 8) or bytes.at(at + 2))
         }
     }

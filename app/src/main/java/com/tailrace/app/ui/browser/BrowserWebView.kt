@@ -121,7 +121,7 @@ object BrowserWebView {
      * A configured WebView that fills whatever hosts it. The explicit match-parent layout params are
      * needed: Compose's AndroidView hosts a view with none as if its height were "wrap content", and
      * the engine then resolves viewport-height units (100vh, 100dvh) to zero, so anything a site
-     * sizes with them, like seedr.cc's login form, collapses to nothing. [first] runs before anything
+     * sizes with them, like a login form in a pop-up, collapses to nothing. [first] runs before anything
      * else is done with it (a private tab's profile can only be set then); [cookies] is its cookie store.
      */
     fun create(context: Context, cookies: () -> CookieManager = CookieManager::getInstance, first: (PageWebView) -> Unit = {}): WebView =

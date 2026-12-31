@@ -18,7 +18,10 @@ internal object TransportHead {
     /** A server that starts its clock again in every part needn't start it at the very same time: a tenth of a second earlier is enough. */
     private const val MARGIN = 9_000L
 
-    /** The bytes to put before a stream that begins with [start] (whole packets); null when it doesn't have both picture and sound, which alone needs none. */
+    /** Of sound that isn't in what is looked at, behind big pictures or in a later part: [PacketNumbers] has it go on from the head, whatever it is. */
+    private const val ANY_NUMBER = 2
+
+    /** The bytes to put before a stream that begins with [start] (whole packets); null when it doesn't have both picture and sound, which alone needs none. Its sound may come later than that. */
     fun of(start: ByteArray): ByteArray? {
         val tables = TransportTail.tables(start) ?: return null
         val sound = tables.streams.firstOrNull { it.isSound } ?: return null
@@ -27,7 +30,7 @@ internal object TransportHead {
         // The clock starts over every 26 hours: earlier is what is a little behind, however the numbers read.
         val first = times.reduceOrNull { a, b -> if (PackedAudio.apart(b, a).let { it != null && it < 0 }) b else a } ?: return null
         val number = (0..start.size - PACKET step PACKET).firstOrNull { TransportTail.pidOf(start, it) == sound.pid && start[it + 3].toInt() and 0x10 != 0 }
-            ?.let { start[it + 3].toInt() and 0xf } ?: return null
+            ?.let { start[it + 3].toInt() and 0xf } ?: ANY_NUMBER
         val time = maxOf(0, first - MARGIN)
         return tables.packets + TransportTail.packet(sound.pid, number - 2 and 0xf, soundAt(time)) + TransportTail.packet(sound.pid, number - 1 and 0xf, TransportTail.SOUND_START)
     }

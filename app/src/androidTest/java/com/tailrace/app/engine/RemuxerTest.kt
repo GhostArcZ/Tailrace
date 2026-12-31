@@ -9,6 +9,7 @@ import com.tailrace.app.engine.android.AndroidRemuxer
 import com.tailrace.app.engine.stream.GrowingFile
 import com.tailrace.app.engine.stream.PacketNumbers
 import com.tailrace.app.engine.stream.PartContent
+import com.tailrace.app.engine.stream.PictureEnds
 import com.tailrace.app.engine.stream.TransportHead
 import com.tailrace.app.engine.stream.TransportTail
 import com.tailrace.app.engine.stream.mux
@@ -460,7 +461,13 @@ class RemuxerTest {
 
     private fun joinEnded(name: String, parts: List<ByteArray>): File {
         val numbers = PacketNumbers()
-        val bytes = (listOfNotNull(TransportHead.of(parts.first())) + parts).map { part -> part.copyOf().also { numbers.carryOn(it, it.size) } }.reduce(ByteArray::plus)
+        val pictures = PictureEnds()
+        val bytes = (listOfNotNull(TransportHead.of(parts.first())) + parts).map { part ->
+            part.copyOf().also {
+                numbers.carryOn(it, it.size)
+                pictures.trim(it, it.size) { false }
+            }
+        }.reduce(ByteArray::plus)
         return File(dir, name).also { it.writeBytes(bytes + TransportTail.of(bytes, bytes)!!) }
     }
 
@@ -681,6 +688,30 @@ class RemuxerTest {
         AndroidRemuxer().mux(listOf(listOf(joinEnded("last-a.ts", *first), joinEnded("last-b.ts", *shifted))), out)
         assertEquals("pictures", 180, pictures(out).size)
         assertPlayable(out, seconds = 12.0)
+    }
+
+    /** [part] with a byte that means nothing behind every picture whose last packet has room for one. */
+    private fun emptyBehindPictures(part: ByteArray): ByteArray = part.copyOf().also { b ->
+        val packets = b.indices.step(188).filter { TransportTail.pidOf(b, it) == 0x100 && b[it + 3].toInt() and 0x10 != 0 }
+        packets.zipWithNext().filter { (_, next) -> b[next + 1].toInt() and 0x40 != 0 }.map { it.first }.plus(packets.last()).forEach { at ->
+            val filling = b[at + 4].toInt() and 0xff
+            if (b[at + 3].toInt() and 0x20 == 0 || filling < 3 || b[at + 5].toInt() != 0) return@forEach
+            b[at + 4] = (filling - 1).toByte()
+            b.copyInto(b, at + 4 + filling, at + 5 + filling, at + 188)
+            b[at + 187] = 0
+        }
+    }
+
+    /** Android's reader gives what is left of a picture's packet to the next one, and its time with it. */
+    @Test
+    fun picturesWithSomethingEmptyBehindThemKeepTheirTime() {
+        val parts = bytesOf(*first)
+        val dirty = parts.map(::emptyBehindPictures)
+        assertTrue("something is empty", parts.zip(dirty).none { (a, b) -> a.contentEquals(b) })
+        val (wanted, out) = File(dir, "empty0.mp4") to File(dir, "empty1.mp4")
+        AndroidRemuxer().muxFiles(listOf(joinEnded("empty0.ts", parts)), wanted)
+        AndroidRemuxer().muxFiles(listOf(joinEnded("empty1.ts", dirty)), out)
+        assertEquals(samples(wanted), samples(out))
     }
 
     /** Android's reader takes a packet that isn't where it should be for the end: only whole ones are joined. */
