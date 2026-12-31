@@ -28,6 +28,23 @@ class TransportHeadTest {
         assertEquals(numbers[1] + 1 and 0xf, numbers[2])
     }
 
+    /** Big pictures can fill all that is looked at, and the first part. */
+    @Test
+    fun soundThatComesLaterHasAHeadToo() {
+        val own = seg.indices.step(188).map { seg.copyOfRange(it, it + 188) }
+        val sound = own.first { TransportTail.pidOf(it, 0) == 0x101 }
+        val silent = own.filter { TransportTail.pidOf(it, 0) != 0x101 }.reduce(ByteArray::plus)
+        val head = TransportHead.of(silent)!!
+        assertEquals(4 * 188, head.size)
+        assertEquals("a tenth of a second before the picture", 138_000L - 9_000, PackedAudio.timeIn(head, 2 * 188))
+        // Whatever the sound is numbered from, it goes on from the head, and also in the part after.
+        for (parts in listOf(listOf(silent + sound), listOf(silent, sound))) for (number in 0..15) {
+            val joined = HlsFixtures.numbered(listOf(head) + parts.dropLast(1) + parts.last().copyOf().also { it[it.size - 185] = (it[it.size - 185].toInt() and 0xf0 or number).toByte() })
+            val numbers = joined.indices.step(188).filter { TransportTail.pidOf(joined, it) == 0x101 }.map { joined[it + 3].toInt() and 0xf }
+            assertEquals(listOf(0, 1, 2), numbers)
+        }
+    }
+
     @Test
     fun whereTheSoundStartsIsReadFromTheSoundItself() {
         assertEquals("not the empty piece a file begins with", 135_910L, PackedAudio.firstSound(TransportHead.of(seg)!! + seg))
