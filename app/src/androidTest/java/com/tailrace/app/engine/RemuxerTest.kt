@@ -529,7 +529,7 @@ class RemuxerTest {
 
     /**
      * The MP4's own tables say that all its pictures play: a player that goes by them leaves out what
-     * lies outside the "edit" of the track. The picture is the first track.
+     * lies behind the end of the track. The picture is the first track, and has no edits.
      */
     private fun assertAllPicturesPlay(file: File) {
         val b = file.readBytes()
@@ -538,11 +538,7 @@ class RemuxerTest {
         val (movie, track) = box("moov") to box("trak")
         val perMovieSecond = u(box("mvhd", movie) + 8).toDouble()
         val perSecond = u(box("mdhd", track) + 8).toDouble()
-        val edit = box("elst", track)
-        if (edit > box("mdhd", track)) return
-        // One that comes before it, from "-1", says only how much later the pictures start.
-        val last = edit + 4 + 12 * (u(edit).toInt() - 1)
-        val end = u(last + 4) / perSecond + u(last) / perMovieSecond
+        val end = u(box("tkhd", track) + 16) / perMovieSecond
         fun table(name: String) = box(name, track).let { at -> (0 until u(at).toInt()).flatMap { i -> List(u(at + 4 + i * 8).toInt()) { u(at + 8 + i * 8) } } }
         val shown = table("stts").runningFold(0L, Long::plus).zip(table("ctts")) { stored, later -> (stored + later) / perSecond }
         // Fifteen a second: the last one shows as long as the others, no less and no more.
@@ -550,21 +546,25 @@ class RemuxerTest {
     }
 
     /**
-     * The pictures of [file] start [us] after its sound, said so that more players take it: with a pause,
-     * and then an edit from the very first picture. The picture is the first track.
+     * The pictures of [file] start [us] after its sound by its own tables, said so that every player takes it:
+     * the pictures have no edits, and the sound an empty one at most. The picture is the first track.
      */
     private fun assertPicturesStart(us: Double, file: File) {
         val b = file.readBytes()
         fun u(at: Int) = (0..3).fold(0L) { n, i -> n shl 8 or (b[at + i].toLong() and 0xff) }
-        fun box(name: String, from: Int = 0) = (from until b.size - 4).first { at -> name.indices.all { b[at + it] == name[it].code.toByte() } } + 8
-        val (movie, track) = box("moov") to box("trak")
-        val edit = box("elst", track)
-        assertEquals("a pause and an edit", 2L, u(edit))
-        assertEquals("the pause", -1, u(edit + 8).toInt())
-        assertEquals("how long it is", us, u(edit + 4) * 1_000_000.0 / u(box("mvhd", movie) + 8), 1_000.0)
-        assertEquals("one clock for the movie and its pictures", u(box("mdhd", track) + 8), u(box("mvhd", movie) + 8))
-        // The pictures are stored from a key frame on, which shows first.
-        assertEquals("the first picture", u(box("ctts", track) + 8), u(edit + 20))
+        fun find(name: String, from: Int, to: Int) = (from until to - 4).firstOrNull { at -> name.indices.all { b[at + it] == name[it].code.toByte() } }?.plus(8)
+        val movie = find("moov", 0, b.size)!!
+        val picture = find("trak", movie, b.size)!!
+        val sound = find("trak", picture, b.size)!!
+        assertEquals("edits of the pictures", null, find("edts", picture, sound))
+        // They are stored from a key frame on, which shows first.
+        val pictures = u(find("ctts", picture, sound)!! + 8) * 1e6 / u(find("mdhd", picture, sound)!! + 8)
+        val pause = find("elst", sound, b.size)?.let { edit ->
+            assertEquals("a pause and all of it", listOf(2L, -1, 0), listOf(u(edit), u(edit + 8).toInt().toLong(), u(edit + 20)))
+            assertEquals("one clock", u(find("mdhd", sound, b.size)!! + 8), u(find("mvhd", movie, b.size)!! + 8))
+            u(edit + 4) * 1e6 / u(find("mvhd", movie, b.size)!! + 8)
+        } ?: 0.0
+        assertEquals("how much later", us, pictures - pause, 1_000.0)
     }
 
     /** Nothing of what was sent may be missing from the video, whatever the server does with its numbers. */

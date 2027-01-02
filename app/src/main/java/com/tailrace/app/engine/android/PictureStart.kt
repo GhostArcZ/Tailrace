@@ -7,133 +7,151 @@ import java.io.IOException
 import kotlin.math.roundToLong
 
 /**
- * Says in an MP4 how much later than the sound its pictures start, in the way more players take.
- * Pictures that are stored in another order than they are shown wait in the file (see [PictureEnd]), and
- * an "edit" takes that wait off. When they start after the sound, the system's writer takes off less
- * instead. That is right by the rules, but many players (all that use FFmpeg, and Chromium) show the
- * first picture where the edit starts, so the sound came late by as much as the pictures wait: up to
- * a quarter of a second at a low frame rate. An empty edit first, then one that starts with the first
- * picture, says the same and is taken by those. Firefox counts that empty edit by the clock of the
- * pictures and not, as it should, by the movie's: so the movie gets the same clock.
+ * Says in an MP4 how much later than the sound its pictures start, in a way that FFmpeg, Chromium,
+ * Firefox, VLC and Android all take.
+ * Pictures that are stored in another order than they are shown wait in the file (see [PictureEnd]). The
+ * system's writer says both that wait and a later start with "edits" of the picture's track. That is right
+ * by the rules, but players differ in what they make of it: FFmpeg and Chromium show the first picture
+ * where the edit starts, Firefox counts an empty edit by another clock, and VLC shows all pictures after
+ * an empty edit one too early. So the sound came late, by up to a quarter of a second at a low frame rate.
  *
- * Still open: VLC shows the pictures one picture's length too early this way (77 ms at 13 a second,
- * 40 ms at 25), and at the right time as the system's writer had it.
+ * Without edits there is nothing to differ in: each picture has its own time. What the pictures start
+ * later than they wait is added to those times. When they wait longer than that, the sound starts later
+ * instead, with an empty edit: sound doesn't wait, and all players take it there.
  */
 internal object PictureStart {
-    /** What to write in place of the edits, which are [at] and go to [end]; what is behind them in the movie's box moves. */
+    /** What to write: [added] goes in at [at], and what is behind it in the movie's box moves. */
     class Change(
         private val at: Long,
-        private val end: Long,
-        private val edits: ByteArray,
-        /** The boxes the edits are in, by where they are, and how big each is now. */
+        private val added: ByteArray,
+        /** The boxes [added] is in, by where they are, and how big each is now. */
         private val around: Map<Long, Long>,
         private val movieEnd: Long,
         /** How big the empty box behind the movie's is that gives the room; null at the end of the file, which grows. */
         private val spare: Long?,
-        /** Numbers to write over others, by where they are now: they say the same by the new clock. */
+        /** Numbers to write over others, by where they are now. */
         private val numbers: Map<Long, Long>,
+        /** The table of how long pictures wait, when all wait [longer]. */
+        private val waits: Waits?,
+        private val longer: Long,
     ) {
-        private val grows = edits.size - (end - at)
-
         fun write(file: PlacedBytes) {
             // Before anything moves.
             for ((place, value) in numbers) file.write(place, number(value))
-            if (grows > 0) {
-                var left = movieEnd
-                while (left > end) {
-                    val n = minOf(left - end, CHUNK_BYTES).toInt()
-                    left -= n
-                    file.write(left + grows, file.read(left, n))
-                }
-                // Gone if it was just as big.
-                if (spare != null && spare > grows) file.write(movieEnd + grows, number(spare - grows) + "free".toByteArray())
-                for ((box, size) in around) file.write(box, number(size + grows))
+            if (waits != null) addToAll(file, waits)
+            if (added.isEmpty()) return
+            var left = movieEnd
+            while (left > at) {
+                val n = minOf(left - at, CHUNK_BYTES).toInt()
+                left -= n
+                file.write(left + added.size, file.read(left, n))
             }
-            file.write(at, edits)
+            // Gone if it was just as big.
+            if (spare != null && spare > added.size) file.write(movieEnd + added.size, number(spare - added.size) + "free".toByteArray())
+            for ((box, size) in around) file.write(box, number(size + added.size))
+            file.write(at, added)
+        }
+
+        private fun addToAll(file: PlacedBytes, waits: Waits) {
+            var done = 0L
+            while (done < waits.entries) {
+                val n = minOf(waits.entries - done, CHUNK_BYTES / 8).toInt()
+                val from = waits.at + done * 8
+                val bytes = file.read(from, n * 8)
+                for (i in 0 until n) number(number(bytes, i * 8 + 4) + longer).copyInto(bytes, i * 8 + 4)
+                file.write(from, bytes)
+                done += n
+            }
         }
     }
+
+    /** Where the entries of the table are, and how many: how many pictures, and how long they wait. */
+    class Waits(val at: Long, val entries: Long)
 
     /** What has to change in [file], which is only read; null for nothing, also when it isn't as the system's writer makes them. */
     fun plan(file: PlacedBytes): Change? {
         val all = boxes(file, 0, file.size)
         val movie = all.singleOrNull { it.name == "moov" } ?: return null
         val inMovie = boxes(file, movie.body, movie.end)
-        val header = inMovie.one("mvhd") ?: return null
-        val movieClock = perSecond(file, header)
-        for (track in inMovie.filter { it.name == "trak" }) {
-            val inTrack = boxes(file, track.body, track.end)
-            val media = inTrack.one("mdia") ?: continue
-            val inMedia = boxes(file, media.body, media.end)
-            val kind = inMedia.one("hdlr") ?: continue
-            if (String(file.read(kind.body + 8, 4), Charsets.ISO_8859_1) != "vide") continue
-            val clock = perSecond(file, inMedia.one("mdhd") ?: return null)
-            val info = inMedia.one("minf") ?: return null
-            val table = boxes(file, info.body, info.end).one("stbl") ?: return null
-            val first = firstShown(file, boxes(file, table.body, table.end)) ?: return null
+        val header = inMovie.one("mvhd")?.takeIf { isShort(file, it) } ?: return null
+        val tracks = inMovie.filter { it.name == "trak" }.map { Track(file, it) }
+        val picture = tracks.singleOrNull { it.kind == "vide" } ?: return null
+        val sound = tracks.singleOrNull { it.kind == "soun" } ?: return null
+        val outer = picture.boxes.one("edts") ?: return null
+        val edits = edits(file, boxes(file, outer.body, outer.end).one("elst") ?: return null) ?: return null
+        val movieClock = clock(file, header)
+        val table = picture.table.one("ctts")
+        if (table != null && !isShort(file, table)) return null
 
-            val outer = inTrack.one("edts") ?: return null
-            val list = boxes(file, outer.body, outer.end).one("elst") ?: return null
-            val edits = edits(file, list) ?: return null
-            val empty = if (edits.size == 2 && edits[0].from == -1L) edits[0].lasts else 0L
-            if (edits.size != if (empty > 0) 2 else 1) return null
-            val edit = edits.last()
-            // How long after the edit starts the first picture shows. None: it is as it should be.
-            val late = first - edit.from
-            if (edit.from < 0 || late <= 0) return null
-            // A movie of many hours keeps its own clock: the numbers would get too big.
-            val numbers = inNewClock(file, header, inMovie, movieClock, clock)
-            val newClock = if (numbers != null) clock else movieClock
-            val pause = late * newClock / clock
-            val start = (empty * newClock / movieClock + pause).roundToLong()
-            val lasts = (edit.lasts * newClock / movieClock - pause).roundToLong()
-            if (lasts <= 0 || listOf(start, lasts, first).any { it > Int.MAX_VALUE }) return null
-            val now = listOfNotNull(Edit(start, -1).takeIf { start > 0 }, Edit(lasts, first))
-            val bytes = byteArrayOf(0, 0, 0, 0) + number(now.size.toLong()) + now.map { number(it.lasts) + number(it.from) + number(1L shl 16) }.reduce(ByteArray::plus)
-            val grows = bytes.size - (list.end - list.body)
-            val around = listOf(movie, track, outer, list)
-            if (grows < 0 || around.any { it.body - it.at != HEADER_BYTES }) return null
-            val behind = all.firstOrNull { it.at == movie.end }
-            val spare = when {
-                movie.end == file.size -> null
-                behind?.name == "free" && (behind.size == grows || behind.size >= grows + HEADER_BYTES) -> behind.size
-                grows == 0L -> null
-                else -> return null
-            }
-            return Change(list.body, list.end, bytes, around.associate { it.at to it.size }, movie.end, spare, numbers.orEmpty())
-        }
-        return null
-    }
+        val empty = if (edits.size == 2 && edits[0].from == -1L) edits[0].lasts else 0L
+        if (edits.size != if (empty > 0) 2 else 1) return null
+        val edit = edits.last()
+        val first = firstShown(file, picture.table) ?: return null
+        // In the movie as it is, and by its own time without the edits.
+        val start = empty / movieClock + (first - edit.from) / picture.clock
+        // None: every player takes it as it is. Less: pictures are left out on purpose.
+        if (edit.from < 0 || first < edit.from || start <= 0) return null
+        val lasts = (edit.from - first) / picture.clock + edit.lasts / movieClock
+        if (lasts <= 0) return null
 
-    /**
-     * Everything in the movie's box that counts by the movie's clock, which goes from [old] to [new] ticks a
-     * second; null when it can't be said that way.
-     */
-    private fun inNewClock(file: PlacedBytes, header: Box, inMovie: List<Box>, old: Double, new: Double): Map<Long, Long>? {
         val numbers = HashMap<Long, Long>()
-        fun isShort(box: Box) = file.read(box.body, 1)[0].toInt() == 0
-        fun convert(at: Long) {
-            numbers[at] = (number(file.read(at, 4), 0) * new / old).roundToLong()
-        }
-        if (!isShort(header)) return null
-        convert(header.body + 16)
-        for (track in inMovie.filter { it.name == "trak" }) {
-            val inTrack = boxes(file, track.body, track.end)
-            val about = inTrack.one("tkhd")?.takeIf(::isShort) ?: return null
-            convert(about.body + 20)
-            val outer = inTrack.one("edts") ?: continue
-            val list = boxes(file, outer.body, outer.end).one("elst") ?: continue
-            if (!isShort(list)) return null
-            for (i in 0 until number(file.read(list.body + 4, 4), 0)) convert(list.body + 8 + i * 12)
-        }
+        // What it said is said elsewhere.
+        numbers[outer.at + 4] = number("free".toByteArray(), 0)
+        val later = (start * picture.clock).roundToLong() - first
+        val pictureStarts = maxOf(first, first + later) / picture.clock
+        val soundLasts = number(file.read(sound.header.body + 20, 4), 0) / movieClock
+        val soundStarts = if (later < 0) -later / picture.clock else 0.0
+        // Firefox counts an empty edit by the track's clock and not, as it should, by the movie's: so they are the same.
+        val newClock = if (later < 0) sound.clock else movieClock
+        fun ticks(seconds: Double) = (seconds * newClock).roundToLong()
+        numbers[header.body + 12] = newClock.toLong()
+        numbers[header.body + 16] = ticks(maxOf(pictureStarts + lasts, soundStarts + soundLasts))
+        numbers[picture.header.body + 20] = ticks(pictureStarts + lasts)
+        numbers[sound.header.body + 20] = ticks(soundStarts + soundLasts)
         if (numbers.values.any { it > Int.MAX_VALUE }) return null
-        numbers[header.body + 12] = new.toLong()
-        return numbers
+
+        if (later >= 0 && table != null) {
+            return Change(0, ByteArray(0), emptyMap(), movie.end, null, numbers, Waits(table.body + 8, number(file.read(table.body + 4, 4), 0)), later)
+        }
+        // The pictures don't wait and have no table of it: they get one that says the same of all.
+        val (at, added, inside) = if (later >= 0) {
+            val sizes = picture.table.one("stsz") ?: return null
+            val pictures = number(file.read(sizes.body + 8, 4), 0)
+            Triple(picture.tableBox.body, box("ctts", number(0) + number(1) + number(pictures) + number(later)), picture.path)
+        } else {
+            if (sound.boxes.one("edts") != null) return null
+            val list = number(0) + number(2) + edit(ticks(soundStarts), -1) + edit(ticks(soundLasts), 0)
+            Triple(sound.header.end, box("edts", box("elst", list)), listOf(sound.box))
+        }
+        val around = inside + movie
+        if (around.any { it.body - it.at != HEADER_BYTES }) return null
+        val behind = all.firstOrNull { it.at == movie.end }
+        val spare = when {
+            movie.end == file.size -> null
+            behind?.name == "free" && (behind.size == added.size.toLong() || behind.size >= added.size + HEADER_BYTES) -> behind.size
+            else -> return null
+        }
+        return Change(at, added, around.associate { it.at to it.size }, movie.end, spare, numbers, null, 0)
     }
 
-    /** When the picture that is shown first is, by the clock of its track: it is among the first ones stored. Null when none waits. */
+    /** A track's boxes, as far as they matter here. */
+    private class Track(file: PlacedBytes, val box: Box) {
+        val boxes = boxes(file, box.body, box.end)
+        val header = boxes.first { it.name == "tkhd" && isShort(file, it) }
+        private val media = boxes.first { it.name == "mdia" }
+        private val inMedia = boxes(file, media.body, media.end)
+        val kind = String(file.read(inMedia.first { it.name == "hdlr" }.body + 8, 4), Charsets.ISO_8859_1)
+        val clock = clock(file, inMedia.first { it.name == "mdhd" })
+        private val info = inMedia.first { it.name == "minf" }
+        val tableBox = boxes(file, info.body, info.end).first { it.name == "stbl" }
+        val table = boxes(file, tableBox.body, tableBox.end)
+        val path = listOf(box, media, info, tableBox)
+    }
+
+    /** When the picture that is shown first is, by the clock of its track: it is among the first ones stored. */
     private fun firstShown(file: PlacedBytes, tables: List<Box>): Long? {
         val lengths = entries(file, tables.one("stts") ?: return null)
-        val waits = entries(file, tables.one("ctts") ?: return null)
+        val waits = tables.one("ctts")?.let { entries(file, it) } ?: return 0
         return lengths.runningFold(0L, Long::plus).zip(waits) { stored, wait -> stored + wait }.minOrNull()
     }
 
@@ -157,8 +175,14 @@ internal object PictureStart {
         return (0 until count.toInt()).map { i -> Edit(number(bytes, i * 12), number(bytes, i * 12 + 4).toInt().toLong()) }
     }
 
+    private fun isShort(file: PlacedBytes, box: Box) = file.read(box.body, 1)[0].toInt() == 0
+
+    private fun edit(lasts: Long, from: Long) = number(lasts) + number(from) + number(1L shl 16)
+
+    private fun box(name: String, body: ByteArray) = number(HEADER_BYTES + body.size) + name.toByteArray() + body
+
     /** The ticks in a second that a movie's or a track's header counts in. */
-    private fun perSecond(file: PlacedBytes, header: Box): Double {
+    private fun clock(file: PlacedBytes, header: Box): Double {
         val long = file.read(header.body, 1)[0].toInt() == 1
         return number(file.read(header.body + if (long) 20 else 12, 4), 0).toDouble().also { if (it <= 0) throw IOException("No clock") }
     }
