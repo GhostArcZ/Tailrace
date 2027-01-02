@@ -119,6 +119,8 @@ class AndroidRemuxer internal constructor(
             // leaves a file nothing opens, so it is a failure of the whole remux, not a detail.
             started = false
             muxer.stop()
+            // Planned first: a file that isn't as expected stays as it is.
+            if (!webm) OpenFile(output).let { file -> runCatching { PictureStart.plan(file) }.getOrNull()?.write(file) }
         } catch (e: IOException) {
             throw e
         } catch (e: CancellationException) {

@@ -549,6 +549,24 @@ class RemuxerTest {
         assertEquals("the track ends when the last picture is over", shown.max() + 1 / 15.0, end, 0.005)
     }
 
+    /**
+     * The pictures of [file] start [us] after its sound, said so that more players take it: with a pause,
+     * and then an edit from the very first picture. The picture is the first track.
+     */
+    private fun assertPicturesStart(us: Double, file: File) {
+        val b = file.readBytes()
+        fun u(at: Int) = (0..3).fold(0L) { n, i -> n shl 8 or (b[at + i].toLong() and 0xff) }
+        fun box(name: String, from: Int = 0) = (from until b.size - 4).first { at -> name.indices.all { b[at + it] == name[it].code.toByte() } } + 8
+        val (movie, track) = box("moov") to box("trak")
+        val edit = box("elst", track)
+        assertEquals("a pause and an edit", 2L, u(edit))
+        assertEquals("the pause", -1, u(edit + 8).toInt())
+        assertEquals("how long it is", us, u(edit + 4) * 1_000_000.0 / u(box("mvhd", movie) + 8), 1_000.0)
+        assertEquals("one clock for the movie and its pictures", u(box("mdhd", track) + 8), u(box("mvhd", movie) + 8))
+        // The pictures are stored from a key frame on, which shows first.
+        assertEquals("the first picture", u(box("ctts", track) + 8), u(edit + 20))
+    }
+
     /** Nothing of what was sent may be missing from the video, whatever the server does with its numbers. */
     @Test
     fun allSoundAndPicturesOfTheSourceAreInTheVideo() {
@@ -559,6 +577,7 @@ class RemuxerTest {
             assertEquals("$name: sound", soundOf(source), soundIn(out))
             assertEquals("$name: pictures", 90, pictures(out).size)
             assertEquals("$name: in step", SOUND_AHEAD_US, soundAfterPicture(out).toDouble(), 1_000.0)
+            assertPicturesStart(-SOUND_AHEAD_US, out)
             assertAllPicturesPlay(out)
         }
     }
@@ -591,6 +610,7 @@ class RemuxerTest {
             assertEquals("$ms ms: sound", soundOf(source), soundIn(out))
             assertEquals("$ms ms: pictures", 90, pictures(out).size)
             assertEquals("$ms ms: in step", SOUND_AHEAD_US - ms * 1000, soundAfterPicture(out).toDouble(), 1_000.0)
+            assertPicturesStart(ms * 1000 - SOUND_AHEAD_US, out)
             assertAllPicturesPlay(out)
         }
     }
