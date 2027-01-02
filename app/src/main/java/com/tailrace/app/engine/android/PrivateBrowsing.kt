@@ -9,6 +9,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.HttpUrl
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -43,6 +44,13 @@ class PrivateBrowsing @Inject constructor() {
      * session it started in, so it never takes the cookies of a later one.
      */
     private val sent = ConcurrentHashMap<String, String>()
+
+    /**
+     * The session a download sheet on screen asks with, if it is a private one: what it starts isn't
+     * among the downloads yet, and needs the cookies as well. Its tab may be gone already, as one
+     * opened for nothing but a file closes by itself.
+     */
+    val inSheet = MutableStateFlow<String?>(null)
 
     /** The cookies of the private tabs, or null while there are none. */
     val cookies: CookieManager? get() = profile?.cookieManager

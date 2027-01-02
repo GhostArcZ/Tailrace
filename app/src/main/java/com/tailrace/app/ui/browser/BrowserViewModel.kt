@@ -289,6 +289,9 @@ class BrowserViewModel @Inject constructor(
         afterwards.launch {
             runCatching {
                 torrentFiles.clearPrivate()
+                // What is about to start isn't among the downloads yet.
+                privateBrowsing.inSheet.first { it != session }
+                startingState.first { it == null }
                 val theirs = { all: List<Download> -> all.filter { it.browserSession?.privateSession != null && !it.status.isFinished } }
                 kept.forgetPrivate(inUse = theirs(downloads.downloads.first()).map { it.url })
                 downloads.downloads.first { all -> theirs(all).none { it.browserSession?.privateSession == session } }

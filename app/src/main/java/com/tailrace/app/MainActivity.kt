@@ -10,7 +10,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.tailrace.app.background.DownloadNotifications
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -26,6 +26,7 @@ import com.tailrace.app.background.AppShortcuts
 import com.tailrace.app.data.settings.SettingsRepository
 import androidx.compose.runtime.CompositionLocalProvider
 import com.tailrace.app.ui.components.LocalSpeedFormat
+import com.tailrace.app.domain.model.AppSettings
 import com.tailrace.app.domain.model.Links
 import com.tailrace.app.domain.model.ThemeMode
 import com.tailrace.app.ui.navigation.TailraceApp
@@ -57,9 +58,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
-        // Until the screen has the settings, too: drawn before that, it would show the wrong theme for a moment.
-        var settingsReady = false
-        splash.setKeepOnScreenCondition { !settingsReady }
+        // Until the settings are read: drawn before that, the screen would show the wrong theme for a moment.
+        var shown = false
+        splash.setKeepOnScreenCondition { !shown }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         fullyDrawnReporter.addOnReportDrawnListener { (application as? com.tailrace.app.TailraceApp)?.onFirstScreen() }
@@ -72,10 +73,22 @@ class MainActivity : ComponentActivity() {
             handleDownloadIntent(intent)
             startAction = StartAction.of(intent.action)?.also { AppShortcuts.reportUsed(this, it) }
         }
+        val known = settingsRepository.lastRead
+        if (known != null) {
+            show(known)
+            shown = true
+        } else {
+            lifecycleScope.launch {
+                show(settingsRepository.settings.first())
+                shown = true
+            }
+        }
+    }
+
+    /** The app's screens, which begin with the settings as they were [read]. */
+    private fun show(read: AppSettings) {
         setContent {
-            val read by settingsRepository.settings.collectAsStateWithLifecycle(settingsRepository.lastRead)
-            val settings = read ?: return@setContent
-            SideEffect { settingsReady = true }
+            val settings by settingsRepository.settings.collectAsStateWithLifecycle(read)
             val dark = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false

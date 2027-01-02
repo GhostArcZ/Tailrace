@@ -201,6 +201,8 @@ fun TailraceApp(
         prefillStarts = start
         prefill = link
         prefillSession = session
+        // At once, not with the next picture: the tab it comes from may close before that.
+        appViewModel.sheetAsksWith(session, link)
         asked++
         newDownloadOpen = true
     }
@@ -214,6 +216,7 @@ fun TailraceApp(
         closeIntakeSheets()
         batchLinks = links
         batchSession = session
+        appViewModel.sheetAsksWith(session)
     }
 
     /** A link, or text with links in it, from outside the app: each kind to its own sheet. */
@@ -287,6 +290,8 @@ fun TailraceApp(
     }
 
     SideEffect { navFab.newDownload = { openNewDownload() } }
+    val sheetSession = prefillSession ?: batchSession
+    SideEffect { appViewModel.sheetAsksWith(sheetSession) }
 
     val running by appViewModel.running.collectAsStateWithLifecycle(0)
     val destinations = listOf(
