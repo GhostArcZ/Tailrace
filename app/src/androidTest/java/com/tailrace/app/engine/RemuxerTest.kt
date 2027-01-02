@@ -615,6 +615,21 @@ class RemuxerTest {
         }
     }
 
+    /** The sound starts 1, 127 and 477 ms after the pictures. */
+    @Test
+    fun soundThatStartsWithThePicturesOrAfterThemKeepsItsTime() {
+        for (ms in listOf(24L, 150L, 500L)) {
+            val source = bytesOf(*first).map { picturesLater(it, -ms * 90) }
+            val out = File(dir, "earlier.mp4")
+            AndroidRemuxer().muxFiles(listOf(joinEnded("earlier.ts", source)), out)
+            assertEquals("$ms ms: sound", soundOf(source), soundIn(out))
+            assertEquals("$ms ms: pictures", 90, pictures(out).size)
+            assertEquals("$ms ms: in step", SOUND_AHEAD_US + ms * 1000, soundAfterPicture(out).toDouble(), 1_000.0)
+            assertPicturesStart(-ms * 1000 - SOUND_AHEAD_US, out)
+            assertAllPicturesPlay(out)
+        }
+    }
+
     @Test
     fun allSoundAndPicturesOfSeparateTracksAreInTheVideo() {
         val video = bytesOf("split/video_seg0.ts", "split/video_seg1.ts", "split/video_seg2.ts").map(::restarted)

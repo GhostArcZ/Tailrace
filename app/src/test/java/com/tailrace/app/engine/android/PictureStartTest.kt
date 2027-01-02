@@ -65,6 +65,31 @@ class PictureStartTest {
     @Test
     fun theSoundStartsLaterWhenPicturesWaitLonger() = assertArrayEquals(start + media + soundWaits, fixed(start + media + waiting))
 
+    /** They start together: the sound waits as long as the first picture, 120 ms. */
+    @Test
+    fun theSoundWaitsForPicturesThatStartWithIt() = assertArrayEquals(
+        start + media + movie(
+            pictures(edits(40_000, 10_800).freed(), lasts = 197_760), sound(edits(5_760, -1, 192_000, 0), lasts = 197_760), clock = 48_000, lasts = 197_760,
+        ),
+        fixed(start + media + movie(pictures(edits(40_000, 10_800)), sound())),
+    )
+
+    /** The sound starts 150 ms after the pictures; what was said of that is said anew by its own clock. */
+    @Test
+    fun soundThatStartsLaterStaysThatMuchLater() {
+        val before = { edits(1_500, -1, 40_000, 0) }
+        fun after(pause: Int) = edits(pause, -1, 192_000, 0) + before().freed()
+        assertArrayEquals(
+            start + media + movie(pictures(edits(40_000, 10_800).freed(), lasts = 197_760), sound(after(12_960), lasts = 204_960), clock = 48_000, lasts = 204_960),
+            fixed(start + media + movie(pictures(edits(40_000, 10_800)), sound(before(), lasts = 41_500))),
+        )
+        // Nor does it matter whether the pictures wait.
+        assertArrayEquals(
+            start + media + movie(pictures(none, none, lasts = 192_000), sound(after(7_200), lasts = 199_200), clock = 48_000, lasts = 199_200),
+            fixed(start + media + movie(pictures(none, none, lasts = 40_000), sound(before(), lasts = 41_500))),
+        )
+    }
+
     @Test
     fun aLaterStartIsAddedToTheTimesOfThePictures() {
         val edits = { edits(3_000, -1, 40_000, 9_000) }
@@ -119,12 +144,12 @@ class PictureStartTest {
     fun whatIsRightOrUnknownStaysAsItIs() {
         val long = 13 * 3600 * 10_000
         for ((what, file) in mapOf(
-            "at once" to movie(pictures(edits(40_000, 10_800)), sound()),
+            "nothing waits" to movie(pictures(edits(40_000, 0), none), sound()),
             "left out on purpose" to movie(pictures(edits(40_000, 14_400)), sound()),
             "no edit" to movie(pictures(none), sound()),
             "a pause behind" to movie(pictures(edits(100, 0, 100, -1)), sound()),
             "three" to movie(pictures(edits(1, 0, 1, 0, 1, 0)), sound()),
-            "sound with edits" to movie(pictures(edits(40_200, 9_000)), sound(edits(40_000, 0))),
+            "sound left out on purpose" to movie(pictures(edits(40_200, 9_000)), sound(edits(40_000, 1_024))),
             "only sound" to movie(sound()),
             "only pictures" to movie(pictures(edits(40_200, 9_000))),
             "very long" to movie(pictures(edits(long, 9_000), lasts = long), sound(lasts = long), lasts = long),

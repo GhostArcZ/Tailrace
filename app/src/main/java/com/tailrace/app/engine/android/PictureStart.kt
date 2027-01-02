@@ -7,17 +7,17 @@ import java.io.IOException
 import kotlin.math.roundToLong
 
 /**
- * Says in an MP4 how much later than the sound its pictures start, in a way that FFmpeg, Chromium,
- * Firefox, VLC and Android all take.
+ * Says in an MP4 how far apart its pictures and its sound start, in a way that FFmpeg, Chromium, Firefox,
+ * VLC and Android all take.
  * Pictures that are stored in another order than they are shown wait in the file (see [PictureEnd]). The
- * system's writer says both that wait and a later start with "edits" of the picture's track. That is right
- * by the rules, but players differ in what they make of it: FFmpeg and Chromium show the first picture
- * where the edit starts, Firefox counts an empty edit by another clock, and VLC shows all pictures after
- * an empty edit one too early. So the sound came late, by up to a quarter of a second at a low frame rate.
+ * system's writer says both that wait and a later start with "edits" of the track. That is right by the
+ * rules, but players differ in what they make of it: FFmpeg and Chromium show the first picture where the
+ * edit starts, Firefox counts an empty edit by another clock, and VLC shows all pictures one too early
+ * after an empty edit, or after one that takes off all of the wait.
  *
- * Without edits there is nothing to differ in: each picture has its own time. What the pictures start
- * later than they wait is added to those times. When they wait longer than that, the sound starts later
- * instead, with an empty edit: sound doesn't wait, and all players take it there.
+ * So the pictures get no edits: each has its own time. What they start later than they wait is added to
+ * those times. When they wait longer than that, the sound starts later instead, with an empty edit: sound
+ * doesn't wait, and all players take it there.
  */
 internal object PictureStart {
     /** What to write: [added] goes in at [at], and what is behind it in the movie's box moves. */
@@ -77,50 +77,51 @@ internal object PictureStart {
         val tracks = inMovie.filter { it.name == "trak" }.map { Track(file, it) }
         val picture = tracks.singleOrNull { it.kind == "vide" } ?: return null
         val sound = tracks.singleOrNull { it.kind == "soun" } ?: return null
-        val outer = picture.boxes.one("edts") ?: return null
-        val edits = edits(file, boxes(file, outer.body, outer.end).one("elst") ?: return null) ?: return null
         val movieClock = clock(file, header)
         val table = picture.table.one("ctts")
         if (table != null && !isShort(file, table)) return null
-
-        val empty = if (edits.size == 2 && edits[0].from == -1L) edits[0].lasts else 0L
-        if (edits.size != if (empty > 0) 2 else 1) return null
-        val edit = edits.last()
         val first = firstShown(file, picture.table) ?: return null
-        // In the movie as it is, and by its own time without the edits.
-        val start = empty / movieClock + (first - edit.from) / picture.clock
-        // None: every player takes it as it is. Less: pictures are left out on purpose.
-        if (edit.from < 0 || first < edit.from || start <= 0) return null
-        val lasts = (edit.from - first) / picture.clock + edit.lasts / movieClock
+        val shown = placed(file, picture, movieClock) ?: return null
+        val heard = placed(file, sound, movieClock) ?: return null
+        // Something is left out on purpose.
+        if (first < shown.from || heard.from > 0) return null
+        val soundIsRight = heard.pause == 0.0 || movieClock == sound.clock
+        if (shown.pause == 0.0 && shown.from == 0L && soundIsRight) return null
+
+        val waits = (first - shown.from) / picture.clock
+        val lasts = shown.lasts - waits
         if (lasts <= 0) return null
+        // How much later than it waits the first picture has to show; less than nothing is the sound's to wait.
+        val later = ((shown.pause + waits - heard.pause) * picture.clock).roundToLong() - first
+        val pictureStarts = (first + maxOf(later, 0)) / picture.clock
+        val soundStarts = maxOf(-later, 0) / picture.clock
+        if (later >= 0 && heard.pause > 0) return null
 
         val numbers = HashMap<Long, Long>()
-        // What it said is said elsewhere.
-        numbers[outer.at + 4] = number("free".toByteArray(), 0)
-        val later = (start * picture.clock).roundToLong() - first
-        val pictureStarts = maxOf(first, first + later) / picture.clock
-        val soundLasts = number(file.read(sound.header.body + 20, 4), 0) / movieClock
-        val soundStarts = if (later < 0) -later / picture.clock else 0.0
+        // What they said is said elsewhere.
+        fun empty(box: Box?) = box?.let { numbers[it.at + 4] = number("free".toByteArray(), 0) }
+        empty(shown.edits)
         // Firefox counts an empty edit by the track's clock and not, as it should, by the movie's: so they are the same.
         val newClock = if (later < 0) sound.clock else movieClock
         fun ticks(seconds: Double) = (seconds * newClock).roundToLong()
         numbers[header.body + 12] = newClock.toLong()
-        numbers[header.body + 16] = ticks(maxOf(pictureStarts + lasts, soundStarts + soundLasts))
+        numbers[header.body + 16] = ticks(maxOf(pictureStarts + lasts, soundStarts + heard.lasts))
         numbers[picture.header.body + 20] = ticks(pictureStarts + lasts)
-        numbers[sound.header.body + 20] = ticks(soundStarts + soundLasts)
+        numbers[sound.header.body + 20] = ticks(soundStarts + heard.lasts)
         if (numbers.values.any { it > Int.MAX_VALUE }) return null
 
-        if (later >= 0 && table != null) {
-            return Change(0, ByteArray(0), emptyMap(), movie.end, null, numbers, Waits(table.body + 8, number(file.read(table.body + 4, 4), 0)), later)
+        if (later >= 0 && (table != null || later == 0L)) {
+            val all = table?.let { Waits(it.body + 8, number(file.read(it.body + 4, 4), 0)) }
+            return Change(0, ByteArray(0), emptyMap(), movie.end, null, numbers, all, later)
         }
         // The pictures don't wait and have no table of it: they get one that says the same of all.
-        val (at, added, inside) = if (later >= 0) {
+        val (at, added, inside) = if (later > 0) {
             val sizes = picture.table.one("stsz") ?: return null
             val pictures = number(file.read(sizes.body + 8, 4), 0)
             Triple(picture.tableBox.body, box("ctts", number(0) + number(1) + number(pictures) + number(later)), picture.path)
         } else {
-            if (sound.boxes.one("edts") != null) return null
-            val list = number(0) + number(2) + edit(ticks(soundStarts), -1) + edit(ticks(soundLasts), 0)
+            empty(heard.edits)
+            val list = number(0) + number(2) + edit(ticks(soundStarts), -1) + edit(ticks(heard.lasts), 0)
             Triple(sound.header.end, box("edts", box("elst", list)), listOf(sound.box))
         }
         val around = inside + movie
@@ -146,6 +147,18 @@ internal object PictureStart {
         val tableBox = boxes(file, info.body, info.end).first { it.name == "stbl" }
         val table = boxes(file, tableBox.body, tableBox.end)
         val path = listOf(box, media, info, tableBox)
+    }
+
+    /** Where a track is in the movie: it starts after [pause] seconds with what is at [from] by its own clock, and [lasts] seconds. */
+    private class Placed(val pause: Double, val from: Long, val lasts: Double, val edits: Box?)
+
+    /** Null when its edits are others than the system writes. */
+    private fun placed(file: PlacedBytes, track: Track, movieClock: Double): Placed? {
+        val outer = track.boxes.one("edts") ?: return Placed(0.0, 0, number(file.read(track.header.body + 20, 4), 0) / movieClock, null)
+        val edits = edits(file, boxes(file, outer.body, outer.end).one("elst") ?: return null) ?: return null
+        val edit = edits.last()
+        if (edit.from < 0 || edits.size == 2 && edits[0].from != -1L) return null
+        return Placed(if (edits.size == 2) edits[0].lasts / movieClock else 0.0, edit.from, edit.lasts / movieClock, outer)
     }
 
     /** When the picture that is shown first is, by the clock of its track: it is among the first ones stored. */
