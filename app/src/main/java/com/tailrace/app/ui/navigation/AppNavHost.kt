@@ -159,7 +159,8 @@ internal fun AppNavHost(
                 SettingsScreenRoute(
                     onBack = { navController.back(entry) },
                     onOpenStats = { navController.navigate(StatsRoute) },
-                    page = SettingsPage.valueOf(route.page),
+                    // A page saved by another version of the app may be gone: the first screen, then.
+                    page = SettingsPage.entries.firstOrNull { it.name == route.page },
                     sought = SearchableSettings.getOrNull(route.sought)?.let { stringResource(it.title) },
                 )
             }

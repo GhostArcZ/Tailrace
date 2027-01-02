@@ -1,12 +1,16 @@
 package com.tailrace.app.data
 
+import com.tailrace.app.data.network.ChunkedBody
 import com.tailrace.app.data.network.HttpHead
 import com.tailrace.app.data.network.HttpHeadReader
 import com.tailrace.app.data.network.parseConnectTarget
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /** The heads of requests and answers the Browser's relay passes on. */
 class HttpHeadTest {
@@ -39,6 +43,44 @@ class HttpHeadTest {
     @Test
     fun continuedLinesAndLoneCarriageReturnsBecomeOneLine() {
         assertEquals(listOf("A: 1 2", "B: x y"), read("GET / HTTP/1.1\r\nA: 1\r\n\t2\r\nB: x\ry\r\n\r\n")!!.headers)
+    }
+
+    @Test
+    fun aHeadersEndAndDestinationAreNeverTakenAway() {
+        val head = read("POST / HTTP/1.1\r\nHost: a.example\r\nContent-Length: 5\r\nX-Hop: 1\r\nConnection: Content-Length, host, x-hop\r\n\r\nhello")!!
+        assertEquals(listOf("Host: a.example", "Content-Length: 5"), head.passedOn(keepUpgrade = false))
+    }
+
+    @Test
+    fun aSpaceBeforeTheColonIsNoticed() {
+        assertTrue(read("GET / HTTP/1.1\r\nHost: a\r\nA:1\r\n\r\n")!!.wellFormed)
+        for (bad in listOf("Content-Length : 10", "Content-Length\t: 10", "no colon", ": x")) {
+            val head = read("GET / HTTP/1.1\r\nHost: a\r\n$bad\r\n\r\n")!!
+            assertFalse(bad, head.wellFormed)
+        }
+        // A server's is put right.
+        assertEquals(listOf("Content-Length: 10"), read("HTTP/1.1 200 OK\r\nContent-Length : 10\r\nno colon\r\n\r\n")!!.passedOn(keepUpgrade = false))
+    }
+
+    @Test
+    fun aChunkedBodyIsFollowedToItsEnd() {
+        val body = "5;name=x\r\nhello\r\n00A\r\n0123456789\r\n0\r\nTrailer: 1\r\n\r\n"
+        val text = (body + "GET /next").toByteArray()
+        for (step in 1..text.size) {
+            val chunked = ChunkedBody()
+            var own = 0
+            for (from in text.indices step step) {
+                if (chunked.over) break
+                val part = text.copyOfRange(from, minOf(from + step, text.size))
+                own += chunked.take(part, part.size)
+            }
+            assertTrue(chunked.over)
+            assertEquals(body.length, own)
+        }
+        for (bad in listOf("x\r\n", "\r\n", "5\nhello", "5\r\nhelloo", "1111111111111111\r\n", "0\r\nA: 1\n\n")) {
+            val bytes = bad.toByteArray()
+            assertThrows(bad, IOException::class.java) { ChunkedBody().take(bytes, bytes.size) }
+        }
     }
 
     @Test

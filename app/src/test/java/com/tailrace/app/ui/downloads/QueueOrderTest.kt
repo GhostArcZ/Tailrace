@@ -60,4 +60,24 @@ class QueueOrderTest {
         order.lift(1)
         assertNull("nothing moved, nothing to save", order.drop())
     }
+
+    @Test
+    fun anOrderBeingSavedIsNotTakenBackByTheOneBeforeIt() {
+        val order = QueueOrder(listOf(1, 2, 3))
+        assertTrue(order.moveOne(3, -1))
+        // The database speaks once more before the new order is in it.
+        order.follow(listOf(1, 2, 3))
+        assertEquals(listOf(1L, 3L, 2L), order.ids)
+        order.follow(listOf(1, 3, 2))
+        assertEquals(listOf(1L, 3L, 2L), order.ids)
+    }
+
+    @Test
+    fun anOrderThatCouldNotBeSavedDoesNotStayOnScreen() {
+        val order = QueueOrder(listOf(1, 2, 3))
+        order.moveOne(3, -1)
+        order.follow(listOf(1, 2, 3))
+        order.follow(listOf(1, 2, 3))
+        assertEquals(listOf(1L, 2L, 3L), order.ids)
+    }
 }

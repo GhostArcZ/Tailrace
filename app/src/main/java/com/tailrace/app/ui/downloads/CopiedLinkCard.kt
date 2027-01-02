@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,12 +37,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.edit
 import com.tailrace.app.R
 import com.tailrace.app.ui.components.MessageAndButtons
+import com.tailrace.app.ui.components.lastShown
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.shape
 import com.tailrace.app.util.ClipboardLinks
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** A link copied in another app, ready to download. What it is isn't known: it is only read by [onDownload]. */
 class CopiedLink(val onDownload: () -> Unit, val onDismiss: () -> Unit)
@@ -53,6 +56,7 @@ class CopiedLink(val onDownload: () -> Unit, val onDismiss: () -> Unit)
 @Composable
 internal fun rememberCopiedLink(onLink: (String) -> Unit): CopiedLink? {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val currentOnLink by rememberUpdatedState(onLink)
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     // Android shows the clipboard only to the app in front, so it is looked at again each time this one is.
@@ -84,9 +88,11 @@ internal fun rememberCopiedLink(onLink: (String) -> Unit): CopiedLink? {
     return remember(at) {
         CopiedLink(
             onDownload = {
-                val text = ClipboardLinks.readText(context)
-                done()
-                text?.let { currentOnLink(it) }
+                scope.launch {
+                    val text = ClipboardLinks.readText(context)
+                    done()
+                    text?.let { currentOnLink(it) }
+                }
             },
             onDismiss = ::done,
         )
@@ -105,8 +111,7 @@ private const val LOOK_AGAIN_MS = 600L
 @Composable
 internal fun CopiedLinkCard(link: CopiedLink?, modifier: Modifier = Modifier) {
     // Keeps showing while it animates out.
-    var last by remember { mutableStateOf(link) }
-    if (link != null) last = link
+    val last = lastShown(link)
     AnimatedVisibility(
         visible = link != null,
         enter = fadeIn() + expandVertically(),

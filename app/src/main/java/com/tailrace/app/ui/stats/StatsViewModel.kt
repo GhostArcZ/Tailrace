@@ -7,6 +7,10 @@ import com.tailrace.app.data.settings.SettingsRepository
 import com.tailrace.app.engine.TimeSource
 import com.tailrace.app.util.launchAction
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
@@ -21,11 +25,15 @@ class StatsViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val time: TimeSource,
 ) : ViewModel() {
-    val state: StateFlow<Statistics?> = combine(repository.downloads, settings.settings) { downloads, s ->
+    val state: StateFlow<Statistics?> = combine(
+        // Of the finished ones only, and only when they change: the list comes anew every second while anything downloads.
+        repository.downloads.map { all -> all.filter(Statistics::counts) }.distinctUntilChanged(),
+        settings.settings.map { it.statsSince to it.adsBlockedCount }.distinctUntilChanged(),
+    ) { downloads, (since, adsBlocked) ->
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(time.nowMs()).atZone(zone).toLocalDate()
-        Statistics.of(downloads, today, zone, s.statsSince?.let(Instant::ofEpochMilli), s.adsBlockedCount)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+        Statistics.of(downloads, today, zone, since?.let(Instant::ofEpochMilli), adsBlocked)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     /** What [delete] replaced, for its undo. */
     private var before: Long? = null

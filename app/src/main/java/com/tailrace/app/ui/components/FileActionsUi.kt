@@ -47,15 +47,17 @@ class FileActionsUi(
      * Android's leave for. It is said where it came from ([sourceUrl]), with a way to the phone's own Files app.
      */
     fun open(location: String?, fileName: String, mimeType: String?, sourceUrl: String? = null) {
-        if (location != null && FileActions.isApk(fileName, mimeType)) {
-            if (!FileActions.exists(context, location)) {
-                report(FileActions.Result.MISSING)
-                return
+        scope.launch {
+            if (location != null && FileActions.isApk(fileName, mimeType)) {
+                if (FileActions.exists(context, location)) {
+                    apkState.value = PendingApk(location, fileName, mimeType, sourceUrl?.toHttpUrlOrNull()?.host)
+                } else {
+                    report(FileActions.Result.MISSING)
+                }
+                return@launch
             }
-            apkState.value = PendingApk(location, fileName, mimeType, sourceUrl?.toHttpUrlOrNull()?.host)
-            return
+            report(FileActions.open(context, location, fileName, mimeType))
         }
-        report(FileActions.open(context, location, fileName, mimeType))
     }
 
     fun showApkInFiles() {
@@ -68,8 +70,9 @@ class FileActionsUi(
         apkState.value = null
     }
 
-    fun share(location: String?, fileName: String, mimeType: String?) =
-        report(FileActions.share(context, location, fileName, mimeType))
+    fun share(location: String?, fileName: String, mimeType: String?) {
+        scope.launch { report(FileActions.share(context, location, fileName, mimeType)) }
+    }
 
     fun openFolder(folder: String) = report(FileActions.openFolder(context, folder))
 

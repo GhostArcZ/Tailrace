@@ -21,11 +21,13 @@ import sys
 
 def ranges(path, shift):
     """[start, country] in order; None fills the gaps."""
+    with open(path, newline="") as f:
+        rows = sorted((int(ipaddress.ip_address(first)), int(ipaddress.ip_address(last)), country) for first, last, country in csv.reader(f))
     out = []
     end = -1
-    for first, last, country in csv.reader(open(path, newline="")):
-        a = int(ipaddress.ip_address(first)) >> shift
-        b = int(ipaddress.ip_address(last)) >> shift
+    for first, last, country in rows:
+        a = first >> shift
+        b = last >> shift
         # Networks smaller than /48 fall together: the first one keeps the place.
         a = max(a, end + 1)
         if b < a:

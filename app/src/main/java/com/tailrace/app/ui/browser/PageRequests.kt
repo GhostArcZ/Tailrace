@@ -10,7 +10,11 @@ import com.tailrace.app.data.network.BrowserRelay
 import com.tailrace.app.data.network.ProxyRouting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -40,9 +44,10 @@ internal class PageRequests(
         refused(request)?.let { return it }
         // A new page's own request comes first, before the WebView says the page started.
         if (request.isForMainFrame) tab?.detector?.mainFrameRequested()
-        val url = request.url.toString()
+        // Taken apart once: every request of the page comes by here.
+        val url = request.url.toString().toHttpUrlOrNull() ?: return null
         // Ads and trackers first: nothing of theirs is loaded, or offered as a video.
-        if (blocksAd(url, if (request.isForMainFrame) url else page)) {
+        if (blocksAd(url, page = if (request.isForMainFrame) null else page)) {
             tab?.adBlocked()
             if (!request.isForMainFrame) return AdBlockPage.blockedPart()
             return AdBlockPage.blockedPage(text(R.string.adblock_page_title), text(R.string.adblock_page_body).format(request.url.host.orEmpty()))
@@ -54,22 +59,34 @@ internal class PageRequests(
         return null
     }
 
-    /** What [request] gets when the Browser is to use a proxy and this phone's WebView can't: a page that says so, and nothing is sent. */
+    /**
+     * What [request] gets when the Browser is to use a proxy and this phone's WebView can't: a page that
+     * says so, and nothing is sent. While the WebView is only being given the proxy (as the app starts, or
+     * the setting changes), the request waits for it: it would go out past the proxy.
+     */
     private fun refused(request: WebResourceRequest): WebResourceResponse? {
-        if (!routing.browserProxyApplied.value.unsupported) return null
-        if (!request.isForMainFrame) return AdBlockPage.blockedPart()
-        return AdBlockPage.blockedPage(text(R.string.browser_proxy_unsupported_title), text(R.string.browser_proxy_unsupported_body))
+        val applied = routing.browserProxyApplied
+        var state = applied.value
+        if (!state.ready && routing.browserProxied()) {
+            state = runBlocking { withTimeoutOrNull(PROXY_WAIT_MS) { applied.first { it.ready } } } ?: state
+            if (!state.ready) return refusal(request, R.string.browser_failed_title, R.string.browser_failed_no_answer)
+        }
+        if (!state.unsupported) return null
+        return refusal(request, R.string.browser_proxy_unsupported_title, R.string.browser_proxy_unsupported_body)
     }
+
+    private fun refusal(request: WebResourceRequest, title: Int, body: Int): WebResourceResponse =
+        if (request.isForMainFrame) AdBlockPage.blockedPage(text(title), text(body).format(request.url.host.orEmpty())) else AdBlockPage.blockedPart()
 
     // ---- Ads ----
 
     private val blockedNow = AtomicLong(0L)
     private val countPlanned = AtomicBoolean(false)
 
-    /** Whether [url] is an ad's, for the page at [page], unless its site may show them. */
-    private fun blocksAd(url: String, page: String?): Boolean {
+    /** Whether [url] is an ad's, for the page at [page] (null: it is the page itself), unless its site may show them. */
+    private fun blocksAd(url: HttpUrl, page: String?): Boolean {
         val allowed = adsAllowed()
-        if (allowed.isNotEmpty() && page?.toHttpUrlOrNull()?.host?.lowercase() in allowed) return false
+        if (allowed.isNotEmpty() && (if (page == null) url else page.toHttpUrlOrNull())?.host in allowed) return false
         if (!adBlocker.blocks(url)) return false
         blockedNow.incrementAndGet()
         // A page blocks dozens at once: written down together.
@@ -107,5 +124,6 @@ internal class PageRequests(
 
     private companion object {
         const val COUNT_AFTER_MS = 2_000L
+        const val PROXY_WAIT_MS = 10_000L
     }
 }

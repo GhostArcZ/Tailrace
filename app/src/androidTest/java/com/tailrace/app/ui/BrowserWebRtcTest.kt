@@ -198,6 +198,15 @@ class BrowserWebRtcTest {
     }
 
     @Test
+    fun aFrameHasNoWebRtcAsItLoads() {
+        val asItLoads = "var got = 'nothing', f = document.createElement('iframe'); f.onload = function () { got = typeof window[0].RTCPeerConnection; };"
+        assertEquals("undefined", evalBlocked("$asItLoads document.body.appendChild(f); return got;"))
+        val said = "window.got = typeof window[0].RTCPeerConnection"
+        assertEquals("undefined", evalBlocked("""document.body.innerHTML = '<iframe onload="$said"></iframe>'; return window.got;"""))
+        assertEquals("undefined", evalBlocked("""document.write('<iframe onload="$said"></iframe>'); return window.got;"""))
+    }
+
+    @Test
     fun aPageThatHidesHowManyFramesItHasGetsNoWebRtc() {
         assertEquals("undefined", evalBlocked("window.length = 0; $newFrame return typeof window[0].RTCPeerConnection;"))
     }

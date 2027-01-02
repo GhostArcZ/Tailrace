@@ -37,11 +37,10 @@ class RoomBrowserHistoryRepository @Inject constructor(
     override suspend fun record(url: String, title: String?) {
         val page = historyKey(url) ?: return
         val host = page.toHttpUrlOrNull()?.host ?: return
-        dao.upsert(HistoryEntity(page, pageTitle(title, host), host, time.nowMs()))
-        dao.prune(KEPT)
+        dao.record(HistoryEntity(page, pageTitle(title, host), host, time.nowMs()), KEPT)
     }
 
-    override suspend fun remove(url: String) = dao.delete(url)
+    override suspend fun remove(url: String) = dao.delete(historyKey(url) ?: url)
 
     override suspend fun clear() = dao.clear()
 

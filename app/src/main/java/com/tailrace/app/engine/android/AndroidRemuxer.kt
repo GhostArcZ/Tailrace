@@ -14,6 +14,7 @@ import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.CancellationException
 import javax.inject.Inject
 
 /** [Remuxer] on the platform's `MediaExtractor` and `MediaMuxer`: no re-encoding, only repackaging. */
@@ -25,8 +26,10 @@ class AndroidRemuxer internal constructor(
 ) : Remuxer {
     @Inject constructor() : this(null)
 
-    override fun mux(inputs: List<List<File>>, output: FileDescriptor) =
-        combine(inputs.map { files -> files.map { file -> RemuxPiece(file.name, file::length, { head -> readHead(file, head) }, { it.setDataSource(file.path) }) } }, output)
+    override fun mux(inputs: List<List<File>>, output: FileDescriptor) = mux(inputs, output) {}
+
+    override fun mux(inputs: List<List<File>>, output: FileDescriptor, check: () -> Unit) =
+        combine(inputs.map { files -> files.map { file -> RemuxPiece(file.name, file::length, { head -> readHead(file, head) }, { it.setDataSource(file.path) }) } }, output, check = check)
 
     private fun readHead(file: File, into: ByteArray): Int = file.inputStream().use { source ->
         var n = 0
@@ -47,14 +50,15 @@ class AndroidRemuxer internal constructor(
                 RemuxPiece(file.name, { file.size }, { head -> readHead(file, head) }, { it.setDataSource(GrowingSource(file, copies = true)) }, { it.setDataSource(GrowingSource(file, copies = false)) }, grows = true)
             }
         }
-        combine(pieces, output) {
+        // Once it failed nobody waits for more of them, least of all the threads that read ahead: stopping those can't end a read of the system's.
+        combine(pieces, output, letGo = { all.forEach { it.close() } }) {
             if (all.any { it.isStopped }) throw IOException("Stopped")
         }
         return true
     }
 
-    /** [check] is called before every sample, and throws to stop. */
-    private fun combine(inputs: List<List<RemuxPiece>>, output: FileDescriptor, check: () -> Unit = {}) {
+    /** [check] is called before every sample, and throws to stop; [letGo] after a failure, before the reading of the files is waited for. */
+    private fun combine(inputs: List<List<RemuxPiece>>, output: FileDescriptor, letGo: () -> Unit = {}, check: () -> Unit) {
         // Each input can be read on a thread of its own, which opens and lets go of its files.
         val extractors = java.util.Collections.synchronizedList(mutableListOf<MediaExtractor>())
         var muxer: MediaMuxer? = null
@@ -105,7 +109,7 @@ class AndroidRemuxer internal constructor(
             // Reading the next samples goes on while the ones before are written, on two cores.
             val writer = SampleWriter(muxer)
             try {
-                copySamples(writer, sources, check)
+                copySamples(writer, sources, webm, letGo, check)
             } finally {
                 // Lets the writer finish (or, after a failure, stop) before the muxer is touched again.
                 writer.close()
@@ -116,6 +120,8 @@ class AndroidRemuxer internal constructor(
             started = false
             muxer.stop()
         } catch (e: IOException) {
+            throw e
+        } catch (e: CancellationException) {
             throw e
         } catch (e: RuntimeException) {
             // The platform's muxer and extractor report a file they can't use in many ways.
@@ -154,7 +160,7 @@ class AndroidRemuxer internal constructor(
     }
 
     /** Writes every sample, always the one that comes first in time, so audio and video interleave. */
-    private fun copySamples(writer: SampleWriter, sources: List<RemuxSource>, check: () -> Unit) {
+    private fun copySamples(writer: SampleWriter, sources: List<RemuxSource>, webm: Boolean, letGo: () -> Unit, check: () -> Unit) {
         // Streams often start at a large timestamp (10 s into a transport stream): start at zero.
         val base = sources.filter { it.hasSample }.minOfOrNull { it.extractor.sampleTime + it.shift } ?: 0L
         // What the files say of their biggest sample is theirs to make up; the buffer grows for one that really is.
@@ -165,9 +171,12 @@ class AndroidRemuxer internal constructor(
         // Picture and sound in files of their own are read side by side: finding the next sample
         // is most of the work, and neither has to wait for the other. One file has one reader anyway.
         val ahead = if (readers.size > 1) readers.map { ReadAhead(it) } else emptyList()
+        var complete = false
         try {
-            interleave(writer, sources, ahead.ifEmpty { readers }, base, check)
+            interleave(writer, sources, ahead.ifEmpty { readers }, base, webm, check)
+            complete = true
         } finally {
+            if (!complete) letGo()
             // Their extractors are let go next: nothing may be reading them any more.
             ahead.forEach { it.close() }
         }
@@ -203,7 +212,7 @@ class AndroidRemuxer internal constructor(
         return PackedAudio.apart(start, first)
     }
 
-    private fun interleave(writer: SampleWriter, sources: List<RemuxSource>, inputs: List<Samples>, base: Long, check: () -> Unit) {
+    private fun interleave(writer: SampleWriter, sources: List<RemuxSource>, inputs: List<Samples>, base: Long, webm: Boolean, check: () -> Unit) {
         val info = MediaCodec.BufferInfo()
         val audioTracks = sources.flatMap { s -> s.mimes.zip(s.muxerTrackList).filter { it.first.startsWith("audio/") }.map { it.second } }.toSet()
         val aacRates = HashMap<Int, Int>().apply { sources.forEach { putAll(it.aacRates) } }
@@ -234,7 +243,7 @@ class AndroidRemuxer internal constructor(
             val size = sample.info.size
             info.set(0, size, (sample.info.presentationTimeUs - base).coerceAtLeast(0), sample.info.flags)
             val rate = aacRates[track]
-            if (rate != null && isAdts(sample.data, size)) {
+            if (rate != null && sample.isWrapped) {
                 writeAdtsFrames(writer, track, sample.data, size, info, rate, lastAudio)
             } else if (track in audioTracks) {
                 val last = lastAudio[track]
@@ -249,9 +258,10 @@ class AndroidRemuxer internal constructor(
             }
             next.advance()
         }
-        // An empty sample at the end says when the one before it is over; Android before 11 doesn't take it for that.
+        // An empty sample at the end says when the one before it is over; Android before 11 doesn't take
+        // it for that, and a WebM would get an empty picture.
         val over = end.time()
-        if (over != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (over != null && !webm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             info.set(0, 0, over, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             writer.writeSampleData(pictures, ByteBuffer.allocate(0), info)
         }

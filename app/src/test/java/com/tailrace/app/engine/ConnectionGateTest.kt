@@ -13,7 +13,7 @@ import org.junit.Test
 
 class ConnectionGateTest {
     @Test(timeout = 15_000)
-    fun connectionsStartOneAfterAnother() = runBlocking {
+    fun connectionsStartOneAfterAnother() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 8)
         gate.enter()
         // The second one waits until the first is accepted.
@@ -25,14 +25,14 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun aConnectionThatNeverAnswersDoesNotBlockTheOthersForever() = runBlocking {
+    fun aConnectionThatNeverAnswersDoesNotBlockTheOthersForever() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 8, startGateMs = 150)
         gate.enter()
         withTimeout(3_000) { gate.enter() }
     }
 
     @Test(timeout = 15_000)
-    fun noMoreThanTheLimitAtOnce() = runBlocking {
+    fun noMoreThanTheLimitAtOnce() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 2)
         gate.enter(); gate.accepted()
         gate.enter(); gate.accepted()
@@ -40,7 +40,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun aFreedSlotIsTakenAtOnce() = runBlocking {
+    fun aFreedSlotIsTakenAtOnce() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 1)
         gate.enter(); gate.accepted()
         val waiting = async { gate.enter() }
@@ -51,7 +51,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun beingTurnedAwayWithCompanyLowersTheLimitToWhatWasAccepted() = runBlocking {
+    fun beingTurnedAwayWithCompanyLowersTheLimitToWhatWasAccepted() = runBlocking<Unit> {
         val lowered = mutableListOf<Int>()
         val gate = ConnectionGate(initialLimit = 8, onLimitLowered = { lowered += it })
         gate.enter(); gate.accepted()
@@ -64,7 +64,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun beingTurnedAwayAloneSaysNothingAboutRoom() = runBlocking {
+    fun beingTurnedAwayAloneSaysNothingAboutRoom() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 8)
         gate.enter()
         gate.leave(wasAccepted = false)
@@ -73,7 +73,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun theLimitNeverGoesBelowOneOrUp() = runBlocking {
+    fun theLimitNeverGoesBelowOneOrUp() = runBlocking<Unit> {
         assertEquals("at least one connection", 1, ConnectionGate(initialLimit = 0).currentLimit)
 
         val gate = ConnectionGate(initialLimit = 2)
@@ -88,7 +88,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun aRefusalRightAfterAConnectionEndedDoesNotLowerTheLimit() = runBlocking {
+    fun aRefusalRightAfterAConnectionEndedDoesNotLowerTheLimit() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 4)
         gate.enter(); gate.accepted()
         gate.enter(); gate.accepted()
@@ -100,7 +100,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun aRefusalWithNobodyServedButOneJustFinishedIsStillNotAFailure() = runBlocking {
+    fun aRefusalWithNobodyServedButOneJustFinishedIsStillNotAFailure() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 4)
         gate.enter(); gate.accepted()
         gate.leave(wasAccepted = true)
@@ -110,7 +110,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun afterTheSettlingTimeARefusalCountsAgain() = runBlocking {
+    fun afterTheSettlingTimeARefusalCountsAgain() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 4, settleMs = 100)
         gate.enter(); gate.accepted()
         gate.enter(); gate.accepted()
@@ -123,7 +123,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun asManyStartTogetherAsWereAccepted() = runBlocking {
+    fun asManyStartTogetherAsWereAccepted() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 8)
         repeat(2) { gate.enter(); gate.accepted() }
         // Two are being served, so two more may start side by side; a third waits for one of them.
@@ -134,7 +134,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun aRefusalWhileOthersAreStartingDoesNotLowerTheLimit() = runBlocking {
+    fun aRefusalWhileOthersAreStartingDoesNotLowerTheLimit() = runBlocking<Unit> {
         val gate = ConnectionGate(initialLimit = 8)
         repeat(2) { gate.enter(); gate.accepted() }
         gate.enter(); gate.enter()
@@ -149,7 +149,7 @@ class ConnectionGateTest {
     }
 
     @Test(timeout = 15_000)
-    fun roomTakenByAnotherDownloadLowersTheLimitOnlyWhileItIsTaken() = runBlocking {
+    fun roomTakenByAnotherDownloadLowersTheLimitOnlyWhileItIsTaken() = runBlocking<Unit> {
         val learned = mutableListOf<Int>()
         val host = HostConnections.Host()
         host.opened()                      // another download's connection
@@ -170,7 +170,7 @@ class ConnectionGateTest {
     }
 
     @Test
-    fun aBrokenConnectionIsNotPassedOnAsWhatTheServerAllows() = runBlocking {
+    fun aBrokenConnectionIsNotPassedOnAsWhatTheServerAllows() = runBlocking<Unit> {
         val learned = mutableListOf<Int>()
         val gate = ConnectionGate(initialLimit = 4, onLimitLowered = { learned += it })
         gate.enter(); gate.accepted()

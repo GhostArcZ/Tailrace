@@ -4,8 +4,13 @@ import org.libtorrent4j.AddTorrentParams
 import java.net.URLDecoder
 import java.net.URLEncoder
 
-/** http(s) and udp links only: what a tracker can be. */
-internal fun isTrackerUrl(url: String): Boolean = url.substringBefore("://").lowercase() in setOf("http", "https", "udp") && url.contains("://")
+/** http(s) and udp links to some host only: what a tracker can be. */
+internal fun isTrackerUrl(url: String): Boolean {
+    if ("://" !in url || url.substringBefore("://").lowercase() !in setOf("http", "https", "udp")) return false
+    val place = url.substringAfter("://").takeWhile { it != '/' && it != '?' && it != '#' }.substringAfterLast('@')
+    val host = if (place.startsWith("[")) place.substringBefore(']').drop(1) else place.substringBefore(':')
+    return host.isNotEmpty() && host.none { it.isWhitespace() }
+}
 
 /** Adds [urls] in a tier of their own after the others; false when it has them all. */
 internal fun AddTorrentParams.addTrackers(urls: List<String>): Boolean {
@@ -54,7 +59,8 @@ internal fun parsePeer(text: String): Pair<String, Int>? {
     val t = text.trim()
     val (host, port) = if (t.startsWith("[")) {
         val end = t.indexOf(']').takeIf { it > 0 } ?: return null
-        t.substring(1, end) to t.substring(end + 1).removePrefix(":")
+        if (t.getOrNull(end + 1) != ':') return null
+        t.substring(1, end) to t.substring(end + 2)
     } else {
         if (t.count { it == ':' } != 1) return null
         t.substringBefore(':') to t.substringAfter(':')

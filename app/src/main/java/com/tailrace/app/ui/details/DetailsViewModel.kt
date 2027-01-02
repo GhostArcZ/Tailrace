@@ -14,7 +14,6 @@ import com.tailrace.app.data.repository.ProbeResult
 import com.tailrace.app.domain.model.CheckResult
 import com.tailrace.app.domain.model.Download
 import com.tailrace.app.engine.hash.HashInput
-import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.HashAlgorithm
 import com.tailrace.app.domain.model.HashCheck
 import com.tailrace.app.domain.model.LinkCheck
@@ -35,6 +34,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -204,8 +205,12 @@ class DetailsViewModel @AssistedInject constructor(
      */
     private val hashEdit = MutableStateFlow<HashCheck?>(null)
 
-    /** Saves in order; only the newest edit waits if typing outpaces the database. */
-    private val hashWrites = Channel<HashCheck>(Channel.CONFLATED)
+    /** The newest edit that isn't saved yet. */
+    private var hashToSave: HashCheck? = null
+
+    /** Says there is one: typing may outpace the database, and only the newest is worth saving. */
+    private val hashWrites = Channel<Unit>(Channel.CONFLATED)
+    private val savingHash = Mutex()
 
     /**
      * A torrent's own settings (file priorities, order, caps), saved one at a time in the order
@@ -262,7 +267,8 @@ class DetailsViewModel @AssistedInject constructor(
                 current.copy(expected = normalized.ifBlank { null }, algorithm = detected ?: current.algorithm)
             }
             DetailsEvent.Verify -> launch {
-                hashEdit.value?.let { pending -> repository.updateHashCheck(id, pending) }
+                // What was typed last goes first, and nothing older is saved over it afterwards.
+                saveHash()
                 repository.verify(id)
             }
             DetailsEvent.KeepAnyway -> launch { repository.keepAnyway(id) }
@@ -318,7 +324,7 @@ class DetailsViewModel @AssistedInject constructor(
         viewModelScope.launch {
             for (edit in hashWrites) {
                 // One failed save must not end the loop: the next edit is saved as usual.
-                launchAction("Saving the hash check") { withContext(NonCancellable) { repository.updateHashCheck(id, edit) } }.join()
+                launchAction("Saving the hash check") { saveHash() }.join()
             }
         }
         appScope.launch {
@@ -337,7 +343,17 @@ class DetailsViewModel @AssistedInject constructor(
         val download = current ?: return
         val edit = transform(hashEdit.value ?: download.hashCheck ?: HashCheck())
         hashEdit.value = edit
-        hashWrites.trySend(edit)
+        hashToSave = edit
+        hashWrites.trySend(Unit)
+    }
+
+    private suspend fun saveHash() = savingHash.withLock {
+        withContext(NonCancellable) {
+            hashToSave?.let { edit ->
+                repository.updateHashCheck(id, edit)
+                if (hashToSave === edit) hashToSave = null
+            }
+        }
     }
 
     /**

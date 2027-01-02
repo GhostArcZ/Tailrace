@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,13 +63,24 @@ fun SettingsRoute(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(viewModel) { viewModel.messages.collectLatest { snackbarHostState.showNow(it) } }
+    val resources by rememberUpdatedState(LocalResources.current)
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collectLatest { message ->
+            snackbarHostState.showNow(
+                when (message) {
+                    SettingsMessage.Exported -> resources.getString(R.string.backup_exported)
+                    SettingsMessage.ExportFailed -> resources.getString(R.string.backup_export_failed)
+                    is SettingsMessage.Imported -> resources.getQuantityString(R.plurals.backup_imported, message.downloads, message.downloads, message.bookmarks)
+                    SettingsMessage.ImportFailed -> resources.getString(R.string.backup_import_failed)
+                },
+            )
+        }
+    }
     var exportAsked by rememberSaveable { mutableStateOf(false) }
     // Kept if the app is stopped while the file is picked, unlike the password itself.
     var exportLocked by rememberSaveable { mutableStateOf(false) }
     val exportTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) viewModel.export(uri, exportLocked) else viewModel.setExportPassword(null) }
     val importFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::import) }
-    val backupName = "tailrace-backup-${java.time.LocalDate.now()}.json"
     val state by viewModel.state.collectAsStateWithLifecycle()
     val pickFolder = rememberFolderPicker { folder -> viewModel.onEvent(SettingsEvent.DefaultFolder(folder)) }
     val pickBackupFolder = rememberFolderPicker { viewModel.backUpTo(it) }
@@ -102,7 +114,9 @@ fun SettingsRoute(
                 exportAsked = false
                 exportLocked = password != null
                 viewModel.setExportPassword(password)
-                runCatching { exportTo.launch(backupName) }
+                runCatching { exportTo.launch("tailrace-backup-${java.time.LocalDate.now()}.json") }
+                    // No app to pick a place with: the password isn't kept for nothing.
+                    .onFailure { viewModel.setExportPassword(null) }
             },
             onDismiss = { exportAsked = false },
         )

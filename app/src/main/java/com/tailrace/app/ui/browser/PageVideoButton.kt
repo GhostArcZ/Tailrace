@@ -181,10 +181,13 @@ internal class PageVideoButton(
     }
 
     /** Starts those ticked, at a time or (null) now; [allowed] runs it once the app may save them. */
-    fun startTicked(at: Instant?, allowed: (() -> Unit) -> Unit) {
+    fun startTicked(at: Instant?, then: () -> Unit, allowed: (() -> Unit) -> Unit) {
         val tab = tab ?: return
         val chosen = ticked ?: return
-        allowed { viewModel.startVideos(tab, tab.pageVideos.value.filter { it.id in chosen.ids }, chosen.maxHeight, at) }
+        allowed {
+            viewModel.startVideos(tab, tab.pageVideos.value.filter { it.id in chosen.ids }, chosen.maxHeight, at)
+            then()
+        }
     }
 
     companion object {

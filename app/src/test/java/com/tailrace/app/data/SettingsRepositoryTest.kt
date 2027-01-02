@@ -229,6 +229,35 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun aProxyFileThatWasDamagedDoesNotKeepTheOldSettingFromMoving() = runBlocking {
+        val mainStore = PreferenceDataStoreFactory.create(scope = scope) { File(temp.root, "main-dmg.preferences_pb") }
+        val proxyStore = PreferenceDataStoreFactory.create(scope = scope) { File(temp.root, "proxy-dmg.preferences_pb") }
+        mainStore.edit {
+            it[stringPreferencesKey("proxy_type")] = "SOCKS5"
+            it[stringPreferencesKey("proxy_host")] = "10.0.0.2"
+        }
+        proxyStore.updateData { SettingsRepository.unreadableProxy() }
+        val repo = SettingsRepository(mainStore, proxyStore)
+        repo.migrateProxySettings()
+        assertEquals("10.0.0.2", repo.settings.first().proxy.host)
+        assertEquals(null, mainStore.data.first()[stringPreferencesKey("proxy_host")])
+    }
+
+    @Test
+    fun aProxyFileThatCannotBeReadNowKeepsTheOldSettingForNextTime() = runBlocking {
+        val mainStore = PreferenceDataStoreFactory.create(scope = scope) { File(temp.root, "main-io.preferences_pb") }
+        val proxyStore = object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+            override val data = kotlinx.coroutines.flow.flow<androidx.datastore.preferences.core.Preferences> { throw java.io.IOException("busy") }
+            override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) -> androidx.datastore.preferences.core.Preferences) =
+                throw java.io.IOException("busy")
+        }
+        mainStore.edit { it[stringPreferencesKey("proxy_host")] = "10.0.0.2" }
+        val failed = runCatching { SettingsRepository(mainStore, proxyStore).migrateProxySettings() }.exceptionOrNull()
+        assertTrue(failed is java.io.IOException)
+        assertEquals("10.0.0.2", mainStore.data.first()[stringPreferencesKey("proxy_host")])
+    }
+
+    @Test
     fun theDownloadsListIsKeptAsItWasLeft() = runBlocking {
         assertEquals(DownloadsListPrefs(SortOrder.NEWEST, null), repository.downloadsList.first())
         repository.setDownloadsSort(SortOrder.SIZE)

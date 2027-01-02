@@ -53,4 +53,13 @@ class PartContentTest {
         assertFalse(PartContent.isWebPage(file(ByteArray(0))))
         assertFalse(PartContent.isWebPage(file(HlsFixtures.bytes("fmp4/init.mp4"))))
     }
+
+    @Test
+    fun `a picture that begins like a packet is left out as well`() {
+        // "GIF89a", and as long as makes the whole a number of packets.
+        val packet = ByteArray(188) { if (it == 0) 0x47 else 1 }
+        val stream = (1..8).fold(ByteArray(0)) { all, _ -> all + packet }
+        val gif = "GIF89a".toByteArray() + ByteArray(188 - 6) { 2 }
+        assertEquals(188L until 188L * 9, packets(gif + stream))
+    }
 }

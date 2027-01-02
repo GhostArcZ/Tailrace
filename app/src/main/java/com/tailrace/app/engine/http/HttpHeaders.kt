@@ -24,7 +24,9 @@ object HttpHeaders {
         if (value == null) return null
         contentRange.matchEntire(value)?.let { m ->
             val (start, end, total) = m.destructured
-            return ContentRange(start.toLongOrNull() ?: return null, end.toLongOrNull() ?: return null, total.toLongOrNull())
+            val range = ContentRange(start.toLongOrNull() ?: return null, end.toLongOrNull() ?: return null, total.toLongOrNull())
+            // One that ends before it begins, or past the end of the file, is none (RFC 9110 §14.4).
+            return range.takeIf { it.endInclusive >= it.start && (it.total == null || it.endInclusive < it.total) }
         }
         return null
     }
@@ -122,7 +124,7 @@ object HttpHeaders {
      */
     fun retryAfterSeconds(value: String?, date: String?, nowMs: Long = System.currentTimeMillis()): Long? {
         val text = value?.trim() ?: return null
-        text.toLongOrNull()?.let { return it }
+        text.toLongOrNull()?.let { return it.takeIf { seconds -> seconds >= 0 } }
         val until = parseDate(text) ?: return null
         val from = date?.let { parseDate(it.trim()) } ?: Instant.ofEpochMilli(nowMs)
         // Rounded up: a second early is still too early.

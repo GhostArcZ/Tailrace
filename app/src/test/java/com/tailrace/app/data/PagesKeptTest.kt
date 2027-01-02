@@ -43,4 +43,13 @@ class PagesKeptTest {
         bookmarks.add("https://e.example/a", "t".repeat(3_000_000))
         assertEquals(500, bookmarks.bookmarks.first().single().title.length)
     }
+
+    @Test
+    fun `an entry whose address names a place on the page can be taken off`() = runBlocking {
+        val history = RoomBrowserHistoryRepository(db, time = { 1 })
+        history.record("https://e.example/a#part", "A")
+        history.record("https://e.example/b", "B")
+        history.remove(history.entries.first().single { it.title == "A" }.url)
+        assertEquals(listOf("B"), history.entries.first().map { it.title })
+    }
 }

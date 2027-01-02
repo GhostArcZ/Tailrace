@@ -4,4 +4,10 @@
     <color name="launcher_tile">#141B2E</color>
     <color name="launcher_glyph">#C4FFF5</color>
     <color name="window_background">#F5FAF8</color>
+    <color name="accent">#006A60</color>
+    <color name="on_accent">#FFFFFF</color>
+    <!-- The widget's picture in the launcher's list of widgets. -->
+    <color name="widget_text">#171D1B</color>
+    <color name="widget_muted">#3F4946</color>
+    <color name="widget_track">#CCE8E2</color>
 </resources>

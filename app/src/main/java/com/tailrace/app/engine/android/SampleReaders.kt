@@ -58,7 +58,8 @@ internal class SourceReader(val source: RemuxSource, bufferBytes: Int, private v
         }
         // How far past its start this sample reaches: several AAC frames of one packet cover their length.
         val rate = source.aacRates[track]
-        val span = if (rate != null && isAdts(sample.data, size)) forEachAdtsFrame(sample.data, size, rate) { _, _, _, _ -> } else 0L
+        sample.isWrapped = rate != null && source.isWrapped(track, sample.data, size)
+        val span = if (rate != null && sample.isWrapped) forEachAdtsFrame(sample.data, size, rate) { _, _, _, _ -> } else 0L
         source.ends.getOrPut(track) { TrackEnd() }.add(time, span)
         return true
     }
@@ -128,7 +129,7 @@ internal class ReadAhead(from: SourceReader) : Samples, AutoCloseable {
         try {
             while (true) {
                 val sample = from.head() ?: break
-                queue.put(sample.track, sample.data, sample.info)
+                queue.put(sample.track, sample.data, sample.info, sample.isWrapped)
                 from.advance()
             }
         } catch (e: InterruptedException) {

@@ -49,4 +49,13 @@ class StreamCodecsTest {
             listOf("mp4a.40.2, avc1.640028", "HEV1.1.6.L93", "av01.0.08M.08", "vp09.00.41.08,opus", "vp8", "mp4a.40.2", null).map(StreamCodecs::videoCodec),
         )
     }
+
+    @Test
+    fun soundThatIsOnlyCalledMp4aIsTakenForAac() {
+        assertEquals(StreamCodecs.Container.MP4, StreamCodecs.containerOf("avc1.64001f,mp4a.40"))
+        assertEquals(StreamCodecs.Container.MP4, StreamCodecs.containerOf("avc1.64001f,mp4a"))
+        // MP3 can't be put in an MP4 here.
+        assertEquals(null, StreamCodecs.containerOf("avc1.64001f,mp4a.69"))
+        assertEquals(null, StreamCodecs.containerOf("avc1.64001f,mp3"))
+    }
 }

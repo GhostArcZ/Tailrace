@@ -75,8 +75,21 @@ interface PartFiles {
      */
     fun finalLocation(download: DownloadEntity): String? = null
 
+    /** The name [finalLocation] promised download [id] is free for others again: it was taken, or won't be. */
+    fun releaseName(id: Long) = Unit
+
+    /**
+     * Whether there is a file at [DownloadEntity.finalPath] that is this download's. The path is stored
+     * before the part is renamed to it, so while the part is still there, a file under it is another's.
+     */
+    fun ownsFinal(download: DownloadEntity): Boolean {
+        val final = download.finalPath ?: return false
+        return download.partLocation?.let(::partSize) == null && partSize(final) != null
+    }
+
     /**
      * Gives the finished part its real name (at [DownloadEntity.finalPath] when one was planned).
+     * May copy (a picked folder that can't rename): it then stops when its thread is interrupted.
      * Also succeeds when that already happened (the app stopped right after).
      */
     fun publish(download: DownloadEntity): Published

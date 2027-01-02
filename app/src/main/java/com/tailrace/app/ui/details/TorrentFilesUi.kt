@@ -136,16 +136,20 @@ internal fun LazyListScope.torrentFiles(
  * on screen to its last, and past the edge of the list where it goes on.
  */
 @Composable
-internal fun Modifier.torrentFilesCard(state: LazyListState, horizontalInset: Dp = 0.dp): Modifier {
+internal fun Modifier.torrentFilesCard(state: LazyListState, horizontalInset: Dp = 0.dp): Modifier = lazyCard(state, "files", horizontalInset)
+
+/** The same for the rows of any list whose keys start with [name] and a colon, from its "head" to its "foot". */
+@Composable
+internal fun Modifier.lazyCard(state: LazyListState, name: String, horizontalInset: Dp = 0.dp): Modifier {
     val color = MaterialTheme.extendedColors.card
     return drawBehind {
         val layout = state.layoutInfo
-        val rows = layout.visibleItemsInfo.filter { (it.key as? String)?.startsWith("files:") == true }
+        val rows = layout.visibleItemsInfo.filter { (it.key as? String)?.startsWith("$name:") == true }
         val first = rows.firstOrNull() ?: return@drawBehind
         val last = rows.last()
         val beyond = CardCorner.toPx()
-        val top = if (first.key == "files:head") (first.offset - layout.viewportStartOffset).toFloat() else -beyond
-        val bottom = if (last.key == "files:foot") (last.offset + last.size - layout.viewportStartOffset).toFloat() else size.height + beyond
+        val top = if (first.key == "$name:head") (first.offset - layout.viewportStartOffset).toFloat() else -beyond
+        val bottom = if (last.key == "$name:foot") (last.offset + last.size - layout.viewportStartOffset).toFloat() else size.height + beyond
         val inset = horizontalInset.toPx()
         clipRect {
             drawRoundRect(color, Offset(inset, top), Size(size.width - inset * 2, bottom - top), CornerRadius(CardCorner.toPx()))

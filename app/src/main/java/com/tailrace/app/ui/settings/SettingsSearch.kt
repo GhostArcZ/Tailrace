@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -162,8 +161,9 @@ internal fun searchable(text: String): String =
 internal val LocalSoughtSetting = compositionLocalOf<String?> { null }
 
 /** Scrolls the row of the setting that was searched for into view, and lights it up for a moment. */
-internal fun Modifier.litWhenSought(title: String): Modifier = composed {
-    if (LocalSoughtSetting.current != title) return@composed this
+@Composable
+internal fun Modifier.litWhenSought(title: String): Modifier {
+    if (LocalSoughtSetting.current != title) return this
     val inView = remember { BringIntoViewRequester() }
     val light = remember { Animatable(0f) }
     // Once: not again when coming back to the page or turning the phone.
@@ -177,7 +177,7 @@ internal fun Modifier.litWhenSought(title: String): Modifier = composed {
         light.animateTo(0f, tween(SOUGHT_FADE_MS))
         shown = true
     }
-    bringIntoViewRequester(inView).drawBehind { drawRect(color, alpha = light.value) }
+    return bringIntoViewRequester(inView).drawBehind { drawRect(color, alpha = light.value) }
 }
 
 private const val SOUGHT_ALPHA = 0.16f

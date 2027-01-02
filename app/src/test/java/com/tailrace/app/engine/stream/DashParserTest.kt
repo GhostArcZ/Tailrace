@@ -508,4 +508,65 @@ class DashParserTest {
         assertTrue(parts("PT10.2S").last().optional)
         assertEquals(1, parts("PT10.2S").count { it.optional })
     }
+
+    @Test
+    fun everyWayToWriteANumberInATemplateIsRead() {
+        fun number(format: String) = DashParser.expand("${'$'}Number$format${'$'}", "r", 0, 255, null)
+        assertEquals("255", number("%d"))
+        assertEquals("00255", number("%05d"))
+        assertEquals("00255", number("%5d"))
+        assertEquals("00255", number("%05u"))
+        assertEquals("000000ff", number("%08x"))
+        assertEquals("FF", number("%X"))
+        assertEquals("0000000255", number("%010d"))
+    }
+
+    @Test
+    fun protectedQualitiesBesideFreeOnesAreLeftOut() {
+        val lock = """<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>"""
+        val free = """<AdaptationSet mimeType="video/mp4"><Representation id="sd" bandwidth="1" height="360"><BaseURL>sd.mp4</BaseURL></Representation></AdaptationSet>"""
+        val locked = """<AdaptationSet mimeType="video/mp4">$lock<Representation id="hd" bandwidth="9" height="1080"><BaseURL>hd.mp4</BaseURL></Representation></AdaptationSet>"""
+        val m = parse(mpd(free + locked))
+        assertNull(m.refusal)
+        assertEquals(listOf("sd"), m.representations.map { it.id })
+        assertEquals(setOf("https://cdn.example.com/v/hd.mp4"), m.leftOut)
+        // A free sound beside a protected picture isn't the video.
+        val sound = """<AdaptationSet mimeType="audio/mp4"><Representation id="a" bandwidth="1"><BaseURL>a.mp4</BaseURL></Representation></AdaptationSet>"""
+        assertEquals(StreamRefusal.PROTECTED, parse(mpd(sound + locked)).refusal)
+    }
+
+    @Test
+    fun namesWithAPrefixAreRead() {
+        val m = parse(
+            """<?xml version="1.0"?><mpd:MPD xmlns:mpd="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT10S"><mpd:Period><mpd:AdaptationSet mimeType="video/mp4">
+                <mpd:Representation id="1" bandwidth="1"><mpd:BaseURL>a.mp4</mpd:BaseURL></mpd:Representation></mpd:AdaptationSet></mpd:Period></mpd:MPD>""",
+        )
+        assertNull(m.refusal)
+        assertEquals("https://cdn.example.com/v/a.mp4", m.representations.single().parts.single().url)
+    }
+
+    @Test
+    fun aLengthSaidNowhereComesFromTheSegments() {
+        val period = """<AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="10" media="${'$'}Time${'$'}.m4s"><SegmentTimeline><S t="0" d="40" r="2"/><S d="20"/></SegmentTimeline></SegmentTemplate>
+            <Representation id="1" bandwidth="1"/></AdaptationSet>"""
+        val m = parse(mpd(period, "type=\"static\""))
+        assertNull(m.refusal)
+        assertEquals(14.0, m.durationSec, 0.001)
+        assertEquals(4, m.representations.single().parts.size)
+    }
+
+    @Test
+    fun twoQualitiesWithOneIdAreToldApart() {
+        fun set(file: String) = """<AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1"><BaseURL>$file</BaseURL></Representation></AdaptationSet>"""
+        val m = parse(mpd(set("a.mp4") + set("b.mp4")))
+        assertEquals(listOf("1", "1~2"), m.representations.map { it.id })
+    }
+
+    @Test
+    fun lengthsAndRangesWithoutEndAreNotTaken() {
+        val tpl = """<SegmentTemplate duration="Infinity" media="${'$'}Number${'$'}.m4s"/>"""
+        assertEquals(1, parse(mpd("""<AdaptationSet mimeType="video/mp4">$tpl<Representation id="1" bandwidth="1"/></AdaptationSet>""")).representations.single().parts.size)
+        val list = """<SegmentList><SegmentURL media="a.m4s" mediaRange="0-${Long.MAX_VALUE}"/></SegmentList>"""
+        assertNull(parse(mpd("""<AdaptationSet mimeType="video/mp4">$list<Representation id="1" bandwidth="1"/></AdaptationSet>""")).representations.single().parts.single().length)
+    }
 }

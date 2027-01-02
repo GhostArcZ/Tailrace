@@ -4,6 +4,7 @@ import com.tailrace.app.domain.model.BrowserSession
 import com.tailrace.app.domain.model.MagnetLinks
 import com.tailrace.app.domain.model.FilePriority
 import com.tailrace.app.domain.model.SeedGoal
+import com.tailrace.app.engine.torrent.TorrentMeta
 import com.tailrace.app.domain.model.TorrentState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -80,15 +81,16 @@ class RoomDownloadRepository @Inject constructor(
             combine(dao.observeAll(), engine.live, engine.hashProgress, torrentExtras) { list, live, hashing, (torrentLive, goal, seeds) ->
                 rows.of(list) { d ->
                     val torrent = d.kind == DownloadKind.TORRENT
+                    val meta = if (torrent) torrents.records.storedMeta(d.id) else null
                     val sources = listOf(
                         live[d.id],
                         hashing[d.id],
                         if (torrent) torrentLive[d.id] else null,
                         if (torrent) goal else null,
                         if (torrent) seeds[d.id] else null,
-                        if (torrent) torrents.records.storedMeta(d.id) else null,
+                        meta,
                     )
-                    sources to { d.toDomain(live[d.id], hashProgress = hashing[d.id], torrent = torrentOf(d, torrentLive[d.id], goal, seeds[d.id].orEmpty())) }
+                    sources to { d.toDomain(live[d.id], hashProgress = hashing[d.id], torrent = torrentOf(d, torrentLive[d.id], goal, seeds[d.id].orEmpty()) { meta }) }
                 }
             },
         )
@@ -101,19 +103,26 @@ class RoomDownloadRepository @Inject constructor(
     override fun download(id: Long): Flow<Download?> =
         combine(
             combine(dao.observe(id), dao.observeSegments(id), dao.observeLinks(id)) { d, segments, links -> Triple(d, segments, links) },
-            engine.live,
-            engine.hashProgress,
-            torrentExtras,
+            // Its own part of each: another download getting on is nothing new here.
+            engine.live.map { it[id] }.distinctUntilChanged(),
+            engine.hashProgress.map { it[id] }.distinctUntilChanged(),
+            torrentExtras.map { (live, goal, seeds) -> Triple(live[id], goal, seeds[id].orEmpty()) }.distinctUntilChanged(),
         ) { (d, segments, links), live, hashing, (torrentLive, goal, seeds) ->
-            d?.toDomain(live[id], segments, links, hashing[id], torrentOf(d, torrentLive[id], goal, seeds[id].orEmpty()))
-                ?.copy(recentSpeeds = live[id]?.recentSpeeds.orEmpty())
+            d?.toDomain(live, segments, links, hashing, torrentOf(d, torrentLive, goal, seeds))
+                ?.copy(recentSpeeds = live?.recentSpeeds.orEmpty())
         }.flowOn(Dispatchers.Default)
 
     /**
      * A torrent's files, peers and pieces: from its running task, or (stopped) from its saved
      * file list, where a finished one has every wanted file whole.
      */
-    private fun torrentOf(d: DownloadEntity, live: TorrentState?, goal: SeedGoal, seeds: List<com.tailrace.app.data.db.WebSeedEntity> = emptyList()): TorrentState? {
+    private fun torrentOf(
+        d: DownloadEntity,
+        live: TorrentState?,
+        goal: SeedGoal,
+        seeds: List<com.tailrace.app.data.db.WebSeedEntity> = emptyList(),
+        storedMeta: () -> TorrentMeta? = { torrents.records.storedMeta(d.id) },
+    ): TorrentState? {
         if (d.kind != DownloadKind.TORRENT) return null
         val goal = d.torrentSeedGoal?.let { g -> SeedGoal.entries.firstOrNull { it.name == g } } ?: goal
         if (live != null) {
@@ -122,7 +131,7 @@ class RoomDownloadRepository @Inject constructor(
             val files = live.files.map { f -> d.priorityOf(f.index).let { p -> if (p == f.priority) f else f.copy(priority = p) } }
             return live.copy(files = files, seedGoal = goal, firstLastFirst = d.torrentFirstLast, sequential = d.torrentSequential)
         }
-        val meta = torrents.records.storedMeta(d.id)
+        val meta = storedMeta()
         val whole = d.status == DownloadStatus.COMPLETED || d.status == DownloadStatus.SEEDING
         // Where its files are (in place, or copied to a picked folder); not while only in app storage.
         val root = d.finalPath?.takeUnless { !it.startsWith("content://") && java.io.File(it).startsWith(files.torrentScratch(d.id)) }
@@ -320,6 +329,7 @@ class RoomDownloadRepository @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 // Not deleted; counted as such in the result.
+                Log.w(TAG, "Couldn't delete download $id", e)
             }
         }
         if (needConsent.isEmpty()) return BatchDeleteResult(deleted, left)
@@ -368,42 +378,42 @@ class RoomDownloadRepository @Inject constructor(
 
     override suspend fun startSharing(id: Long) = engine.startSharing(id)
 
-    override suspend fun torrentFileToOpen(id: Long, index: Int): String? = engine.torrentFileToOpen(id, index)
+    override suspend fun torrentFileToOpen(id: Long, index: Int): String? = engine.torrentControls.fileToOpen(id, index)
 
-    override fun torrentLive(id: Long) = engine.torrentLive(id).map { it?.let(countries::addTo) }.flowOn(Dispatchers.IO)
+    override fun torrentLive(id: Long) = engine.torrentControls.live(id).map { it?.let(countries::addTo) }.flowOn(Dispatchers.IO)
 
-    override suspend fun addTrackers(id: Long, urls: List<String>) = engine.addTrackers(id, urls)
+    override suspend fun addTrackers(id: Long, urls: List<String>) = engine.torrentControls.addTrackers(id, urls)
 
-    override suspend fun removeTracker(id: Long, url: String, replacement: String?) = engine.removeTracker(id, url, replacement)
+    override suspend fun removeTracker(id: Long, url: String, replacement: String?) = engine.torrentControls.removeTracker(id, url, replacement)
 
-    override suspend fun reannounce(id: Long) = engine.reannounce(id)
+    override suspend fun reannounce(id: Long) = engine.torrentControls.reannounce(id)
 
-    override suspend fun addPeer(id: Long, address: String): Boolean = engine.addPeer(id, address)
+    override suspend fun addPeer(id: Long, address: String): Boolean = engine.torrentControls.addPeer(id, address)
 
-    override suspend fun setTorrentUploadLimit(id: Long, bytesPerSecond: Long) = engine.setTorrentUploadLimit(id, bytesPerSecond)
+    override suspend fun setTorrentUploadLimit(id: Long, bytesPerSecond: Long) = engine.torrentControls.setUploadLimit(id, bytesPerSecond)
 
     override suspend fun moveTorrent(id: Long, folder: String): Boolean = engine.moveTorrent(id, folder)
 
-    override suspend fun saveTorrentFile(id: Long, uri: String): Boolean = engine.saveTorrentFile(id, uri)
+    override suspend fun saveTorrentFile(id: Long, uri: String): Boolean = engine.torrentControls.saveTorrentFile(id, uri)
 
-    override suspend fun setTorrentSeedGoal(id: Long, goal: SeedGoal?) = engine.setTorrentSeedGoal(id, goal)
+    override suspend fun setTorrentSeedGoal(id: Long, goal: SeedGoal?) = engine.torrentControls.setSeedGoal(id, goal)
 
     override suspend fun setTorrentFiles(id: Long, priorities: Map<Int, com.tailrace.app.domain.model.FilePriority>) =
         engine.setTorrentFiles(id, priorities)
 
-    override suspend fun setSequential(id: Long, sequential: Boolean) = engine.setSequential(id, sequential)
+    override suspend fun setSequential(id: Long, sequential: Boolean) = engine.torrentControls.setSequential(id, sequential)
 
-    override suspend fun setFirstLastFirst(id: Long, on: Boolean) = engine.setFirstLastFirst(id, on)
+    override suspend fun setFirstLastFirst(id: Long, on: Boolean) = engine.torrentControls.setFirstLastFirst(id, on)
 
     override suspend fun recheck(id: Long) = engine.recheck(id)
 
-    override suspend fun addWebSeed(id: Long, url: String, fileIndex: Int) = engine.addWebSeed(id, url, fileIndex)
+    override suspend fun addWebSeed(id: Long, url: String, fileIndex: Int) = engine.torrentControls.addWebSeed(id, url, fileIndex)
 
-    override suspend fun addWebSeeds(id: Long, seeds: List<Pair<String, Int>>) = engine.addWebSeeds(id, seeds)
+    override suspend fun addWebSeeds(id: Long, seeds: List<Pair<String, Int>>) = engine.torrentControls.addWebSeeds(id, seeds)
 
-    override suspend fun removeWebSeed(id: Long, seedId: Long) = engine.removeWebSeed(id, seedId)
+    override suspend fun removeWebSeed(id: Long, seedId: Long) = engine.torrentControls.removeWebSeed(id, seedId)
 
-    override suspend fun retryWebSeed(id: Long, seedId: Long) = engine.retryWebSeed(id, seedId)
+    override suspend fun retryWebSeed(id: Long, seedId: Long) = engine.torrentControls.retryWebSeed(id, seedId)
 
     private companion object {
         const val TAG = "Tailrace"

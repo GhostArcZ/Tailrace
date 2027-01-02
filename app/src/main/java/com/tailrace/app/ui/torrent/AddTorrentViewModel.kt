@@ -25,6 +25,7 @@ import com.tailrace.app.engine.torrent.TorrentMeta
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -76,6 +77,10 @@ data class AddTorrentUiState(
     /** The same torrent is already one of the downloads: adding it again would fight over its files. */
     val alreadyAdded: Boolean = false,
     val notificationPromptShown: Boolean = false,
+    /** The settings are being read, and whether the torrent is there already looked up: not before may it start. */
+    val opening: Boolean = false,
+    /** It couldn't be added: Download tries again. */
+    val notAdded: Boolean = false,
 ) {
     val meta: TorrentMeta? get() = (phase as? TorrentPhase.Ready)?.meta
 
@@ -87,7 +92,7 @@ data class AddTorrentUiState(
 
     /** A magnet link can be added before its file list arrives (everything is fetched then); a list needs one file ticked. */
     val canStart: Boolean
-        get() = !starting && !alreadyAdded && when (phase) {
+        get() = !opening && !starting && !alreadyAdded && when (phase) {
             is TorrentPhase.Loading -> magnet != null
             is TorrentPhase.Ready -> selected.isNotEmpty()
             // No peer sent the list in time: it can still be added, and asked for again while it runs.
@@ -154,35 +159,28 @@ class AddTorrentViewModel @Inject constructor(
         loading?.cancel()
         val magnet = MagnetLinks.find(link)
         _state.value = AddTorrentUiState(
+            opening = true,
             magnet = magnet,
             fromFile = if (magnet == null) "" else null,
             name = magnet?.let { MagnetLinks.displayName(it) ?: MagnetLinks.infoHash(it) }.orEmpty(),
         )
         loading = viewModelScope.launch {
             val defaults = settings.settings.first()
+            val added = magnet?.let(MagnetLinks::infoHash)?.let { isAdded(it) } ?: false
             _state.update {
                 it.copy(
-                    folder = defaults.defaultFolder,
+                    // Unless one was picked in that moment.
+                    folder = it.folder.ifEmpty { defaults.defaultFolder },
                     wifiOnly = defaults.wifiOnlyByDefault,
                     notificationPromptShown = defaults.notificationPromptShown,
+                    alreadyAdded = added,
+                    opening = false,
                 )
             }
             checkFolder()
-            magnet?.let(MagnetLinks::infoHash)?.let { markIfAdded(it) }
-            launch {
-                combine(vpn.state, settings.settings) { v, s -> s.torrentVpnOnly && !v.connected }.collect { waits ->
-                    _state.update { it.copy(waitsForVpn = waits) }
-                }
-            }
+            watchVpn()
             if (magnet != null) {
-                inspector.fetch(magnet).collect { progress ->
-                    when (progress) {
-                        is MetadataProgress.Searching -> _state.update { if (it.phase is TorrentPhase.Loading) it.copy(phase = TorrentPhase.Loading(progress.peers)) else it }
-                        MetadataProgress.WaitingForVpn -> _state.update { if (it.phase is TorrentPhase.Loading) it.copy(phase = TorrentPhase.Loading(waitingForVpn = true)) else it }
-                        is MetadataProgress.Found -> ready(progress.meta)
-                        is MetadataProgress.Failed -> _state.update { it.copy(phase = TorrentPhase.Failed(progress.error, progress.detail)) }
-                    }
-                }
+                fetch(magnet)
             } else {
                 try {
                     // The app the file is from is asked for its name: one that takes its time must not hold the screen up.
@@ -217,14 +215,30 @@ class AddTorrentViewModel @Inject constructor(
         _state.value = AddTorrentUiState()
     }
 
-    /** Whether a download already has the torrent [infoHash] names. */
-    private suspend fun markIfAdded(infoHash: String) {
-        if (DuplicateCheck.hasTorrent(repository.downloads.first(), infoHash)) _state.update { it.copy(alreadyAdded = true) }
+    private fun CoroutineScope.watchVpn() = launch {
+        combine(vpn.state, settings.settings) { v, s -> s.torrentVpnOnly && !v.connected }.collect { waits ->
+            _state.update { it.copy(waitsForVpn = waits) }
+        }
     }
 
+    /** Asks the swarm for the file list of [magnet]. */
+    private suspend fun fetch(magnet: String) {
+        inspector.fetch(magnet).collect { progress ->
+            when (progress) {
+                is MetadataProgress.Searching -> _state.update { if (it.phase is TorrentPhase.Loading) it.copy(phase = TorrentPhase.Loading(progress.peers)) else it }
+                MetadataProgress.WaitingForVpn -> _state.update { if (it.phase is TorrentPhase.Loading) it.copy(phase = TorrentPhase.Loading(waitingForVpn = true)) else it }
+                is MetadataProgress.Found -> ready(progress.meta)
+                is MetadataProgress.Failed -> _state.update { it.copy(phase = TorrentPhase.Failed(progress.error, progress.detail)) }
+            }
+        }
+    }
+
+    /** Whether a download already has the torrent [infoHash] names. */
+    private suspend fun isAdded(infoHash: String): Boolean = DuplicateCheck.hasTorrent(repository.downloads.first(), infoHash)
+
     private suspend fun ready(meta: TorrentMeta) {
-        markIfAdded(meta.infoHash)
-        _state.update { it.copy(phase = TorrentPhase.Ready(meta), name = meta.name, priorities = emptyMap()) }
+        val added = isAdded(meta.infoHash)
+        _state.update { it.copy(phase = TorrentPhase.Ready(meta), name = meta.name, priorities = emptyMap(), alreadyAdded = it.alreadyAdded || added) }
         checkFolder()
     }
 
@@ -257,7 +271,7 @@ class AddTorrentViewModel @Inject constructor(
         val meta = s.meta
         // The link as given keeps everything it says (trackers, peers); a .torrent file's is made from it.
         val magnet = s.magnet ?: meta?.magnet ?: return
-        _state.update { it.copy(starting = true) }
+        _state.update { it.copy(starting = true, notAdded = false) }
         // The download takes over from here (and the session hands it the torrent).
         loading?.cancel()
         val mine = source
@@ -289,8 +303,18 @@ class AddTorrentViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("Tailrace", "Couldn't add torrent", e)
-                if (source == mine) _state.update { it.copy(phase = TorrentPhase.Failed(DownloadError.UNKNOWN, e.message), starting = false) }
+                if (source == mine) stayOpen()
             }
+        }
+    }
+
+    /** It couldn't be added: everything chosen stays, for another try, and a list still being asked for is asked for again. */
+    private fun stayOpen() {
+        _state.update { it.copy(starting = false, notAdded = true) }
+        val waitingFor = _state.value.magnet?.takeIf { _state.value.phase is TorrentPhase.Loading }
+        loading = viewModelScope.launch {
+            watchVpn()
+            waitingFor?.let { fetch(it) }
         }
     }
 

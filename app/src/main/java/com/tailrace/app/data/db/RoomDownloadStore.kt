@@ -12,6 +12,8 @@ class RoomDownloadStore @Inject constructor(private val db: AppDatabase) : Downl
 
     override fun observeAll(): Flow<List<DownloadEntity>> = dao.observeAll()
 
+    override suspend fun all(): List<DownloadEntity> = dao.all()
+
     override suspend fun get(id: Long): DownloadEntity? = dao.get(id)
 
     override suspend fun insert(download: DownloadEntity): Long = dao.insert(download)
@@ -29,6 +31,9 @@ class RoomDownloadStore @Inject constructor(private val db: AppDatabase) : Downl
             if (next != current) dao.update(next)
             next
         }
+
+    override suspend fun updateAll(ids: Collection<Long>, transform: (DownloadEntity) -> DownloadEntity): List<DownloadEntity> =
+        db.withTransaction { ids.mapNotNull { update(it, transform) } }
 
     override suspend fun delete(id: Long) = dao.delete(id)
 

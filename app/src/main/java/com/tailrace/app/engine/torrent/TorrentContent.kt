@@ -61,6 +61,8 @@ internal fun PartFiles.deleteTorrentContent(records: TorrentRecords?, d: Downloa
     } else {
         // Not finished: in the folder it is being written in.
         val dir = d.partLocation?.takeIf { !File(it).startsWith(scratch) } ?: return FileRemoval.DELETED
+        // Its folder isn't settled yet, so nothing was written there: what has its files' names is the user's.
+        if (records.isFolderUndecided(d.id)) return FileRemoval.DELETED
         // Those that were there before it started are the user's: cancelling it leaves them.
         deleteTorrentFiles(dir, meta.allOnDisk() - records.existingBefore(d.id))
         removeOwnTorrentDir(File(dir), meta.root)

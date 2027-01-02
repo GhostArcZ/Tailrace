@@ -55,6 +55,11 @@ class AndroidTransferHost @Inject constructor(@param:ApplicationContext private 
         runWithoutService(kind)
     }
 
+    /** The day's time for the service is used up: none is started again until the app is opened. */
+    fun onServiceOver() {
+        serviceRefused = true
+    }
+
     /** The app is on screen: a foreground service may start again. */
     fun onAppVisible() {
         serviceRefused = false
@@ -103,7 +108,8 @@ class AndroidTransferHost @Inject constructor(@param:ApplicationContext private 
     /**
      * Downloads wait for a charger (a battery rule). No host is kept running meanwhile, which could
      * be hours: WorkManager starts the transfer worker once the phone charges (the battery only
-     * rises while it does, so this also ends a "battery low" wait), and the engine looks again.
+     * rises while it does, so this also ends a "battery low" wait), and the engine looks again and
+     * asks for a host for each kind of network by itself.
      */
     override fun resumeWhenCharging() {
         val request = OneTimeWorkRequestBuilder<TransferWorker>()

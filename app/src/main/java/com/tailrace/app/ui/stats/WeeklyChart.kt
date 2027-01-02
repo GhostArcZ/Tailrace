@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,6 +27,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -96,12 +100,14 @@ internal fun WeeklyChart(weeks: List<WeekBytes>, modifier: Modifier = Modifier) 
                         // A week with nothing shows a dot on the baseline, so the eight weeks are always there.
                         Box(Modifier.widthIn(max = MaxBar).fillMaxWidth().height(EmptyBar).background(scheme.surfaceContainerHighest, CircleShape))
                         if (fraction > 0f) {
-                            Box(
-                                Modifier
-                                    .widthIn(max = MaxBar)
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(fraction * grow.value)
-                                    .background(if (index == picked) scheme.primary else scheme.primary.copy(alpha = UNPICKED_ALPHA), BarShape),
+                            val color = if (index == picked) scheme.primary else scheme.primary.copy(alpha = UNPICKED_ALPHA)
+                            // It grows as it is drawn: nothing is composed or laid out again for each step.
+                            Spacer(
+                                Modifier.widthIn(max = MaxBar).fillMaxWidth().fillMaxHeight().drawBehind {
+                                    val height = (size.height * fraction * grow.value).coerceAtLeast(0f)
+                                    val round = CornerRadius(minOf(size.width, height) / 2)
+                                    drawRoundRect(color, Offset(0f, size.height - height), Size(size.width, height), round)
+                                },
                             )
                         }
                     }
@@ -150,7 +156,6 @@ internal fun dateStep(widest: Float, column: Float, gap: Float, count: Int): Int
 /** On a tablet a bar as wide as its column would be a ball. */
 private val MaxBar = 44.dp
 private val EmptyBar = 4.dp
-private val BarShape = RoundedCornerShape(percent = 50)
 /** The least of a bar that is still seen, of a week or a site with little. */
 internal const val MIN_BAR = 0.04f
 private const val UNPICKED_ALPHA = 0.4f

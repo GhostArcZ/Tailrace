@@ -197,6 +197,21 @@ class LocalWebServerTest {
     }
 
     @Test
+    fun `a wrong token ends the connection, and an old client's ends after its answer`() {
+        val base = serve(link())
+        Socket("127.0.0.1", local.port).use { s ->
+            assertEquals(404, get(base.replace(route.token, "0".repeat(32)), "t/b.bin", "bytes=0-9", socket = s).status)
+            assertEquals(-1, s.getInputStream().read())
+        }
+        Socket("127.0.0.1", local.port).use { s ->
+            val path = base.substringAfter("127.0.0.1:${local.port}") + "t/b.bin"
+            s.getOutputStream().write("GET $path HTTP/1.0\r\nRange: bytes=0-9\r\n\r\n".toByteArray())
+            assertEquals(206, readReply(s.getInputStream()).status)
+            assertEquals(-1, s.getInputStream().read())
+        }
+    }
+
+    @Test
     fun `connections that ask for nothing make way for others`() {
         val base = serve(link())
         Socket("127.0.0.1", local.port).use { known ->

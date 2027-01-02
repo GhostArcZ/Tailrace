@@ -46,19 +46,14 @@ class AndroidCompletionActions @Inject constructor(
         val job = currentCoroutineContext().job
         withContext(Dispatchers.IO) {
             val archiveSize = download.totalBytes ?: 0L
-            val target = try {
-                targetFor(download, location)
-            } catch (e: Exception) {
-                Log.w(TAG, "No folder to extract ${download.fileName} into", e)
-                notifications.showExtractFailed(download, e.message)
-                return@withContext
-            }
             try {
-                val result = files.open(location).use { input ->
-                    ZipExtractor.extract(input, target.target, maxBytes = limitFor(archiveSize, location)) { job.ensureActive() }
+                // Opened first: an archive that can't be read leaves no empty folder behind.
+                files.open(location).use { input ->
+                    val target = targetFor(download, location)
+                    val result = ZipExtractor.extract(input, target.target, maxBytes = limitFor(archiveSize, location)) { job.ensureActive() }
+                    (target.target as? FolderTarget)?.announce()
+                    notifications.showExtracted(download, result.files, target.name)
                 }
-                (target.target as? FolderTarget)?.announce()
-                notifications.showExtracted(download, result.files, target.name)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -107,7 +102,7 @@ class AndroidCompletionActions @Inject constructor(
         private val created = ArrayList<String>()
 
         override fun file(path: List<String>): OutputStream {
-            val file = File(root, path.joinToString(File.separator))
+            val file = File(root, path.joinToString(File.separator) { AndroidPartFiles.fitName(it) })
             file.parentFile?.mkdirs()
             created += file.absolutePath
             return file.outputStream()
@@ -130,14 +125,14 @@ class AndroidCompletionActions @Inject constructor(
         private fun folder(path: List<String>): Uri {
             if (path.isEmpty()) return root
             folders[path]?.let { return it }
-            val made = DocumentsContract.createDocument(context.contentResolver, folder(path.dropLast(1)), DocumentsContract.Document.MIME_TYPE_DIR, path.last())
+            val made = DocumentsContract.createDocument(context.contentResolver, folder(path.dropLast(1)), DocumentsContract.Document.MIME_TYPE_DIR, AndroidPartFiles.fitName(path.last()))
                 ?: throw IOException("Couldn't make the folder ${path.last()}")
             folders[path] = made
             return made
         }
 
         override fun file(path: List<String>): OutputStream {
-            val name = path.last()
+            val name = AndroidPartFiles.fitName(path.last())
             val doc = DocumentsContract.createDocument(context.contentResolver, folder(path.dropLast(1)), AndroidPartFiles.mimeTypeOf(name, null), name)
                 ?: throw IOException("Couldn't make $name")
             return context.contentResolver.openOutputStream(doc, "w") ?: throw IOException("Couldn't write $name")

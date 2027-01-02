@@ -42,6 +42,15 @@ class PageFilesTest {
     }
 
     @Test
+    fun aFrameOffersOnlyWhatItsOwnSiteMade() {
+        assertTrue(PageFiles.isOf("blob:https://a.example/1-2", "https://a.example"))
+        assertFalse(PageFiles.isOf("blob:https://a.example/1-2", "https://ads.example"))
+        assertFalse(PageFiles.isOf("blob:https://a.example.evil/1-2", "https://a.example"))
+        assertTrue("a sandboxed frame's", PageFiles.isOf("blob:null/1-2", "null"))
+        assertTrue("a file in the link itself is nobody's", PageFiles.isOf("data:,x", "https://a.example"))
+    }
+
+    @Test
     fun aLongLinkIsKnownByItsStartAndLength() {
         assertEquals("blob:https://a/1", PageFiles.keyOf("blob:https://a/1"))
         val long = "data:," + "x".repeat(1_000)

@@ -40,7 +40,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -59,6 +58,7 @@ import com.tailrace.app.data.sample.SampleData
 import com.tailrace.app.domain.model.Download
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.ui.components.AppLoadingIndicator
+import com.tailrace.app.ui.components.CollectEffects
 import com.tailrace.app.ui.components.DeleteDownloadDialog
 import com.tailrace.app.ui.components.DeleteSelectedDialog
 import com.tailrace.app.ui.components.EmptyState
@@ -70,6 +70,7 @@ import com.tailrace.app.ui.components.SectionHeader
 import com.tailrace.app.ui.components.SelectionAction
 import com.tailrace.app.ui.components.SelectionBar
 import com.tailrace.app.ui.components.ShowMainNavAtTop
+import com.tailrace.app.ui.components.lastShown
 import com.tailrace.app.ui.components.rememberBatchDeleteHandler
 import com.tailrace.app.ui.components.rememberFileActions
 import com.tailrace.app.ui.theme.Dimens
@@ -107,11 +108,9 @@ fun DownloadsRoute(
     DisposableEffect(viewModel) {
         onDispose { if (activity?.isChangingConfigurations != true) viewModel.onEvent(DownloadsEvent.ExitSelection) }
     }
-    LaunchedEffect(viewModel, snackbarHostState) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is DownloadsEffect.BatchDelete -> onBatchDelete(effect.effect)
-            }
+    CollectEffects(viewModel.effects) { effect ->
+        when (effect) {
+            is DownloadsEffect.BatchDelete -> onBatchDelete(effect.effect)
         }
     }
     DownloadsScreen(
@@ -274,9 +273,7 @@ fun DownloadsScreen(
             modifier = Modifier.widthIn(max = Dimens.MaxContentWidth),
         ) {
             // Keeps showing the last state while animating out.
-            var last by remember { mutableStateOf(ready) }
-            if (ready?.selecting == true) last = ready
-            last?.let { shown ->
+            lastShown(ready?.takeIf { it.selecting })?.let { shown ->
                 SelectionBar(
                     count = shown.selection.orEmpty().size,
                     allSelected = shown.allSelected,
@@ -321,8 +318,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.readyContent(
 ) {
     item(key = "hero", contentType = "hero") {
         // Keep the last summary while the card animates out.
-        var lastHero by remember { mutableStateOf(state.hero) }
-        if (state.hero != null) lastHero = state.hero
+        val lastHero = lastShown(state.hero)
         // Everything paused: it stays and says so, instead of the list jumping up under the finger.
         val paused = if (state.hero == null) state.sections.sumOf { s -> s.items.count { it.status == DownloadStatus.PAUSED && !it.staysWithFinished } } else 0
         AnimatedVisibility(
@@ -402,7 +398,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.readyContent(
                 onOpenFile = { onOpenFile(item) },
                 selected = item.id == selectedId && !state.selecting,
                 checked = state.selection?.let { item.id in it },
-                queueIds = if (item.status == DownloadStatus.QUEUED) queueIds else emptyList(),
+                // One held back (no Wi-Fi, not charging) is in line all the same, as the Queue sheet has it.
+                queueIds = if (item.status == DownloadStatus.QUEUED || item.status.isWaitingForCondition) queueIds else emptyList(),
                 modifier = Modifier
                     .padding(horizontal = Dimens.ScreenGutter)
                     .padding(bottom = Dimens.GroupGap)

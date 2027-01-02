@@ -48,6 +48,12 @@ class PickedVideos @Inject constructor() {
     @Synchronized
     fun of(link: String): PickedVideo? = last?.takeIf { it.first == link }?.second
 
+    /** The private tabs are closed: one of theirs isn't known any more, nor is its tab held by it. */
+    @Synchronized
+    fun forgetPrivate() {
+        if (last?.second?.sources?.any { it.session.privateSession != null } == true) last = null
+    }
+
     /** The sheet is closed. */
     @Synchronized
     fun forget() {

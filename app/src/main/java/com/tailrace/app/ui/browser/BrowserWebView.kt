@@ -173,10 +173,11 @@ object BrowserWebView {
 
     /**
      * Opens a link the web view doesn't load itself, for a tap on it: mail and phone links go to
-     * the app for them; an `intent:` link goes to its fallback web address when it has one. Nothing
+     * the app for them; an `intent:` link goes to its fallback web address when it has one, through [load]
+     * (null: tapped in a frame, which can't take the page away from under the user). Nothing
      * else is started on a page's say-so: false for a link the user is to be asked about (see [appIntent]).
      */
-    fun openExternally(context: Context, url: String, load: (String) -> Unit): Boolean {
+    fun openExternally(context: Context, url: String, load: ((String) -> Unit)?): Boolean {
         val uri = url.toUri()
         when (uri.scheme?.lowercase()) {
             "mailto", "tel", "sms" -> try {
@@ -191,7 +192,7 @@ object BrowserWebView {
                     // A malformed link.
                     return true
                 }
-                if (fallback == null || !(fallback.startsWith("http://", ignoreCase = true) || fallback.startsWith("https://", ignoreCase = true))) return false
+                if (load == null || fallback == null || !(fallback.startsWith("http://", ignoreCase = true) || fallback.startsWith("https://", ignoreCase = true))) return false
                 load(fallback)
             }
             else -> return false
@@ -202,9 +203,10 @@ object BrowserWebView {
     /**
      * What opens [url] in the app for it, once the user said so; null for a link that isn't another
      * app's. A page can't reach more with it than any browser lets it: only what apps offer to web
-     * pages, never a part of an app by its name, nor with rights to files of this one.
+     * pages, never a part of an app by its name, nor with rights to files of this one, nor this app
+     * itself ([ownPackage]). Only the address and the app it is for are the page's to say.
      */
-    fun appIntent(url: String): Intent? {
+    fun appIntent(url: String, ownPackage: String): Intent? {
         val scheme = url.substringBefore(':', "").lowercase()
         if (scheme.isEmpty() || scheme in NOT_FOR_APPS) return null
         val intent = try {
@@ -213,15 +215,22 @@ object BrowserWebView {
             return null
         }
         // An `intent:` link may be about a web address, for the app that shows it better.
-        val about = intent.data?.scheme?.lowercase() ?: return null
+        val address = intent.data ?: return null
+        val about = address.scheme?.lowercase() ?: return null
         if (about in NOT_FOR_APPS && about != "http" && about != "https") return null
-        // To look at something, never another action of the page's choice.
-        intent.action = Intent.ACTION_VIEW
-        intent.component = null
-        intent.selector = null
-        intent.clipData = null
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        return intent.addCategory(Intent.CATEGORY_BROWSABLE)
+        if (intent.`package`.equals(ownPackage, ignoreCase = true)) return null
+        // To look at something, never another action of the page's choice, nor with anything else it put in.
+        return Intent(Intent.ACTION_VIEW, address)
+            .setPackage(intent.`package`)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /** What to call the app [intent] opens: its name, or what kind of link it is for when that isn't known. */
+    fun appName(context: Context, intent: Intent): String {
+        val target = intent.`package` ?: return "${intent.data?.scheme}:"
+        // Not every app may be seen by this one: its technical name then.
+        return runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(target, 0)).toString() } }.getOrDefault(target)
     }
 
     private val NOT_FOR_APPS = setOf("http", "https", "file", "content", "javascript", "about", "data", "blob", "filesystem", "chrome", "android-app", "android.resource")

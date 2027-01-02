@@ -771,7 +771,7 @@
     <string name="browser_site_done">Terminé</string>
     <string name="browser_popup_blocked">Un pop-up de %1$s a été bloqué</string>
     <string name="browser_popup_allow">Autoriser</string>
-    <string name="browser_app_link">Ce bouton ouvre une autre application.</string>
+    <string name="browser_app_link">Ce bouton ouvre une autre application : %1$s.</string>
     <string name="browser_app_none">Aucune application de ce téléphone ne peut l’ouvrir.</string>
     <string name="browser_sheet_refreshing">Nouvelle analyse de la page…</string>
     <string name="browser_sheet_refresh">Rechercher à nouveau</string>

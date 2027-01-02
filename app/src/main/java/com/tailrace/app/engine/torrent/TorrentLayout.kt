@@ -57,21 +57,18 @@ internal class TorrentLayout(info: TorrentInfo) {
     /** The files whose own bytes (not padding) are in the piece. */
     fun filesIn(piece: Int): Set<Int> = segments(piece).filter { !it.pad }.mapTo(LinkedHashSet()) { it.file }
 
-    /** Pieces made of [file]'s bytes alone (and padding): a link to that file can serve them. Last first. */
-    fun ownPieces(file: Int): List<Int> {
-        if (file !in sizes.indices || sizes[file] == 0L || pad[file]) return emptyList()
+    /** Pieces made of [file]'s bytes alone (and padding): a link to that file can serve them. */
+    fun ownPieces(file: Int): IntRange {
+        if (file !in sizes.indices || sizes[file] == 0L || pad[file]) return IntRange.EMPTY
         val first = (offsets[file] / pieceLength).toInt()
         val last = ((offsets[file] + sizes[file] - 1) / pieceLength).toInt()
         // Files are contiguous in byte order, so only the first and last piece can overlap another file.
         val firstOwn = isOnlyFile(first, file)
-        if (first == last) return if (firstOwn) listOf(first) else emptyList()
+        if (first == last) return if (firstOwn) first..first else IntRange.EMPTY
         val lastOwn = isOnlyFile(last, file)
         val from = if (firstOwn) first else first + 1
         val to = if (lastOwn) last else last - 1
-        if (from > to) return emptyList()
-        return ArrayList<Int>(to - from + 1).apply {
-            for (piece in to downTo from) add(piece)
-        }
+        return from..to
     }
 
     private fun isOnlyFile(piece: Int, file: Int): Boolean {

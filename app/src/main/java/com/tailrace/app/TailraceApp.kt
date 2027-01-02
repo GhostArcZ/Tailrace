@@ -4,7 +4,6 @@ import com.tailrace.app.background.AppShortcuts
 import android.app.Application
 import android.content.Context
 import android.os.LocaleList
-import androidx.glance.appwidget.updateAll
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.tailrace.app.background.DownloadNotifications
@@ -80,7 +79,8 @@ class TailraceApp : Application(), Configuration.Provider {
         notifications.createChannels()
         AppShortcuts.publish(this)
         appScope.launchAction("Show the widget in the new language") {
-            TailraceWidget().updateAll(this@TailraceApp)
+            // Not only drawn again: one that is still at work reads its texts and numbers anew.
+            TailraceWidget.refresh(this@TailraceApp)
             TailraceWidget.publishPreviews(this@TailraceApp)
         }
     }

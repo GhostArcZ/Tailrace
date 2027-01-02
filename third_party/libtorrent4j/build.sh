@@ -10,6 +10,9 @@ BOOST=1.90.0
 BOOST_SHA256=49551aff3b22cbc5c5a9ed3dbc92f0e23ea50a0f7325b0d198b705e8ee3fc305
 OPENSSL=3.5.5
 OPENSSL_SHA256=b28c91532a8b65a1f983b4c28b7488174e4a01008e29ce8e69bd789f28bc2a89
+# Android 8, the oldest the app runs on. For a later one the library asks for functions Android 8 doesn't
+# have, and isn't loaded there.
+API=26
 NDK=r29
 NDK_SHA1=87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b
 
@@ -61,6 +64,12 @@ build() {
   )
   rm -rf "swig-$name"
   cp -r libtorrent4j/swig "swig-$name"
+  # Its own configuration names the compiler for Android 9, and Boost takes aligned_alloc for granted,
+  # which Android 8 doesn't have: it has a way of its own without.
+  local config=swig-$name/config/android-$name-config.jam
+  sed -i -e "s/\(android\(eabi\)\{0,1\}\)28-clang/\1$API-clang/" -e 's/<cxxflags>-DANDROID/& <cxxflags>-DBOOST_ASIO_DISABLE_STD_ALIGNED_ALLOC/' "$config"
+  grep -q "$API-clang" "$config"
+  grep -q DISABLE_STD_ALIGNED_ALLOC "$config"
   (
     cd "swig-$name"
     export BOOST_ROOT=$work/boost OPENSSL_ROOT=$work/openssl-$name LIBTORRENT_ROOT=$PWD/deps/libtorrent
@@ -74,12 +83,19 @@ build() {
     echo "OpenSSL has no threads in $abi" >&2
     exit 1
   fi
+  # What only a later Android has would keep the library from loading on Android 8.
+  if "$bin/llvm-readelf" -V "jar-$name/lib/$abi/libtorrent4j.so" | grep -E 'Name: LIBC_[P-Z] '; then
+    echo "$abi asks for a later Android than 8" >&2
+    exit 1
+  fi
   local jar=$here/libtorrent4j-android-$name-$VERSION-threads.jar
   rm -f "$jar"
   find "jar-$name" -exec touch -d 2026-02-07T00:00:00Z {} +
   (cd "jar-$name" && zip -qrX9 "$jar" lib)
 }
 
-build arm64 arm64-v8a aarch64-linux-android28 linux-aarch64 clang-arm64 "-march=armv8-a+crypto"
-build arm armeabi-v7a armv7a-linux-androideabi28 linux-armv4 clang-linux-arm "-march=armv7-a -mfpu=neon"
-build x86_64 x86_64 x86_64-linux-android28 linux-x86_64 clang-x86_64 ""
+# OpenSSL finds the processor's own encryption as it runs: as a flag for all of its code (+crypto) it
+# would crash on a processor without.
+build arm64 arm64-v8a "aarch64-linux-android$API" linux-aarch64 clang-arm64 "-march=armv8-a"
+build arm armeabi-v7a "armv7a-linux-androideabi$API" linux-armv4 clang-linux-arm "-march=armv7-a -mfpu=neon"
+build x86_64 x86_64 "x86_64-linux-android$API" linux-x86_64 clang-x86_64 ""

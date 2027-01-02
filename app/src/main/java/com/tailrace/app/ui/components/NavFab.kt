@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.tailrace.app.R
 import com.tailrace.app.ui.theme.Dimens
@@ -63,7 +65,8 @@ data class NavFabAction(
     val spin: Boolean = false,
     /** Something is wrong: a red mark on the button's corner. */
     val alert: Boolean = false,
-    val onClick: () -> Unit,
+    /** Null while a tap has nothing to do: what it stands for is being done already. */
+    val onClick: (() -> Unit)?,
 )
 
 /** Where a screen puts its [NavFabAction] for the app root to show; null is the usual new download. */
@@ -84,9 +87,10 @@ val LocalNavFab = staticCompositionLocalOf { NavFabState() }
 @Composable
 fun NavFab(action: NavFabAction?, onNewDownload: () -> Unit, modifier: Modifier = Modifier, shape: Shape = ShapeTokens.Full) {
     Box(modifier) {
+        val off = action != null && action.onClick == null
         FloatingActionButton(
-            onClick = action?.onClick ?: onNewDownload,
-            modifier = Modifier.size(Dimens.Fab),
+            onClick = if (action == null) onNewDownload else action.onClick ?: {},
+            modifier = Modifier.size(Dimens.Fab).semantics { if (off) disabled() },
             shape = shape,
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,

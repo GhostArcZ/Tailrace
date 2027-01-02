@@ -20,8 +20,8 @@ internal class BurstReader(private val source: BufferedSource, private val nanoT
     fun read(into: ByteBuffer): Int {
         failure?.let { throw it }
         var count = 0
+        var before = nanoTime()
         while (into.hasRemaining()) {
-            val before = nanoTime()
             val n = try {
                 source.read(into)
             } catch (e: IOException) {
@@ -32,7 +32,9 @@ internal class BurstReader(private val source: BufferedSource, private val nanoT
             // An end that is reached again on the next call.
             if (n < 0) return if (count == 0) -1 else count
             count += n
-            if (nanoTime() - before > QUICK_NANOS) break
+            val after = nanoTime()
+            if (after - before > QUICK_NANOS) break
+            before = after
         }
         return count
     }

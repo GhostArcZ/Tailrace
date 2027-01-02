@@ -21,6 +21,13 @@ fun interface Remuxer {
      */
     fun mux(inputs: List<List<File>>, output: FileDescriptor)
 
+    /** [mux] that can be stopped on the way: [check] is called again and again, and throws to stop it. */
+    fun mux(inputs: List<List<File>>, output: FileDescriptor, check: () -> Unit) {
+        check()
+        mux(inputs, output)
+        check()
+    }
+
     /**
      * [mux] with files that are still being written: it waits for what isn't there yet. False when
      * it can't do that; then nothing was written.

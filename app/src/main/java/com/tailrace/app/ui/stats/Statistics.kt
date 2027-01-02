@@ -57,9 +57,12 @@ data class Statistics(
         /** A download quicker than this says nothing about speed (a few bytes, a cached file). */
         private const val MIN_TIMED_MS = 1_000L
 
+        /** Whether [d] is finished, so that it has a part in them. */
+        fun counts(d: Download): Boolean = d.status == DownloadStatus.COMPLETED || d.isFinishedTorrent
+
         fun of(downloads: List<Download>, today: LocalDate, zone: ZoneId, since: Instant? = null, adsBlocked: Long = 0L): Statistics {
             val done = downloads.filter { d ->
-                (d.status == DownloadStatus.COMPLETED || d.isFinishedTorrent) &&
+                counts(d) &&
                     (since == null || !(d.completedAt ?: d.createdAt).isBefore(since))
             }
             fun size(d: Download) = d.totalBytes ?: d.downloadedBytes

@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -115,6 +116,12 @@ class BrowserTab internal constructor(
         onChanged()
     }
 
+    /** Its picture goes, for the memory it takes: the switcher shows the tab without one. */
+    fun dropPicture() {
+        thumbnail = null
+        thumbnailFill = null
+    }
+
     fun info() = TabInfo(id, url, title, thumbnail, thumbnailFill, isBlank, private)
 
     /**
@@ -174,6 +181,9 @@ class BrowserTab internal constructor(
     /** The page as the Browser was last left on this tab, shown while it slides back in (see [PageSnapshot]). */
     var pageSnapshot: PageSnapshot? = null
 
+    /** The page a source found at [referer] is asked for from, as a download keeps it (see [session]); any thread. */
+    fun refererOf(referer: String?): String? = BrowserSession.of(null, referer ?: url).referer
+
     /** How the page asks for things: its user agent and, as the referrer, [referer] or the page. */
     fun session(referer: String?): BrowserSession {
         val view = view
@@ -200,7 +210,7 @@ class BrowserTab internal constructor(
     )
 
     /** A request the page made (any thread); see [VideoDetector.fromRequest]. */
-    fun requested(url: String, referer: String?, mediaLoad: Boolean) {
+    fun requested(url: HttpUrl, referer: String?, mediaLoad: Boolean) {
         detector.fromRequest(url, referer, mediaLoad)
         inPage.requested(url)
     }
@@ -696,7 +706,7 @@ class BrowserTab internal constructor(
     val videoDetails: StateFlow<Map<String, VideoDetails>> = videoInfo
 
     /** The checks running now, by address, so each video is asked about once at a time. */
-    private val checks = HashMap<String, Job>()
+    private val checks = ConcurrentHashMap<String, Job>()
 
     /** Bumped by every [refreshVideos]: a check started before it doesn't report into the new round. */
     private var round = 0L
@@ -786,7 +796,8 @@ class BrowserTab internal constructor(
             }
         }
         checks[video.url] = job
-        job.invokeOnCompletion { if (checks[video.url] === job) checks.remove(video.url) }
+        // Said on whatever thread it ends.
+        job.invokeOnCompletion { checks.remove(video.url, job) }
         job.start()
         return job
     }

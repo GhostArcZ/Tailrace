@@ -9,6 +9,7 @@ package com.tailrace.app.engine.stream
 internal object PackedAudio {
     private const val HEADER = 10
     private const val FOOTER_FLAG = 0x10
+    private const val EXTENDED_FLAG = 0x40
     private const val OWNER = "com.apple.streaming.transportStreamTimestamp"
     private const val PACKET = 188
     private const val SYNC = 0x47
@@ -34,6 +35,12 @@ internal object PackedAudio {
     fun startOf(head: ByteArray): Long? {
         val end = minOf(tagLength(head), head.size.toLong()).toInt()
         var at = HEADER
+        if (end >= HEADER + 4 && head[5].toInt() and EXTENDED_FLAG != 0) {
+            // A second header before what the tag says: its length counts itself from version 4 on.
+            val extended = if (head[3] >= 4) syncSafe(head, HEADER) else plain(head, HEADER) + 4
+            if (extended !in 4..end) return null
+            at += extended.toInt()
+        }
         while (at + HEADER <= end) {
             val size = (if (head[3] >= 4) syncSafe(head, at + 4) else plain(head, at + 4)).takeIf { it in 1..end } ?: return null
             val body = at + HEADER

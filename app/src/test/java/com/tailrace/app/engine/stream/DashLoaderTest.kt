@@ -356,4 +356,20 @@ class DashLoaderTest {
         assertEquals("the first language", "rep=hi", chosen(sound("lo", "en", 64), sound("hi", "en", 128), sound("de", "de", 300)))
         assertEquals("rep=en", chosen(sound("ad", "en", 300, "<Accessibility schemeIdUri=\"urn:tva:metadata:cs:AudioPurposeCS:2007\" value=\"1\"/>"), sound("en", "en", 128)))
     }
+
+    /** VP9 can't be put in a file with AAC: that quality would be silent, and as the biggest it would be the one saved. */
+    @Test
+    fun aQualityThatWouldBeSilentIsNotOfferedBesideOnesWithSound() = runBlocking {
+        hls.put(
+            "/mix.mpd",
+            """<MPD type="static" mediaPresentationDuration="PT10S"><Period>
+            <AdaptationSet mimeType="video/webm" codecs="vp9"><Representation id="v4k" bandwidth="9000000" height="2160"><BaseURL>4k.webm</BaseURL></Representation></AdaptationSet>
+            <AdaptationSet mimeType="video/mp4" codecs="avc1.640028"><Representation id="v1080" bandwidth="4000000" height="1080"><BaseURL>1080.mp4</BaseURL></Representation></AdaptationSet>
+            <AdaptationSet mimeType="audio/mp4" codecs="mp4a.40.2"><Representation id="a" bandwidth="128000"><BaseURL>a.mp4</BaseURL></Representation></AdaptationSet>
+            </Period></MPD>""",
+        )
+        val info = (loader.probe(url("/mix.mpd"), null) as StreamProbe.Success).info
+        assertEquals(listOf(1080), info.qualities.map { it.height })
+        assertTrue(info.qualities.all { it.audioUrl != null })
+    }
 }

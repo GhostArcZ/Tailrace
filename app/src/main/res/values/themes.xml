@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Tailrace" parent="Theme.Material3.DayNight.NoActionBar">
+    <!-- Only what Android draws by itself has these colors: the window before the first screen, a web
+         page's own lists and dialogs. The screens have theirs from ui/theme. -->
+    <style name="Theme.Tailrace" parent="Theme.Tailrace.Platform">
         <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:colorPrimary">@color/accent</item>
+        <item name="android:colorAccent">@color/accent</item>
     </style>
+
+    <!-- Light by day; values-night has the dark one. -->
+    <style name="Theme.Tailrace.Platform" parent="android:Theme.Material.Light.NoActionBar" />
 
     <style name="Theme.Tailrace.Starting" parent="Theme.SplashScreen.IconBackground">
         <item name="windowSplashScreenBackground">@color/window_background</item>

@@ -21,8 +21,13 @@ class NewDownloadTileService : TileService() {
         }
     }
 
-    @SuppressLint("StartActivityAndCollapseDeprecated") // The Intent overload is the only one below Android 14.
     override fun onClick() {
+        // On the lock screen the app would open behind it, unseen: the phone is unlocked first.
+        if (isLocked) unlockAndRun(::openSheet) else openSheet()
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated") // The Intent overload is the only one below Android 14.
+    private fun openSheet() {
         val intent = Intent(this, MainActivity::class.java)
             .setAction(StartAction.NEW_DOWNLOAD.action)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

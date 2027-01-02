@@ -72,8 +72,11 @@ internal class PacketNumbers private constructor(private val streams: MutableMap
     }
 
     /** The packet at [at] holds what [last] did, from [payload] on: only a clock in front of that may be another. */
-    private fun isTwice(last: ByteArray, b: ByteArray, at: Int, payload: Int): Boolean =
-        last.isNotEmpty() && payload < at + PACKET && last[1] == b[at + 1] && (payload until at + PACKET).all { last[it - at] == b[it] }
+    private fun isTwice(last: ByteArray, b: ByteArray, at: Int, payload: Int): Boolean {
+        if (last.isEmpty() || payload >= at + PACKET || last[1] != b[at + 1]) return false
+        for (i in payload until at + PACKET) if (last[i - at] != b[i]) return false
+        return true
+    }
 
     /** Picture or sound starts at [from], and not a table. */
     private fun startsUnit(b: ByteArray, from: Int, end: Int) = from + UNIT_HEADER <= end && b.at(from) == 0 && b.at(from + 1) == 0 && b.at(from + 2) == 1

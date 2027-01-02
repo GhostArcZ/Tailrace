@@ -54,9 +54,9 @@ class TransferService : Service() {
         synchronized(hosting) { lastStartId = startId }
         val kind = intent?.getStringExtra(EXTRA_KIND)?.let { name -> NetworkKind.entries.firstOrNull { it.name == name } }
             ?: NetworkKind.ANY
-        // Within seconds of the start, or the system stops the app. Don't clobber the live summary
-        // notification if already foregrounded for another network kind.
-        if (!inForeground && !enterForeground()) {
+        // Within seconds of every start, or the system stops the app: Android 8 wants it also from a
+        // service that is in the foreground already (for another network kind). The summary stays as it is.
+        if (!enterForeground() && !inForeground) {
             // The downloads of this kind go to a job or worker instead; the service stays only
             // for a kind it already hosts.
             host.onServiceRefused(kind)
@@ -148,6 +148,7 @@ class TransferService : Service() {
     /** Android 15 caps a data sync service at six hours a day: stop, and hand over to a job. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         // No new one may start until the user opens the app: what was hosted here goes to a job or worker.
+        host.onServiceOver()
         synchronized(hosting) { hosting.keys.toList() }.forEach { host.onServiceRefused(it) }
         stopSelf()
         engine.onWake()

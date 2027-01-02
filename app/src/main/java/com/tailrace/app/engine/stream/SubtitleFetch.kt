@@ -14,6 +14,7 @@ import com.tailrace.app.engine.http.streamSession
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.security.GeneralSecurityException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -72,7 +73,7 @@ internal class SubtitleFetch(
             return
         }
         runCatching {
-            val temp = File(dir, "$StreamTask.SUBTITLES_FILE.tmp")
+            val temp = File(dir, "${StreamTask.SUBTITLES_FILE}.tmp")
             temp.writeText(text)
             if (!temp.renameTo(target)) temp.delete()
         }
@@ -135,6 +136,10 @@ internal class SubtitleFetch(
                 throw RetryPolicy.forStatus(code, HttpHeaders.retryAfterOf(response))
                     ?: TransferException(DownloadError.UNKNOWN, retryable = false, message = "HTTP $code")
             }
+            if (code == 206 && offset != null) {
+                val sent = HttpHeaders.parseContentRange(response.header(HttpProber.CONTENT_RANGE))
+                if (sent != null && sent.start != offset) throw IOException("Asked for byte $offset on, got ${sent.start} on")
+            }
             val source = BurstReader(response.body.source())
             if (offset != null && ranged && code == 200) requests.skip(source, offset)
             val cap = minOf(maxBytes, length ?: maxBytes)
@@ -151,8 +156,14 @@ internal class SubtitleFetch(
                 if (out.size() + count > cap) return@execute null
                 out.write(data, 0, count)
             }
+            if (length != null && left > 0) throw IOException("connection closed at ${length - left} of $length")
             if (cipher != null) {
-                val tail = cipher.doFinal()
+                // Cut short on the way, or another file: it is asked for again like any piece that didn't come whole.
+                val tail = try {
+                    cipher.doFinal()
+                } catch (e: GeneralSecurityException) {
+                    throw IOException("Couldn't decrypt: ${e.message}", e)
+                }
                 if (out.size() + tail.size > cap) return@execute null
                 out.write(tail)
             }

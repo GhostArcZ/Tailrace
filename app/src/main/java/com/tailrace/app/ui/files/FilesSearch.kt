@@ -100,8 +100,12 @@ internal fun FilesSearch(
         val shown = if (query.isEmpty()) emptyList() else results
         val rowActions = actions.copy(
             onDetails = { id ->
-                scope.launch { searchBarState.animateToCollapsed() }
-                actions.onDetails(id)
+                // Closed first, and at once: the screen goes with the move to Details, and an animation with
+                // it, which left the search half open for the way back.
+                scope.launch {
+                    searchBarState.snapTo(0f)
+                    actions.onDetails(id)
+                }
             },
             onSelect = { id ->
                 scope.launch { searchBarState.animateToCollapsed() }

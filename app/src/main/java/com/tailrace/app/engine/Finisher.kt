@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -57,7 +58,11 @@ internal class Finisher(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                store.update(id) { it.copy(status = DownloadStatus.FAILED, error = DownloadError.UNKNOWN, errorDetail = e.message, verifyState = VerifyState.NONE) }
+                store.update(id) {
+                    // Paused or removed at the same moment: the user's choice stands.
+                    if (it.status != DownloadStatus.VERIFYING) return@update it
+                    it.copy(status = DownloadStatus.FAILED, error = DownloadError.UNKNOWN, errorDetail = e.message, verifyState = VerifyState.NONE)
+                }
                 return false
             }
             // Judged by the hash settings as they are now: they can be edited while the file is read.
@@ -102,7 +107,8 @@ internal class Finisher(
                     if (planned != d.finalPath) d = store.update(id) { it.copy(finalPath = planned) } ?: return false
                 }
                 published = try {
-                    withContext(Dispatchers.IO) { files.publish(d) }
+                    // Interruptible: a folder that can't rename gets a copy, which can take minutes.
+                    runInterruptible(Dispatchers.IO) { files.publish(d) }
                 } catch (e: NameTakenException) {
                     if (++tries == MAX_NAMES) throw e
                     null
@@ -130,12 +136,15 @@ internal class Finisher(
             // Anything the storage APIs throw (I/O, revoked folder access, a name they reject).
             // Left uncaught it would crash the app, and again on every start while "saving".
             val error = if (DiskErrors.isOutOfSpace(e)) DownloadError.STORAGE_FULL else DownloadError.SAVE_FAILED
+            // A planned name is this download's only once its part was renamed to it: until then a
+            // file under that name is somebody else's, and nothing may delete it with this download.
+            val renamed = withContext(Dispatchers.IO) { files.ownsFinal(d) }
             store.update(id) {
-                // A planned name that never came to be is no file of this download's.
-                val final = it.finalPath?.takeIf { path -> files.partSize(path) != null }
-                it.copy(status = DownloadStatus.FAILED, error = error, errorDetail = e.message ?: e.toString(), finalPath = final)
+                it.copy(status = DownloadStatus.FAILED, error = error, errorDetail = e.message ?: e.toString(), finalPath = it.finalPath.takeIf { renamed })
             }
             return false
+        } finally {
+            files.releaseName(id)
         }
     }
 

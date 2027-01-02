@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import com.tailrace.app.ui.components.AdaptiveSheet
 import com.tailrace.app.ui.components.CategoryTile
 import com.tailrace.app.ui.components.GroupedItem
 import com.tailrace.app.ui.components.bytesText
+import com.tailrace.app.ui.components.numberText
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.groupPosition
@@ -69,7 +71,7 @@ internal fun QueueContent(queue: List<Download>, onReorder: (List<Long>) -> Unit
     val byId = remember(queue) { queue.associateBy { it.id } }
     // One for as long as the sheet is open: a drag that began before the queue changed goes on in it.
     val order = remember { QueueOrder(queueIds) }
-    remember(queueIds) { queueIds.also(order::follow) }
+    LaunchedEffect(queueIds) { order.follow(queueIds) }
     val shown = order.ids.mapNotNull { byId[it] }
     val list = rememberLazyListState()
     val gapPx = with(LocalDensity.current) { Dimens.GroupGap.toPx() }
@@ -86,7 +88,7 @@ internal fun QueueContent(queue: List<Download>, onReorder: (List<Long>) -> Unit
     }
 
     fun moveOne(id: Long, by: Int): Boolean {
-        if (changing { order.move(id, by) }) currentOnReorder(order.ids)
+        if (changing { order.moveOne(id, by) }) currentOnReorder(order.ids)
         return true
     }
 
@@ -137,7 +139,7 @@ internal fun QueueContent(queue: List<Download>, onReorder: (List<Long>) -> Unit
                     horizontalArrangement = Arrangement.spacedBy(Spacing.l),
                 ) {
                     Text(
-                        "${index + 1}",
+                        numberText(index + 1),
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.widthIn(min = Spacing.xl),
@@ -195,15 +197,20 @@ internal class QueueOrder(ids: List<Long>) {
 
     private var before = ids
 
-    /** The queue is [now]: taken as it is, but for a drag, which keeps its order of those still there. */
+    /** An order made here is being saved: the queue may say the one before it once more. */
+    private var saving = false
+
+    /** The queue is [now]: taken as it is, but for a drag or an order just made, which keep their order of those still there. */
     fun follow(now: List<Long>) {
-        if (dragged == null) {
+        if (dragged == null && !saving) {
             ids = now
             return
         }
+        // Once only: an order that couldn't be saved mustn't stay on screen.
+        saving = false
         ids = ids.filter { it in now } + now.filter { it !in ids }
         before = now
-        if (dragged !in now) letGo()
+        if (dragged != null && dragged !in now) letGo()
     }
 
     fun lift(id: Long) {
@@ -232,7 +239,7 @@ internal class QueueOrder(ids: List<Long>) {
     fun drop(): List<Long>? {
         if (dragged == null) return null
         letGo()
-        return ids.takeIf { it != before }
+        return ids.takeIf { it != before }?.also { saving = true }
     }
 
     /** The drag was taken away (a call, another finger): everything is where it was. */
@@ -246,6 +253,9 @@ internal class QueueOrder(ids: List<Long>) {
         dragged = null
         offset = 0f
     }
+
+    /** A step up or down from TalkBack's menu, to be saved at once. */
+    fun moveOne(id: Long, by: Int): Boolean = move(id, by).also { if (it) saving = true }
 
     fun move(id: Long, by: Int): Boolean {
         ids = reorderIds(ids, id, by) ?: return false

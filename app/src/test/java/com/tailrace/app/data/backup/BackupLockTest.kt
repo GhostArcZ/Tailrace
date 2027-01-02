@@ -19,6 +19,8 @@ class BackupLockTest {
         val locked = BackupLock.lock(backup, key("correct horse"))
         assertTrue(BackupLock.isLocked(locked))
         assertFalse(BackupLock.isLocked(backup))
+        assertFalse("a word in it", BackupLock.isLocked("""{"app":"Tailrace","settings":{"defaultFolder":"\"lock\": {"}}""".toByteArray()))
+        assertTrue("written out nicely", BackupLock.isLocked("{\n  \"app\": \"Tailrace\",\n  \"lock\": {\n".toByteArray()))
         assertFalse("nothing of it can be read", "holiday" in locked.decodeToString())
         assertArrayEquals(backup, BackupLock.unlock(locked, "correct horse"))
         assertThrows(WrongPasswordException::class.java) { BackupLock.unlock(locked, "correct horsf") }
@@ -36,6 +38,7 @@ class BackupLockTest {
         val kept = BackupKey.decode(key("correct horse").encoded())!!
         assertArrayEquals(backup, BackupLock.unlock(BackupLock.lock(backup, kept), "correct horse"))
         assertEquals(null, BackupKey.decode("nonsense"))
+        assertEquals("a key cut short", null, BackupKey.decode("10:AAAA:AAAA"))
         // Twice the same backup and key never give the same file.
         assertFalse(BackupLock.lock(backup, kept).contentEquals(BackupLock.lock(backup, kept)))
     }
@@ -47,6 +50,7 @@ class BackupLockTest {
             locked.replace("\"iterations\":10", "\"iterations\":999999999"),
             locked.replace("\"iterations\":10", "\"iterations\":0"),
             locked.replace("Tailrace", "Other"),
+            locked.replace(Regex("\"iv\":\"[^\"]*\""), "\"iv\":\"AAAA\""),
             locked.replace("\"data\":\"", "\"data\":\"%%"),
             locked.dropLast(20),
         ).forEach { file ->

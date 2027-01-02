@@ -7,9 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import com.tailrace.app.domain.model.FileCategory
-import com.google.android.material.color.MaterialColors
 
 @Immutable
 data class ColorPair(val container: Color, val onContainer: Color)
@@ -96,12 +94,12 @@ internal fun extendedColors(scheme: ColorScheme, isDark: Boolean, harmonize: Boo
     )
 }
 
-private fun harmonized(color: Color, primary: Color): Color =
-    Color(MaterialColors.harmonize(color.toArgb(), primary.toArgb()))
+internal fun harmonized(color: Color, primary: Color): Color = Hct.of(color).harmonizedWith(Hct.of(primary)).toColor()
 
-private fun harmonizedPair(seed: Color, primary: Color, isDark: Boolean): ColorPair {
-    val roles = MaterialColors.getColorRoles(MaterialColors.harmonize(seed.toArgb(), primary.toArgb()), !isDark)
-    return ColorPair(Color(roles.accentContainer), Color(roles.onAccentContainer))
+/** A container and what is written on it, in the tones Material 3 gives them. */
+internal fun harmonizedPair(seed: Color, primary: Color, isDark: Boolean): ColorPair {
+    val color = Hct.of(harmonized(seed, primary))
+    return ColorPair(color.withTone(if (isDark) 30.0 else 90.0).toColor(), color.withTone(if (isDark) 90.0 else 10.0).toColor())
 }
 
 val LocalExtendedColors = staticCompositionLocalOf {

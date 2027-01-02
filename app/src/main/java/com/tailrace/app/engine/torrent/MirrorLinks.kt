@@ -4,6 +4,7 @@ import com.tailrace.app.data.db.WebSeedEntity
 import com.tailrace.app.domain.model.WebSeed
 import com.tailrace.app.domain.model.WebSeedProblem
 import com.tailrace.app.domain.model.WebSeedState
+import com.tailrace.app.util.NumericAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,8 +28,8 @@ internal class MirrorLinks(private val session: TorrentSession) {
     /** A host's addresses, to tell which connection is which mirror's. */
     private val addresses = ConcurrentHashMap<String, Set<String>>()
 
-    /** What each mirror sent: (sent by connections gone, what its connections had sent last time). */
-    private val sent = ConcurrentHashMap<String, Pair<Long, Long>>()
+    /** What each mirror sent. */
+    private val sent = ConcurrentHashMap<String, SentBytes>()
 
     suspend fun sync(h: TorrentHandle, mirrorUrls: List<String>, scope: kotlinx.coroutines.CoroutineScope) = withContext(Dispatchers.IO) {
         val wanted = mirrorUrls.toSet()
@@ -51,10 +52,9 @@ internal class MirrorLinks(private val session: TorrentSession) {
             if (lookupAllowed && addresses.putIfAbsent(url, emptySet()) == null) {
                 scope.launch(Dispatchers.IO) {
                     val host = url.toHttpUrlOrNull()?.host
-                    val resolved = host?.let {
-                        runCatching {
-                            InetAddress.getAllByName(it).mapTo(HashSet()) { addr -> addr.hostAddress.orEmpty() }
-                        }.getOrNull()
+                    // Asked again right before: the VPN may have gone since this was set off.
+                    val resolved = host?.takeIf { session.webSeedsAllowed() && !session.proxyBlocksLinks() }?.let {
+                        runCatching { InetAddress.getAllByName(it).mapTo(HashSet()) { addr -> plain(addr.hostAddress.orEmpty()) } }.getOrNull()
                     }
                     if (resolved != null && resolved.isNotEmpty()) {
                         addresses[url] = resolved
@@ -92,11 +92,7 @@ internal class MirrorLinks(private val session: TorrentSession) {
         val known = addresses[row.url].orEmpty()
         val alone = urls.size == 1 && ctx.nonLocalSeedCount <= 1
         val mine = web.filter { p -> addressOf(p.ip()) in known || alone }
-        val now = mine.sumOf { it.totalDownload() }
-        val (base, last) = sent[row.url] ?: (0L to 0L)
-        // Connections close and open again (their count starts over): what they had sent stays counted.
-        val total = if (now < last) base + last else base
-        sent[row.url] = total to now
+        val total = sent.getOrPut(row.url, ::SentBytes).with(mine.map { it.ip() to it.totalDownload() })
         val state = when {
             failure != null -> WebSeedState.Failed(WebSeedProblem.UNREACHABLE, failure)
             finished -> WebSeedState.Done
@@ -104,17 +100,40 @@ internal class MirrorLinks(private val session: TorrentSession) {
             mine.isNotEmpty() -> WebSeedState.Active
             else -> WebSeedState.Checking
         }
-        return WebSeed(row.id, row.url, row.fileIndex, state, total + now, if (state == WebSeedState.Active) mine.sumOf { it.downSpeed().toLong() } else 0)
+        return WebSeed(row.id, row.url, row.fileIndex, state, total, if (state == WebSeedState.Active) mine.sumOf { it.downSpeed().toLong() } else 0)
     }
 
     /** "1.2.3.4:80" or "[::1]:80" → the address alone. */
     private fun addressOf(link: String): String {
         // libtorrent4j writes it as a link ("tcp://1.2.3.4:80").
         val endpoint = link.substringAfter("://")
-        return when {
+        val address = when {
             endpoint.startsWith("[") -> endpoint.substringAfter('[').substringBefore(']')
             endpoint.count { it == ':' } == 1 -> endpoint.substringBefore(':')
             else -> endpoint
         }
+        return plain(address)
+    }
+
+    /** One way of writing each address: IPv6 has several, one of them for IPv4 addresses. */
+    private fun plain(address: String): String =
+        NumericAddress.parse(address)?.let { InetAddress.getByAddress(it).hostAddress } ?: address
+}
+
+/**
+ * What a mirror sent in all, from what each connection to it says it got. Those close and others open
+ * (a count starts over with each): what a closed one had sent stays counted, and only that.
+ */
+internal class SentBytes {
+    private var closed = 0L
+    private var open = emptyMap<String, Long>()
+
+    /** Everything so far, with the connections there are [now] (by address and port). */
+    @Synchronized
+    fun with(now: List<Pair<String, Long>>): Long {
+        val next = now.toMap()
+        open.forEach { (connection, bytes) -> if ((next[connection] ?: -1) < bytes) closed += bytes }
+        open = next
+        return closed + next.values.sum()
     }
 }

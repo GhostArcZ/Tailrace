@@ -145,7 +145,11 @@ internal class PictureEnds {
             }
         }
 
-        private fun emptyAtEnd(b: ByteArray, from: Int, end: Int): Int = (end - 1 downTo from).takeWhile { b[it].toInt() == 0 }.size
+        private fun emptyAtEnd(b: ByteArray, from: Int, end: Int): Int {
+            var at = end
+            while (at > from && b[at - 1].toInt() == 0) at--
+            return end - maxOf(at, from)
+        }
 
         /** Where the payload of the packet at [at] starts. */
         private fun payloadOf(b: ByteArray, at: Int) = at + 4 + if (b.at(at + 3) and HAS_EXTRA != 0) 1 + b.at(at + 4) else 0
@@ -161,8 +165,9 @@ internal class PictureEnds {
 
         /** One of the units a picture is made of starts at [from]: two or three zeros and a one. */
         private fun startsUnit(b: ByteArray, from: Int, end: Int): Boolean {
-            val one = (from until end).firstOrNull { b[it].toInt() != 0 } ?: return false
-            return b[one].toInt() == 1 && one - from >= 2
+            var one = from
+            while (one < end && b[one].toInt() == 0) one++
+            return one < end && b[one].toInt() == 1 && one - from >= 2
         }
 
         private fun ByteArray.at(i: Int) = this[i].toInt() and 0xff

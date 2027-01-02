@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * What the page's own script hook saw: an answer the page got from fetch or XHR, or an address
@@ -56,9 +57,48 @@ data class PageReport(
         /** ...and one that carries a text: a whole playlist, escaped. */
         private const val MAX_TEXT_MESSAGE = 4_000_000
 
+        /** ...or a form: at most 64 KB of it, with its address and its page's. */
+        private const val MAX_FORM_MESSAGE = 80 * 1024
+
+        /**
+         * What a message of the hook may say, by who sent it: any frame can send one, also an advert's, and
+         * say what it likes. [origin]: the frame it came from (`https://site.example`, or "null" for a
+         * sandboxed one), as the WebView knows it. A form is sent as the user, so a frame other than the
+         * page itself may only tell of one that goes to its own site; and only the page's own site
+         * says which window was asked for, as that is opened as the page's wish.
+         */
+        fun heard(message: String?, origin: String?, isMainFrame: Boolean, top: String?): PageReport? {
+            val report = parse(message) ?: return null
+            val own = when (report.kind) {
+                Kind.FORM -> isMainFrame || sameOrigin(origin, report.url)
+                Kind.WINDOW -> isMainFrame || sameOrigin(origin, top)
+                else -> true
+            }
+            if (!own) return null
+            return when {
+                sameOrigin(origin, report.page) -> report
+                // One without an address of its own (a frame the page wrote itself).
+                report.page == null && sameOrigin(origin, top) -> report
+                // The address is the frame's word too: another site's isn't believed.
+                else -> report.copy(page = origin?.toHttpUrlOrNull()?.toString())
+            }
+        }
+
+        private fun sameOrigin(origin: String?, url: String?): Boolean {
+            val a = origin?.toHttpUrlOrNull() ?: return false
+            val b = url?.toHttpUrlOrNull() ?: return false
+            return a.scheme == b.scheme && a.host == b.host && a.port == b.port
+        }
+
         /** The hook's message (a JSON object), or null for anything else. */
         fun parse(message: String?): PageReport? {
-            if (message == null || message.length > if (message.startsWith("{\"k\":\"t\"") || message.startsWith("{\"k\":\"f\"")) MAX_TEXT_MESSAGE else MAX_MESSAGE) return null
+            if (message == null) return null
+            val most = when {
+                message.startsWith("{\"k\":\"t\"") -> MAX_TEXT_MESSAGE
+                message.startsWith("{\"k\":\"f\"") -> MAX_FORM_MESSAGE
+                else -> MAX_MESSAGE
+            }
+            if (message.length > most) return null
             return try {
                 val obj = Json.parseToJsonElement(message) as? JsonObject ?: return null
                 fun text(name: String) = (obj[name] as? JsonPrimitive)?.contentOrNull
@@ -124,15 +164,12 @@ object StreamHook {
     fun install(view: WebView, onReport: (PageReport) -> Unit) {
         // Both or neither: a script that reports to no listener would be work for nothing.
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            runCatching {
-                WebViewCompat.addWebMessageListener(view, CHANNEL, setOf("*")) { _, message, _, _, _ ->
-                    PageReport.parse(message.data)?.let(onReport)
-                }
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    WebViewCompat.addDocumentStartJavaScript(view, SCRIPT, setOf("*"))
-                }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        runCatching {
+            WebViewCompat.addWebMessageListener(view, CHANNEL, setOf("*")) { from, message, origin, isMainFrame, _ ->
+                PageReport.heard(message.data, origin.toString(), isMainFrame, from.url)?.let(onReport)
             }
+            WebViewCompat.addDocumentStartJavaScript(view, SCRIPT, setOf("*"))
         }
     }
 
@@ -206,9 +243,12 @@ if(!n)while((m=re.exec(t))&&n++<40)text(written(m[0]),'');});
 if(window!==window.top)document.querySelectorAll('video,video source').forEach(function(v){var u=v.currentSrc||v.src||v.getAttribute('data-src');if(u)post('u',u);});}catch(e){}}
 document.addEventListener('DOMContentLoaded',own);window.addEventListener('load',function(){own();setTimeout(own,2000);});
 document.addEventListener('click',function(){setTimeout(own,1500);},true);
+var FE=window.HTMLFormElement&&Object.getOwnPropertyDescriptor(HTMLFormElement.prototype,'elements');
+function secret(f){var all=FE?FE.get.call(f):f.querySelectorAll('input');
+for(var i=0;i<all.length;i++){var x=all[i];if(x.type==='password'||x.type==='file'||/password|one-time-code|^cc-| cc-/i.test(x.autocomplete||''))return true;}return false;}
 function sent(f,by){try{if(!f||f.nodeName!=='FORM')return;function at(n){return (by&&by.getAttribute&&by.getAttribute('form'+n))||f.getAttribute(n)||'';}
 if(at('method').toLowerCase()!=='post')return;var e=at('enctype').toLowerCase();if(e&&e!=='application/x-www-form-urlencoded')return;
-if(f.querySelector('input[type=password],input[type=file]'))return;var d;try{d=by?new FormData(f,by):new FormData(f);}catch(x){d=new FormData(f);}
+if(secret(f))return;var d;try{d=by?new FormData(f,by):new FormData(f);}catch(x){d=new FormData(f);}
 var q=new URLSearchParams();d.forEach(function(v,k){if(typeof v==='string')q.append(k,v);});var b=q.toString(),u=abs(at('action')||location.href);
 if(b.length<=65536&&u&&/^https?:/.test(u))port.postMessage(JSON.stringify({k:'f',u:u,x:b,p:location.href}));}catch(e){}}
 [true,false].forEach(function(first){window.addEventListener('submit',function(e){sent(e.target,e.submitter);},first);});

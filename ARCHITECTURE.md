@@ -36,10 +36,11 @@ Exact versions are in `gradle/libs.versions.toml`. Some choices need a reason:
   needed. Moving would touch `data/db` and `ui/navigation` only.
 - **Material 3 Expressive.** The APIs that are still experimental are used through
   `ui/components/Expressive.kt` and `ui/components/Sheets.kt`, so the opt-ins stay in two files.
-- **libtorrent4j's native library is built here**, because the published one is not thread-safe. See
+- **libtorrent4j's native library is built here**, because the published one is not thread-safe and doesn't load on Android 8. See
   [third_party/libtorrent4j](third_party/libtorrent4j/README.md).
 - **APK contents.** Release builds carry `arm64-v8a` and `armeabi-v7a`; debug builds add `x86_64` for
-  emulators. `-PperPhoneType` makes one APK for each kind of phone.
+  emulators. `-PperPhoneType` makes one APK for each kind of phone. Those have higher version
+  numbers, so who installed one goes on with these.
 - **Baseline profile.** `:baselineprofile` records opening the app and using its main screens:
   `./gradlew :app:generateReleaseBaselineProfile` with an emulator running. Uninstall any release build
   first, as the generator installs its own. The result is committed under
@@ -230,6 +231,11 @@ result without re-encoding.
   refuse a manifest that lists an unreasonable amount, since the Browser reads whatever a page asks for.
 - **Qualities** are offered only if Android's muxer can save them: H.264, H.265 and, from Android 14,
   AV1 with AAC as MP4; VP8 and VP9 with Opus or Vorbis as WebM.
+  A quality without its sound is offered only when no other has any.
+- **Formats that change on the way.** An advert may have an initialization part of its own. Every run of
+  parts begins with the one it goes with, and the remuxer puts the runs end to end.
+- **Keys.** Of several keys for the same parts, one the app can use is enough. A form of encryption it
+  doesn't know is refused rather than saved as noise.
 - **Expiring links.** The playlist is read again on every start, and when a part is refused midway.
 - **How many at once.** As many parts as the download's connections allow, until the server turns some
   away while it serves others (`PartGate`): then they take turns, and one more is tried now and then. Once
@@ -333,6 +339,8 @@ from the VPN's addresses too, so one opened just as the VPN drops fails instead 
 - A WebView can't sign in to every kind of proxy. `BrowserRelay` is a small proxy inside the app that
   does it. It asks for a password made up for each run, since other apps can reach loopback ports too,
   and it never connects directly. Connections that haven't given it are few: the oldest makes way.
+- The relay passes requests on with a length or in chunks. After one that isn't a tunnel the connection
+  ends, so nothing else a page sends on it can reach the proxy.
 - WebRTC can reveal the public address around any proxy, so it is removed from pages, and the frames and
   windows they open, while the Browser uses one.
 - If the WebView can't use a proxy, or the saved proxy can't be read, nothing is loaded. OkHttp would
@@ -380,6 +388,10 @@ for, and the height of the picture.
 
 **Files made by a page** (`blob:` links) are handed over by a script in pieces, after asking the user.
 
+**Messages from pages.** The scripts in a page tell the app what they saw through a channel that any frame
+can use, an advert's too. So only where a message comes from is believed, as the WebView says it: a frame
+can offer files and forms of its own site only, and only the page's own site can ask for a window.
+
 **Suggestions** in the address box come from the phone's bookmarks and history, never from a search
 engine.
 
@@ -387,6 +399,8 @@ engine.
 
 - **Theme.** Material 3 Expressive, with wallpaper colours where Android offers them. Google Sans Flex
   and Roboto Mono are bundled, so they work without Google services. Icons are single vector drawables.
+  Colours of the app's own turn a little towards the theme's (`Hct`); `HctTest` compares that with
+  Google's Material library, which is only used in tests.
 - **Layout.** Phones have a floating navigation bar. From 600 dp there is a navigation rail, and from
   840 dp the list and details are side by side and sheets become dialogs.
 - **Large text.** Rows of buttons stack when a label would be cut off (`FittingButtonRow`), and so

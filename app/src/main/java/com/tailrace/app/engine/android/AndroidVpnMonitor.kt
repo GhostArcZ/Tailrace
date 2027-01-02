@@ -51,7 +51,7 @@ class AndroidVpnMonitor @Inject constructor(
                     link = null
                 }
                 caps = networkCapabilities
-                trySend(stateOf(caps, link ?: connectivity.getLinkProperties(network)))
+                report()
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -60,7 +60,16 @@ class AndroidVpnMonitor @Inject constructor(
                     caps = null
                 }
                 link = linkProperties
-                trySend(stateOf(caps ?: connectivity.getNetworkCapabilities(network), linkProperties))
+                report()
+            }
+
+            /**
+             * Both come one after the other for a new network; asked for in here, they could still be the last
+             * one's. No VPN is said at once, a VPN once its addresses are known.
+             */
+            private fun report() {
+                val caps = caps ?: return
+                if (link != null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) trySend(stateOf(caps, link))
             }
 
             override fun onLost(network: Network) {

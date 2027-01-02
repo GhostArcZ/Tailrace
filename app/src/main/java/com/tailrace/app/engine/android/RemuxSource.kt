@@ -8,6 +8,7 @@ import com.tailrace.app.engine.stream.GrowingFile
 import com.tailrace.app.engine.stream.ParameterSets
 import com.tailrace.app.engine.stream.RunClock
 import java.io.IOException
+import java.nio.ByteBuffer
 
 /** A file of an input, as an extractor opens it; it can be opened several times. [openToCopy]: by the one whose samples are written. */
 internal class RemuxPiece(
@@ -58,6 +59,20 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
 
     /** Muxer track to sample rate, for AAC tracks: a transport stream hands these over in ADTS wrappers. */
     val aacRates = HashMap<Int, Int>()
+
+    /** The muxer tracks whose AAC is known to come in ADTS wrappers in the file being read. */
+    private val wrapped = HashSet<Int>()
+
+    /** Whether the AAC sample of [track] in [data] is in wrappers: once one surely was, those that only begin like it are too. */
+    fun isWrapped(track: Int, data: ByteBuffer, size: Int): Boolean = when {
+        track in wrapped -> isAdts(data, size)
+        isSurelyAdts(data, size) -> wrapped.add(track)
+        else -> false
+    }
+
+    private fun noteWrapped(track: Int, format: MediaFormat) {
+        if (format.containsKey(MediaFormat.KEY_IS_ADTS) && format.getInteger(MediaFormat.KEY_IS_ADTS) == 1) wrapped += track else wrapped -= track
+    }
 
     /** How many samples were written from this input: none means it was skipped, which must not pass silently. */
     var written = 0
@@ -269,6 +284,7 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
             muxerTrackList += track
             formats += format
             noteHeaders(track, format)
+            noteWrapped(track, format)
         }
     }
 
@@ -319,15 +335,9 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
     /** Selects, in the file just opened, the tracks the first file had, and points them at the same muxer tracks. */
     private fun selectLikeFirst() {
         val next = HashMap<Int, Int>()
-        var from = 0
         for ((n, mime) in mimes.withIndex()) {
-            var found = -1
-            for (i in from until extractor.trackCount) {
-                if (extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) == mime) {
-                    found = i
-                    break
-                }
-            }
+            // They needn't come in the same order: an advert can have its sound first.
+            val found = (0 until extractor.trackCount).firstOrNull { it !in next && extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == mime } ?: -1
             if (found < 0) throw IOException("${files[chunk].name} has no $mime track, which the stream began with")
             // Which settings most of it has can't be told yet: it is combined again once all of it is here (see [mainSound]).
             if (files[chunk].grows && mime == MediaFormat.MIMETYPE_AUDIO_AAC && SoundSettings.of(extractor.getTrackFormat(found)) != SoundSettings.of(formats[n])) {
@@ -336,7 +346,7 @@ internal class RemuxSource(val files: List<RemuxPiece>, val extractors: MutableL
             extractor.selectTrack(found)
             next[found] = muxerTrackList[n]
             noteHeaders(muxerTrackList[n], extractor.getTrackFormat(found))
-            from = found + 1
+            noteWrapped(muxerTrackList[n], extractor.getTrackFormat(found))
         }
         muxerTracks = next
     }

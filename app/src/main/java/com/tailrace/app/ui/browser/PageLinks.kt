@@ -86,9 +86,10 @@ internal class PageLinks(
      */
     fun backToPage(from: BrowserTab, view: WebView) {
         val still = view.url?.takeIf { view.copyBackForwardList().size > 0 }
+        val shown = page().takeIf { it.tab === from }
+        shown?.next = null
         if (from.url == still) return
         from.stayedOn(still, view.title)
-        val shown = page().takeIf { it.tab === from }
         shown?.current = still
         if (still == null) {
             closeSoon(from)
@@ -143,7 +144,8 @@ internal class PageLinks(
             when {
                 file == null -> messages.showSnackbar(resources().getString(R.string.browser_download_unsupported))
                 enough() || viewModel.tab(maker.id) == null -> file.release()
-                else -> files += OfferedFile(file, maker, maker.url)
+                // From a frame of another site, that site made it, not the page around it.
+                else -> files += OfferedFile(file, maker, file.site ?: maker.url)
             }
         }
     }
@@ -166,8 +168,8 @@ internal class PageLinks(
 
     /** A link of another app's ("tg://…"): opened there when the user says so. */
     private fun offerApp(from: BrowserTab, link: String) {
-        val intent = BrowserWebView.appIntent(link) ?: return
-        ask(from, resources().getString(R.string.browser_app_link), resources().getString(R.string.action_open)) {
+        val intent = BrowserWebView.appIntent(link, context.packageName) ?: return
+        ask(from, resources().getString(R.string.browser_app_link, BrowserWebView.appName(context, intent)), resources().getString(R.string.action_open)) {
             try {
                 context.startActivity(intent)
             } catch (e: Exception) {
@@ -232,10 +234,11 @@ internal class PageLinks(
         }
         if (request.hasGesture() || emptyWindow) {
             var loaded = false
-            val done = BrowserWebView.openExternally(view.context, link) {
+            val instead = { address: String ->
                 loaded = true
-                view.loadUrl(it)
+                view.loadUrl(address)
             }
+            val done = BrowserWebView.openExternally(view.context, link, instead.takeIf { request.isForMainFrame })
             val opener = from.openerId?.let(viewModel::tab)
             if (emptyWindow && !loaded) closeSoon(from)
             if (!done) scope.launch { offerApp(if (emptyWindow && opener != null) opener else from, link) }

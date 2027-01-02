@@ -9,6 +9,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.HttpUrl
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -44,6 +45,13 @@ class PrivateBrowsing @Inject constructor() {
      */
     private val sent = ConcurrentHashMap<String, String>()
 
+    /**
+     * The session a download sheet on screen asks with, if it is a private one: what it starts isn't
+     * among the downloads yet, and needs the cookies as well. Its tab may be gone already, as one
+     * opened for nothing but a file closes by itself.
+     */
+    val inSheet = MutableStateFlow<String?>(null)
+
     /** The cookies of the private tabs, or null while there are none. */
     val cookies: CookieManager? get() = profile?.cookieManager
 
@@ -63,13 +71,22 @@ class PrivateBrowsing @Inject constructor() {
         return current.name
     }
 
-    /** The last private tab is closed and its WebViews are destroyed: everything they kept goes. */
-    fun end() {
-        val ended = profile ?: return
+    /**
+     * The last private tab is closed and its WebViews are destroyed: everything they kept goes, but for
+     * what the downloads still running may need, until [forget]. Returns the session's name, if there was one.
+     */
+    fun end(): String? {
+        val ended = profile ?: return null
         profile = null
         name = null
         runCatching { ended.serviceWorkerController.setServiceWorkerClient(null) }
         clear(ended)
+        return ended.name
+    }
+
+    /** No download needs the cookies of the ended [session] any more. */
+    fun forget(session: String) {
+        sent.keys.removeAll { it.startsWith("$session ") }
     }
 
     /** Empties the store of the private tabs that are open. */
@@ -103,7 +120,7 @@ class PrivateBrowsing @Inject constructor() {
 
     /** The `Cookie` header for a download from a private tab of [session]. */
     fun cookieHeader(url: HttpUrl, session: String): String? {
-        val site = "$session ${url.scheme}://${url.host}"
+        val site = "$session ${url.scheme}://${url.host}:${url.port}"
         val jar = profile?.takeIf { it.name == session }?.cookieManager ?: return sent[site]
         return jar.getCookie(url.toString())?.also { sent[site] = it }
     }

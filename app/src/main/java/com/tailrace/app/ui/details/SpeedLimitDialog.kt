@@ -38,7 +38,8 @@ internal fun SpeedLimitDialog(
     val format = LocalSpeedFormat.current
     val (startValue, startUnit) = remember(currentBytesPerSecond, format) { SpeedUnit.best(currentBytesPerSecond.toDouble(), format) }
     val text = rememberTextFieldState(if (currentBytesPerSecond > 0) SpeedInput.text(startValue) else "")
-    var unit by rememberSaveable { mutableStateOf(startUnit) }
+    var unit by rememberSaveable(format) { mutableStateOf(startUnit) }
+    val save = { onSave(unit.bytesPerSecond(SpeedInput.value(text.text.toString()))) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (isUpload) R.string.speed_limit_upload_title else R.string.speed_limit_this_title)) },
@@ -55,6 +56,7 @@ internal fun SpeedLimitDialog(
                     placeholder = "0",
                     keyboardType = KeyboardType.Decimal,
                     inputTransformation = SpeedInput.Transformation,
+                    onKeyboardAction = { save() },
                 )
                 ConnectedChoiceGroup(
                     options = SpeedUnit.entries.filter { it.format == format },
@@ -65,7 +67,7 @@ internal fun SpeedLimitDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(unit.bytesPerSecond(SpeedInput.value(text.text.toString()))) }) {
+            TextButton(onClick = save) {
                 Text(stringResource(R.string.action_save))
             }
         },

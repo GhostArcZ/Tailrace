@@ -17,7 +17,6 @@ import com.tailrace.app.data.backup.BackupKey
 import com.tailrace.app.data.backup.BackupLockedException
 import com.tailrace.app.data.backup.BackupManager
 import com.tailrace.app.data.backup.WrongPasswordException
-import com.tailrace.app.R
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.content.Context
@@ -52,6 +51,14 @@ sealed interface SettingsUiState {
         val lastHours: LastHours = LastHours(),
         val autoBackup: AutoBackupState = AutoBackupState(),
     ) : SettingsUiState
+}
+
+/** What an export or import did; the screen puts it into words, in the language it is shown in. */
+sealed interface SettingsMessage {
+    data object Exported : SettingsMessage
+    data object ExportFailed : SettingsMessage
+    data class Imported(val downloads: Int, val bookmarks: Int) : SettingsMessage
+    data object ImportFailed : SettingsMessage
 }
 
 /** A locked backup picked to import, waiting for its password. */
@@ -100,10 +107,10 @@ class SettingsViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
-    private val messageChannel = Channel<String>(Channel.BUFFERED)
+    private val messageChannel = Channel<SettingsMessage>(Channel.BUFFERED)
 
     /** What an export or import did, for the snackbar. */
-    val messages: Flow<String> = messageChannel.receiveAsFlow()
+    val messages: Flow<SettingsMessage> = messageChannel.receiveAsFlow()
 
     /** The password for the export whose file is being picked. Never saved: gone with the app. */
     private var exportPassword: String? = null
@@ -119,7 +126,7 @@ class SettingsViewModel @Inject constructor(
         // Goes on when Settings is left: a half-written file would look like a backup.
         appScope.launch {
             var opened = false
-            val text = try {
+            val message = try {
                 // The app was stopped while the file was picked: never a backup without the lock asked for.
                 if (locked && password == null) throw IOException("the password is gone")
                 withContext(Dispatchers.IO) {
@@ -130,14 +137,14 @@ class SettingsViewModel @Inject constructor(
                     opened = true
                     file.use { it.write(bytes) }
                 }
-                context.getString(R.string.backup_exported)
+                SettingsMessage.Exported
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.IO) { removeFailed(uri, opened) }
-                context.getString(R.string.backup_export_failed)
+                SettingsMessage.ExportFailed
             }
-            messageChannel.send(text)
+            messageChannel.send(message)
         }
     }
 
@@ -178,11 +185,11 @@ class SettingsViewModel @Inject constructor(
         importing?.cancel()
         // Goes on when Settings is left: stopped half way, it would leave the list without the settings.
         importing = appScope.launch {
-            val text = try {
+            val message = try {
                 val result = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { backup.import(it, password) } ?: throw IOException("can't read")
                 }
-                context.resources.getQuantityString(R.plurals.backup_imported, result.downloads, result.downloads, result.bookmarks)
+                SettingsMessage.Imported(result.downloads, result.bookmarks)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BackupLockedException) {
@@ -192,10 +199,10 @@ class SettingsViewModel @Inject constructor(
                 _lockedImport.value = LockedImport(uri, wrong = true)
                 return@launch
             } catch (e: Exception) {
-                context.getString(R.string.backup_import_failed)
+                SettingsMessage.ImportFailed
             }
             _lockedImport.value = null
-            messageChannel.send(text)
+            messageChannel.send(message)
         }
     }
 

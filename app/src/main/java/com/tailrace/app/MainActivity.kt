@@ -13,10 +13,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.tailrace.app.background.DownloadNotifications
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.tailrace.app.background.AndroidTransferHost
@@ -56,15 +58,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
-        var settingsReady = false
-        splash.setKeepOnScreenCondition { !settingsReady }
+        // Until the settings are read: drawn before that, the screen would show the wrong theme for a moment.
+        var shown = false
+        splash.setKeepOnScreenCondition { !shown }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         fullyDrawnReporter.addOnReportDrawnListener { (application as? com.tailrace.app.TailraceApp)?.onFirstScreen() }
-        lifecycleScope.launch {
-            settingsRepository.settings.first()
-            settingsReady = true
-        }
         // Not on a restore, and not when opened again from Recents: that hands back the intent that
         // first started the app, and the link it shared (or the cancel it asked about) is old news.
         val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
@@ -74,8 +73,22 @@ class MainActivity : ComponentActivity() {
             handleDownloadIntent(intent)
             startAction = StartAction.of(intent.action)?.also { AppShortcuts.reportUsed(this, it) }
         }
+        val known = settingsRepository.lastRead
+        if (known != null) {
+            show(known)
+            shown = true
+        } else {
+            lifecycleScope.launch {
+                show(settingsRepository.settings.first())
+                shown = true
+            }
+        }
+    }
+
+    /** The app's screens, which begin with the settings as they were [read]. */
+    private fun show(read: AppSettings) {
         setContent {
-            val settings by settingsRepository.settings.collectAsStateWithLifecycle(AppSettings())
+            val settings by settingsRepository.settings.collectAsStateWithLifecycle(read)
             val dark = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -148,7 +161,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDownloadIntent(intent: Intent) {
         val id = intent.downloadId() ?: return
-        if (intent.action == ACTION_CONFIRM_CANCEL) confirmCancelId = id else openDownloadId = id
+        if (intent.action == ACTION_CONFIRM_CANCEL) {
+            confirmCancelId = id
+        } else {
+            openDownloadId = id
+            // How it ended is on screen now; its "Details" button doesn't take the notification away.
+            NotificationManagerCompat.from(this).cancel(DownloadNotifications.TAG_RESULT, id.toInt())
+        }
     }
 
     // Before Android 13 reading one extra reads them all, and one of a class this app doesn't have throws.
@@ -178,6 +197,11 @@ class MainActivity : ComponentActivity() {
 
         /** With [EXTRA_DOWNLOAD_ID]: show "Cancel this download?" for it. */
         const val ACTION_CONFIRM_CANCEL = "com.tailrace.app.action.CONFIRM_CANCEL"
+
+        /** Opens the app on the details of download [id]. */
+        fun detailsIntent(context: Context, id: Long): Intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(EXTRA_DOWNLOAD_ID, id)
 
         private const val LAUNCH_PREFS = "launch"
         private const val LAST_HANDLED = "last_handled_intent"

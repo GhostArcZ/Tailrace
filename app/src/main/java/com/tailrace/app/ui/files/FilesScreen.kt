@@ -34,7 +34,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -58,6 +57,7 @@ import com.tailrace.app.domain.model.FileCategory
 import com.tailrace.app.domain.model.SortOrder
 import com.tailrace.app.domain.model.StorageSummary
 import com.tailrace.app.ui.components.AppLoadingIndicator
+import com.tailrace.app.ui.components.CollectEffects
 import com.tailrace.app.ui.components.DeleteDownloadDialog
 import com.tailrace.app.ui.components.DeleteSelectedDialog
 import com.tailrace.app.ui.components.EmptyState
@@ -69,6 +69,7 @@ import com.tailrace.app.ui.components.SectionHeader
 import com.tailrace.app.ui.components.SelectionBar
 import com.tailrace.app.ui.components.ShowMainNavAtTop
 import com.tailrace.app.ui.components.SortMenuButton
+import com.tailrace.app.ui.components.lastShown
 import com.tailrace.app.ui.components.pluralLabelRes
 import com.tailrace.app.ui.components.rememberBatchDeleteHandler
 import com.tailrace.app.ui.components.rememberConsentLauncher
@@ -102,19 +103,17 @@ fun FilesRoute(
     }
     // Consent is only ever asked for deleting the file itself (pending target lives in ViewModel across rotation).
     val askConsent = rememberConsentLauncher { viewModel.onConsentApproved() }
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is FilesEffect.Deleted -> if (effect.fileLeftOnDevice) {
-                    files.reportLeftOnDevice(resources.getString(R.string.file_left_single, effect.name))
-                } else {
-                    val message = if (effect.fileKept) R.string.removed_download else R.string.file_deleted
-                    // Not waited for: what comes next (Android's question about another file) can't wait until it is gone.
-                    scope.launch { snackbarHostState.showNow(resources.getString(message, effect.name)) }
-                }
-                is FilesEffect.RequestConsent -> askConsent(effect.request)
-                is FilesEffect.BatchDelete -> onBatchDelete(effect.effect)
+    CollectEffects(viewModel.effects) { effect ->
+        when (effect) {
+            is FilesEffect.Deleted -> if (effect.fileLeftOnDevice) {
+                files.reportLeftOnDevice(resources.getString(R.string.file_left_single, effect.name))
+            } else {
+                val message = if (effect.fileKept) R.string.removed_download else R.string.file_deleted
+                // Not waited for: what comes next (Android's question about another file) can't wait until it is gone.
+                scope.launch { snackbarHostState.showNow(resources.getString(message, effect.name)) }
             }
+            is FilesEffect.RequestConsent -> askConsent(effect.request)
+            is FilesEffect.BatchDelete -> onBatchDelete(effect.effect)
         }
     }
     FilesScreen(
@@ -171,7 +170,10 @@ fun FilesRoute(
             onDismiss = viewModel::dismissHashDialog,
         )
     }
-    confirmDelete?.let { id -> ready?.searchResults?.firstOrNull { it.downloadId == id } }?.let { file ->
+    val toDelete = confirmDelete?.let { id -> ready?.searchResults?.firstOrNull { it.downloadId == id } }
+    // The file is gone meanwhile: there is nothing left to ask, now or if it comes back.
+    LaunchedEffect(ready != null, toDelete == null) { if (ready != null && toDelete == null) confirmDelete = null }
+    toDelete?.let { file ->
         DeleteDownloadDialog(
             fileName = file.name,
             savedFile = true,
@@ -329,9 +331,7 @@ fun FilesScreen(
             modifier = Modifier.widthIn(max = Dimens.MaxContentWidth),
         ) {
             // Keeps showing the last state while animating out.
-            var last by remember { mutableStateOf(ready) }
-            if (ready?.selecting == true) last = ready
-            last?.let { shown ->
+            lastShown(ready?.takeIf { it.selecting })?.let { shown ->
                 SelectionBar(
                     count = shown.selection.orEmpty().size,
                     allSelected = shown.allSelected,

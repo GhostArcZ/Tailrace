@@ -28,21 +28,34 @@ internal class HttpHead(val lines: List<String>, val leftover: ByteArray) {
     val hasTransferEncoding: Boolean get() = header("transfer-encoding") != null
 
     /**
+     * Whether every header is a name, a colon right after it, and a value. Readers don't agree on
+     * `Content-Length : 5`: a request with one is refused (RFC 9112 §5.1).
+     */
+    val wellFormed: Boolean get() = headers.all { line ->
+        val colon = line.indexOf(':')
+        colon > 0 && line.substring(0, colon).none { it.isWhitespace() }
+    }
+
+    /**
      * The headers without those meant for one hop only (RFC 9110 §7.6.1) and those `Connection`
-     * names. `Upgrade` stays only when [keepUpgrade] is true (WebSocket handshakes, 101 answers).
+     * names, but for those that say where the message goes and where it ends, which it can't take away.
+     * `Upgrade` stays only when [keepUpgrade] is true (WebSocket handshakes, 101 answers). A server's
+     * space before a colon goes, as RFC 9112 §5.1 has it, and a line that is no header.
      */
     fun passedOn(keepUpgrade: Boolean): List<String> {
         val strip = HashSet(HOP_BY_HOP)
         headers.filter { nameOf(it).equals("connection", ignoreCase = true) }
             .flatMap { it.substringAfter(':', "").split(',') }
-            .mapTo(strip) { it.trim().lowercase() }
+            .mapNotNullTo(strip) { name -> name.trim().lowercase().takeIf { it !in FRAMING } }
         if (keepUpgrade) strip -= "upgrade" else strip += "upgrade"
-        return headers.filterNot { nameOf(it).lowercase() in strip }
+        return headers.filter { ':' in it && nameOf(it).isNotEmpty() && nameOf(it).lowercase() !in strip }
+            .map { if (it.substringBefore(':') == nameOf(it)) it else nameOf(it) + ":" + it.substringAfter(':') }
     }
 
     private fun nameOf(line: String): String = line.substringBefore(':').trim()
 
     private companion object {
+        val FRAMING = setOf("content-length", "transfer-encoding", "host")
         val HOP_BY_HOP = setOf("connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer")
     }
 }

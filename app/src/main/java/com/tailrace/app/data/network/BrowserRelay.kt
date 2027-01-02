@@ -158,8 +158,9 @@ class BrowserRelay internal constructor(
         remote: SocketChannel,
         initialClientToRemote: ByteArray = ByteArray(0),
         initialRemoteToClient: ByteArray = ByteArray(0),
+        answerOnly: Boolean = false,
     ) {
-        pump.bridge(client, remote, initialClientToRemote, initialRemoteToClient)
+        pump.bridge(client, remote, initialClientToRemote, initialRemoteToClient, answerOnly)
         handshaking.remove(client)
         handshaking.remove(remote)
     }
@@ -211,7 +212,7 @@ class BrowserRelay internal constructor(
                 return refuse(client, "400 Bad Request")
             }
             val (method, target, version) = request
-            if (!version.startsWith("HTTP/1.", ignoreCase = true)) {
+            if (!version.startsWith("HTTP/1.", ignoreCase = true) || !head.wellFormed) {
                 return refuse(client, "400 Bad Request")
             }
 
@@ -219,7 +220,8 @@ class BrowserRelay internal constructor(
             if (!MessageDigest.isEqual(authHeader, expectedBytes)) {
                 val hasTransferEncoding = head.hasTransferEncoding
                 val contentLength = head.contentLength
-                val mustClose = hasTransferEncoding || contentLength == null
+                // Read to its end so that the next request can follow, but not for ever: anybody can come this far.
+                val mustClose = hasTransferEncoding || contentLength == null || contentLength > MAX_UNSIGNED_BODY
                 reply(
                     client,
                     "407 Proxy Authentication Required",
@@ -264,7 +266,6 @@ class BrowserRelay internal constructor(
         } catch (e: Socks5Exception) {
             return refuse(client, e.failure.httpStatus)
         }
-        handshaking.add(remote)
         if (upstream !== way) {
             endChannel(remote)
             return refuse(client, "502 Bad Gateway")
@@ -288,7 +289,6 @@ class BrowserRelay internal constructor(
         clientLeftover: ByteArray,
     ): Boolean {
         val remote = connectHttpProxy(way) ?: return refuse(client, "502 Bad Gateway")
-        handshaking.add(remote)
         try {
             val formattedHost = if (host.contains(':')) "[$host]:$port" else "$host:$port"
             val req = buildString {
@@ -342,6 +342,10 @@ class BrowserRelay internal constructor(
         if (contentLength == null || (hasTransferEncoding && head.hasContentLength)) {
             return refuse(client, "400 Bad Request")
         }
+        // Its end couldn't be told.
+        if (hasTransferEncoding && !head.header("transfer-encoding").equals("chunked", ignoreCase = true)) {
+            return refuse(client, "501 Not Implemented")
+        }
         val way = upstream ?: return refuse(client, "502 Bad Gateway")
         val remote = when (way.type) {
             ProxyType.SOCKS5 -> try {
@@ -352,7 +356,6 @@ class BrowserRelay internal constructor(
             ProxyType.HTTP -> connectHttpProxy(way) ?: return refuse(client, "502 Bad Gateway")
             ProxyType.OFF -> return refuse(client, "502 Bad Gateway")
         }
-        handshaking.add(remote)
         try {
             if (upstream !== way) throw IOException("Proxy changed")
             val isUpgrade = head.header("upgrade") != null
@@ -374,35 +377,17 @@ class BrowserRelay internal constructor(
             }
             remote.writeHead(listOf(requestLine) + cleaned)
 
-            if (hasTransferEncoding) {
-                // Rare chunked plain-HTTP upload: stream bidirectionally on blocking channels without handing off to pump.
-                if (head.leftover.isNotEmpty()) remote.writeAll(head.leftover)
-                val upstreamSender = Thread({
-                    runCatching { client.copyTo(remote) }
-                    // It ends when the page's side is closed: nobody waits for the answer any more.
-                    runCatching { remote.close() }
-                }, "browser-relay-chunked-up").apply {
-                    isDaemon = true
-                    start()
-                }
-                val respHead = readAndRelayResponseHead(client, remote, way) ?: run {
-                    endChannel(remote)
-                    return false
-                }
-                if (respHead.leftover.isNotEmpty()) client.writeAll(respHead.leftover)
-                remote.copyTo(client)
-                runCatching { upstreamSender.join(1_000) }
-                endChannel(remote)
-                return false
+            // The body (if any) goes before the answer is waited for, so servers don't deadlock.
+            val remainingClient = if (hasTransferEncoding) {
+                client.passChunkedBody(head.leftover, to = remote)
+            } else {
+                client.passBody(head.leftover, contentLength, to = remote)
             }
-
-            // Send fixed-length body (if any) before waiting for upstream response so servers don't deadlock.
-            val remainingClient = client.passBody(head.leftover, contentLength, to = remote)
             // Until the server answers, however long that takes; not once the page is gone, or a server
             // that never does would keep this thread, and enough of them every page's.
             val early = ByteArrayOutputStream().apply { write(remainingClient) }
             remote.socket().soTimeout = CLIENT_CHECK_MS
-            val respHead = readAndRelayResponseHead(client, remote, way, whileWaiting = { client.takeWhatCame(early, HttpHeadReader.MAX_SIZE) }) ?: run {
+            val respHead = readAndRelayResponseHead(client, remote, whileWaiting = { client.takeWhatCame(early, HttpHeadReader.MAX_SIZE) }) ?: run {
                 endChannel(remote)
                 return false
             }
@@ -412,6 +397,9 @@ class BrowserRelay internal constructor(
                 remote = remote,
                 initialClientToRemote = early.toByteArray(),
                 initialRemoteToClient = respHead.leftover,
+                // Another request on this connection has the relay's own password in it, and goes nowhere: the
+                // page was told that the connection ends with this answer.
+                answerOnly = respHead.lines.first().split(' ').getOrNull(1) != "101",
             )
             return true
         } catch (e: IOException) {
@@ -423,10 +411,11 @@ class BrowserRelay internal constructor(
 
     /**
      * Reads upstream response headers (looping through non-101 1xx interim responses), turns any
-     * upstream 407 challenge into 502 Bad Gateway, writes the sanitized response head to [client],
-     * and returns the final [HttpHead] (carrying any leftover response body bytes).
+     * 407 challenge into 502 Bad Gateway (a site's too: to the WebView it would be the relay asking),
+     * writes the sanitized response head to [client], and returns the final [HttpHead] (carrying any
+     * leftover response body bytes).
      */
-    private fun readAndRelayResponseHead(client: SocketChannel, remote: SocketChannel, way: Upstream, whileWaiting: (() -> Unit)? = null): HttpHead? {
+    private fun readAndRelayResponseHead(client: SocketChannel, remote: SocketChannel, whileWaiting: () -> Unit): HttpHead? {
         var carry = ByteArray(0)
         while (true) {
             val response = remote.readHead(carry, whileWaiting) ?: run {
@@ -435,7 +424,7 @@ class BrowserRelay internal constructor(
             }
             val statusLine = response.lines.first()
             val code = statusLine.split(' ').getOrNull(1)
-            if (way.type == ProxyType.HTTP && code == "407") {
+            if (code == "407") {
                 reply(client, "502 Bad Gateway", close = true)
                 return null
             }
@@ -454,29 +443,48 @@ class BrowserRelay internal constructor(
         }
     }
 
-    private fun connectSocks(way: Upstream, host: String, port: Int): SocketChannel = Socks5Client.connect(
-        proxyHost = way.host,
-        proxyPort = way.port,
-        auth = way.auth,
-        username = way.username,
-        password = way.password,
-        targetHost = host,
-        targetPort = port,
-        connectTimeoutMs = CONNECT_MS,
-        handshakeTimeoutMs = handshakeMs,
-    )
+    /** The connections to the proxy are in [handshaking] before they are made: one that hangs ends with a change of the proxy too. */
+    private fun connectSocks(way: Upstream, host: String, port: Int): SocketChannel {
+        var opened: SocketChannel? = null
+        return try {
+            Socks5Client.connect(
+                proxyHost = way.host,
+                proxyPort = way.port,
+                auth = way.auth,
+                username = way.username,
+                password = way.password,
+                targetHost = host,
+                targetPort = port,
+                connectTimeoutMs = CONNECT_MS,
+                handshakeTimeoutMs = handshakeMs,
+                onOpen = {
+                    opened = it
+                    begin(it, way)
+                },
+            )
+        } catch (e: Socks5Exception) {
+            opened?.let(::endChannel)
+            throw e
+        }
+    }
 
     private fun connectHttpProxy(way: Upstream): SocketChannel? {
         val channel = SocketChannel.open()
         return try {
+            begin(channel, way)
             channel.socket().tcpNoDelay = true
             channel.socket().connect(InetSocketAddress(way.host, way.port), CONNECT_MS)
             if (upstream !== way) throw IOException("Proxy changed")
             channel
         } catch (_: IOException) {
-            runCatching { channel.close() }
+            endChannel(channel)
             null
         }
+    }
+
+    private fun begin(channel: SocketChannel, way: Upstream) {
+        handshaking.add(channel)
+        if (upstream !== way) throw IOException("Proxy changed")
     }
 
     /** Answers [client] with [status] and nothing more: false, for "not handed over". */
@@ -505,6 +513,9 @@ class BrowserRelay internal constructor(
         /** More than the WebView keeps open to a proxy (32), and well under [MAX_HANDSHAKES]. */
         const val MAX_NEWCOMERS = 40
         const val QUEUED_HANDSHAKES = 128
+
+        /** What is read of a request that hasn't signed in. */
+        const val MAX_UNSIGNED_BODY = 64 * 1024L
 
         /** How long a connection may sit before its request (the WebView opens some ahead of time). */
         const val IDLE_MS = 5 * 60 * 1_000

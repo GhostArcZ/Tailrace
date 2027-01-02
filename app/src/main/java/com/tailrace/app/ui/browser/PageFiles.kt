@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -34,6 +35,8 @@ class PageFile internal constructor(
     val mimeType: String?,
     /** Null when the page didn't say. */
     val sizeBytes: Long?,
+    /** The site that made it, when it was in a frame of the page; null for the page itself. */
+    val site: String? = null,
     /** Lets the page forget it: it was saved, or isn't wanted. Main thread. */
     internal val release: () -> Unit = {},
     /** Puts it in a file; throws [IOException] when the page can't give it (any more). */
@@ -53,7 +56,7 @@ class PageFile internal constructor(
  */
 class PageFiles {
     /** What a clicked link offers: [id] names it in its frame, which answers through [frame]. */
-    private class Offer(val frame: JavaScriptReplyProxy, val id: Int, val key: String, val name: String?, val type: String?, val size: Long?)
+    private class Offer(val frame: JavaScriptReplyProxy, val id: Int, val key: String, val name: String?, val type: String?, val size: Long?, val site: String?)
 
     private val offers = MutableStateFlow<List<Offer>>(emptyList())
 
@@ -70,15 +73,17 @@ class PageFiles {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         runCatching {
-            WebViewCompat.addWebMessageListener(view, CHANNEL, setOf("*")) { _, message, _, isMainFrame, frame ->
-                message.data?.let { heard(it, frame, isMainFrame) }
+            WebViewCompat.addWebMessageListener(view, CHANNEL, setOf("*")) { _, message, origin, isMainFrame, frame ->
+                message.data?.let { heard(it, frame, origin.toString(), isMainFrame) }
             }
             WebViewCompat.addDocumentStartJavaScript(view, SCRIPT, setOf("*"))
         }
     }
 
-    private fun heard(message: String, frame: JavaScriptReplyProxy, isMainFrame: Boolean) {
+    /** Any frame can send a message, an advert's too, and say what it likes in it: only [origin] and [isMainFrame] are the WebView's word. */
+    private fun heard(message: String, frame: JavaScriptReplyProxy, origin: String, isMainFrame: Boolean) {
         if (message.startsWith(PIECE)) {
+            if (message.length > MAX_PIECE_MESSAGE) return
             // "d:<token>:<base64>", or without the last part when it can't be read.
             val parts = message.split(':', limit = 3)
             val waiting = reading?.takeIf { it.token == parts.getOrNull(1) } ?: return
@@ -91,9 +96,10 @@ class PageFiles {
         when (text("k")) {
             "hello" -> if (isMainFrame) top = frame
             "offer" -> {
-                val key = text("u") ?: return
+                val key = text("u")?.takeIf { isOf(it, origin) } ?: return
                 val id = text("id")?.toIntOrNull() ?: return
-                val offer = Offer(frame, id, key, text("n")?.takeIf { it.isNotBlank() }, text("t")?.takeIf { it.isNotBlank() }, text("s")?.toDoubleOrNull()?.toLong())
+                val site = if (isMainFrame) null else origin.toHttpUrlOrNull()?.toString()
+                val offer = Offer(frame, id, key, text("n")?.takeIf { it.isNotBlank() }, text("t")?.takeIf { it.isNotBlank() }, text("s")?.toDoubleOrNull()?.toLong(), site)
                 offers.update { (it.filterNot { old -> old.key == key } + offer).takeLast(MAX_OFFERS) }
             }
         }
@@ -110,7 +116,7 @@ class PageFiles {
         }
         if (data) {
             val type = DataLink.typeOf(url) ?: mimeType
-            return PageFile(nameFor(offer?.name, type), type, null) { target ->
+            return PageFile(nameFor(offer?.name, type), type, null, offer?.site) { target ->
                 val bytes = withContext(Dispatchers.Default) { DataLink.decode(url) } ?: throw IOException("Not a readable data: link")
                 withContext(Dispatchers.IO) { target.writeBytes(bytes) }
             }
@@ -122,12 +128,15 @@ class PageFiles {
             nameFor(offer.name, type),
             type,
             offer.size,
+            offer.site,
             release = { offer.frame.postMessage(message("done", "id" to "${offer.id}")) },
         ) { target -> read(offer, target) }
     }
 
     private suspend fun read(offer: Offer, target: File) {
         val size = offer.size ?: throw IOException("The page didn't say how big the file is")
+        if (size !in 1..MAX_FILE_BYTES) throw IOException("The page's file has no size to save: $size")
+        if (withContext(Dispatchers.IO) { (target.parentFile ?: target).usableSpace } < size) throw IOException("No room for the page's file")
         // One at a time: a second file waits for the first.
         oneAtATime.withLock { readPieces(offer, size, target) }
     }
@@ -199,11 +208,21 @@ class PageFiles {
         /** How much of a link names it; a `data:` link can be megabytes long. */
         private const val KEY_LENGTH = 512
         private const val PIECE_BYTES = 768 * 1024
+
+        /** A piece as text (four letters for three bytes), and the token before it. */
+        private const val MAX_PIECE_MESSAGE = PIECE_BYTES / 3 * 4 + 64
+
+        /** More than any page can hold in memory. */
+        private const val MAX_FILE_BYTES = 8L * 1024 * 1024 * 1024
         private const val OFFER_WAIT_MS = 2_000L
         private const val DATA_WAIT_MS = 300L
         private const val PIECE_WAIT_MS = 30_000L
 
         fun isPageLink(url: String) = url.startsWith("blob:", ignoreCase = true) || url.startsWith("data:", ignoreCase = true)
+
+        /** Whether [key] can be a frame of [origin]'s to offer: a `blob:` link names the site it was made on. */
+        internal fun isOf(key: String, origin: String): Boolean =
+            !key.startsWith("blob:", ignoreCase = true) || key.substring("blob:".length).startsWith("$origin/", ignoreCase = true)
 
         /** As the script makes it: the start of the link and its length. */
         internal fun keyOf(url: String): String = if (url.length <= KEY_LENGTH) url else url.take(KEY_LENGTH) + "#" + url.length
@@ -217,15 +236,18 @@ class PageFiles {
 
         /**
          * The page side. Blobs are held for as long as the page itself holds their link; one whose
-         * link was clicked a few minutes longer, or until the user has answered (`hold`, `done`). `click()` and `dispatchEvent` on a link that isn't in the page
-         * reach no listener, so those two are wrapped for links alone.
+         * link was clicked a few minutes longer, or until the user has answered (`hold`, `done`). One that a
+         * worker of the page made is asked for by its link, at once, before the page takes that back.
+         * `click()` and `dispatchEvent` on a link that isn't in the page reach no listener, so those two are
+         * wrapped for links alone.
          */
         internal const val SCRIPT = """(function(){
 var port=window.tailraceFiles;if(!port||port.__dt)return;try{port.__dt=true;}catch(e){}
-var blobs=new Map(),wanted=new Map(),timers=new Map(),ids=0,KEEP=300000,B=window.Blob;
+var blobs=new Map(),wanted=new Map(),timers=new Map(),ids=0,KEEP=300000,B=window.Blob,get=window.fetch;
 function key(u){return u.length<=512?u:u.slice(0,512)+'#'+u.length;}
 function post(o){try{port.postMessage(JSON.stringify(o));}catch(e){}}
-function offer(u,name){var b=blobs.get(u)||null;if(!b&&!/^data:/i.test(u))return;var id=++ids;
+function offer(u,name,had){var b=had||blobs.get(u)||null;if(!b&&!/^data:/i.test(u)){
+if(get)get.call(window,u).then(function(r){return r.blob();}).then(function(b){offer(u,name,b);}).catch(function(){});return;}var id=++ids;
 if(b){wanted.set(id,b);timers.set(id,setTimeout(function(){wanted.delete(id);timers.delete(id);},KEEP));}
 post({k:'offer',id:id,u:key(u),n:String(name||'').slice(0,300),t:b?String(b.type).slice(0,200):'',s:b?b.size:null});}
 var U=window.URL,make=U&&U.createObjectURL,drop=U&&U.revokeObjectURL;if(!make||!B)return;
@@ -238,7 +260,7 @@ var A=HTMLAnchorElement.prototype,click=A.click,send=A.dispatchEvent;
 A.click=function(){if(!this.isConnected)clicked(this);return click.apply(this,arguments);};
 A.dispatchEvent=function(e){if(e&&e.type==='click'&&!this.isConnected)clicked(this);return send.apply(this,arguments);};
 port.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
-if(m.k==='find'){blobs.forEach(function(b,u){if(key(u)===m.u)offer(u,'');});return;}
+if(m.k==='find'){var known=false;blobs.forEach(function(b,u){if(key(u)===m.u){known=true;offer(u,'');}});if(!known&&/^blob:/i.test(m.u))offer(m.u,'');return;}
 if(m.k==='hold'||m.k==='done'){clearTimeout(timers.get(+m.id));timers.delete(+m.id);if(m.k==='done')wanted.delete(+m.id);return;}
 if(m.k!=='read')return;var head='d:'+m.t,b=wanted.get(+m.id);if(!b){port.postMessage(head);return;}
 var r=new FileReader();r.onload=function(){var s=String(r.result);port.postMessage(head+':'+s.slice(s.indexOf(',')+1));};

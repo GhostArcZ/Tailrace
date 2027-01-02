@@ -19,8 +19,9 @@ import com.tailrace.app.domain.model.DownloadKind
 import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.FileCategory
 import com.tailrace.app.domain.model.HashAlgorithm
+import com.tailrace.app.domain.model.MagnetLinks
 import com.tailrace.app.domain.model.Organize
-import com.tailrace.app.domain.model.SearchEngine
+import com.tailrace.app.domain.model.PAGE_MADE_LINK
 import com.tailrace.app.domain.model.SpeedFormat
 import com.tailrace.app.domain.model.SpeedUnit
 import com.tailrace.app.domain.model.TimeWindow
@@ -171,7 +172,8 @@ internal object BackupLocations {
         }
         val file = runCatching { File(location).canonicalFile }.getOrNull() ?: return false
         if (!File(location).isAbsolute) return false
-        if (finished != null && file.startsWith(finished) && file != finished) return true
+        val own = finished?.let { runCatching { it.canonicalFile }.getOrDefault(it) }
+        if (own != null && file.startsWith(own) && file != own) return true
         val shared = sharedStorage.any { file.startsWith(it) || file.startsWith(runCatching { it.canonicalFile }.getOrDefault(it)) }
         val parts = file.path.split('/').map { it.lowercase() }
         return shared && parts.zipWithNext().none { (dir, inside) -> dir == "android" && inside in appsOwn }
@@ -213,7 +215,7 @@ class BackupManager @Inject constructor(
                 s.startSharedLinks,
                 s.videoQuality.name,
             ),
-            downloads = store.observeAll().first().map { it.toBackup(seedsByDownload[it.id].orEmpty()) },
+            downloads = store.all().map { it.toBackup(seedsByDownload[it.id].orEmpty()) },
             bookmarks = db.bookmarkDao().observe().first().map { BackupBookmark(it.url, it.title, it.host, it.addedAt, it.folder) },
             siteSettings = db.bookmarkDao().observeSites().first().map { BackupSiteSettings(it.host, it.blockPopups, it.allowAds) },
         )
@@ -243,10 +245,10 @@ class BackupManager @Inject constructor(
         var addedMarks = 0
         db.withTransaction {
             // A torrent's name is stored as it calls itself, which may not be what a file may be called.
-            val seen = store.observeAll().first().mapTo(HashSet()) { it.url to safeName(it.fileName) }
+            val seen = store.all().mapTo(HashSet()) { it.url to safeName(it.fileName) }
             var order = store.nextQueueOrder()
             for (b in file.downloads) {
-                if (!b.fitsARow() || !seen.add(b.url to safeName(b.fileName))) {
+                if (!b.fitsARow() || !b.hasLink() || !seen.add(b.url to safeName(b.fileName))) {
                     skipped++
                     continue
                 }
@@ -270,8 +272,10 @@ class BackupManager @Inject constructor(
             }
             val existingSites = marks.observeSites().first().mapTo(HashSet()) { it.host }
             for (site in file.siteSettings) {
-                if (site.host.length in 1..MAX_HOST && site.host.isNotBlank() && existingSites.add(site.host)) {
-                    marks.upsertSite(SiteSettingsEntity(site.host, site.blockPopups, site.allowAds))
+                // As the Browser looks them up.
+                val host = site.host.trim().lowercase()
+                if (host.length in 1..MAX_HOST && existingSites.add(host)) {
+                    marks.upsertSite(SiteSettingsEntity(host, site.blockPopups, site.allowAds))
                 }
             }
         }
@@ -279,6 +283,10 @@ class BackupManager @Inject constructor(
         settings.restore(file.settings.toSettings(::usableFolder, settings.settings.first()))
         return ImportResult(added, skipped, addedMarks)
     }
+
+    /** What can be downloaded, a file a page made, or the record of something finished: never a link to a file on this phone to be read. */
+    private fun BackupDownload.hasLink(): Boolean =
+        url.toHttpUrlOrNull() != null || MagnetLinks.isMagnet(url) || url.startsWith(PAGE_MADE_LINK) || status == DownloadStatus.COMPLETED.name
 
     /** Android's database can't read back a row of more than 2 MB: one such would keep the whole list from ever loading. */
     private fun BackupDownload.fitsARow(): Boolean =

@@ -27,6 +27,9 @@ internal class PageFileSaver(
     private val onHandedOver: () -> Unit,
 ) {
     private val name = MutableStateFlow<String?>(null)
+
+    /** The names of those being saved; several pages can hand one over at once. Main thread. */
+    private val running = ArrayList<String>()
     private val results = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
 
     /** The name of the file being saved now, or null. */
@@ -35,14 +38,17 @@ internal class PageFileSaver(
     /** How a save ended: the file's name, and whether it was saved. Kept until somebody reads it. */
     val saved: Flow<Pair<String, Boolean>> = results.receiveAsFlow()
 
-    /** Saves [file] as [name]; [page]: the one that made it, null when the download isn't to tell. */
+    /** Saves [file] as [name]; [page]: the one that made it, null when the download isn't to tell. Main thread. */
     suspend fun save(file: PageFile, name: String, page: String?) {
+        running += name
         this.name.value = name
         val saved = try {
             copy(file, name, page)
         } finally {
-            this.name.compareAndSet(name, null)
-            onHandedOver()
+            running -= name
+            this.name.value = running.lastOrNull()
+            // Another one's page still has to run.
+            if (running.isEmpty()) onHandedOver()
             file.release()
         }
         results.send(name to saved)

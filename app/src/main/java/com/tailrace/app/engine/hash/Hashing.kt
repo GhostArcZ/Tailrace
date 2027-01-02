@@ -4,7 +4,6 @@ import com.tailrace.app.domain.model.HashAlgorithm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.bouncycastle.crypto.digests.Blake3Digest
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.zip.CRC32
@@ -44,9 +43,9 @@ private class Crc32Hasher : Hasher {
 }
 
 private class Blake3Hasher : Hasher {
-    private val digest = Blake3Digest()
+    private val digest = Blake3()
     override fun update(bytes: ByteArray, offset: Int, length: Int) = digest.update(bytes, offset, length)
-    override fun hex(): String = ByteArray(digest.digestSize).also { digest.doFinal(it, 0) }.toHex()
+    override fun hex(): String = digest.digest().toHex()
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }

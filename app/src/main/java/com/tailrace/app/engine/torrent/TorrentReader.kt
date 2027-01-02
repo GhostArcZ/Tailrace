@@ -60,6 +60,8 @@ object TorrentReader {
     /** The files and figures of [info], with [params] (holding it) as resume data to add it from. */
     fun metaOf(info: TorrentInfo, params: AddTorrentParams): TorrentMeta {
         val storage = info.files()
+        // Asked for a file it doesn't have, libtorrent stops the whole app.
+        if (storage.numFiles() <= 0) throw TransferException(DownloadError.TORRENT_INVALID, retryable = false, message = "A torrent without files")
         val name = info.name()
         // A torrent with a "files" list makes a folder (even for one file); a single-file one doesn't.
         val first = storage.filePath(0).replace('\\', '/')

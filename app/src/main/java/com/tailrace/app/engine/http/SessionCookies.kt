@@ -39,7 +39,9 @@ class SessionCookieInterceptor(private val cookies: SessionCookies) : Intercepto
         val headers = request.headers.newBuilder()
         if (header != null) headers.removeAll(COOKIE).addUnsafeNonAscii(COOKIE, header)
         val referer = request.header(REFERER)
-        if (referer != null && request.url.host != chain.call().request().url.host) {
+        // Led on to another server, or from an encrypted address to one that isn't: anyone on the way could read it there.
+        val asked = chain.call().request().url
+        if (referer != null && (request.url.host != asked.host || asked.isHttps && !request.url.isHttps)) {
             headers.removeAll(REFERER)
             refererElsewhere(referer, request.url)?.let { headers.add(REFERER, it) }
         }

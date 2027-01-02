@@ -11,23 +11,24 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -44,19 +45,17 @@ import com.tailrace.app.domain.model.SeedGoal
 import com.tailrace.app.domain.model.VpnState
 import com.tailrace.app.ui.components.AdaptiveSheet
 import com.tailrace.app.ui.components.AppLoadingIndicator
-import com.tailrace.app.ui.components.CheckSwitch
 import com.tailrace.app.ui.components.ConnectedChoiceGroup
 import com.tailrace.app.ui.components.TailraceFilterChip
 import com.tailrace.app.ui.components.GroupedColumn
 import com.tailrace.app.ui.components.GroupedItem
 import com.tailrace.app.ui.components.InfoBanner
 import com.tailrace.app.ui.components.LabeledField
-import com.tailrace.app.ui.components.SectionHeader
-import com.tailrace.app.ui.components.bytesText
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.GroupPosition
 import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.extendedColors
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -214,7 +213,11 @@ internal fun ProxyContent(
     val port = rememberTextFieldState(current.port.takeIf { it > 0 }?.toString().orEmpty())
     var auth by rememberSaveable { mutableStateOf(current.auth) }
     val user = rememberTextFieldState(current.username)
-    val password = rememberTextFieldState(current.password)
+    // Not saved with the screen, as the other fields are: that would hand the password to the system. One
+    // typed before the screen was made anew is asked for again, rather than the old one kept in its place.
+    var passwordTyped by rememberSaveable { mutableStateOf(false) }
+    val password = remember { TextFieldState(if (passwordTyped) "" else current.password) }
+    LaunchedEffect(password) { snapshotFlow { password.text.toString() }.first { it != current.password }.let { passwordTyped = true } }
     var forDownloads by rememberSaveable { mutableStateOf(current.forDownloads) }
     var forBrowser by rememberSaveable { mutableStateOf(current.forBrowser) }
     var forTorrents by rememberSaveable { mutableStateOf(current.forTorrents) }

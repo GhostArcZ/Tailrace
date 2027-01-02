@@ -106,7 +106,7 @@ internal fun rememberTorrentFileList(
     val folders = rememberSaveable(stateKey, saver = TorrentFolders.Saver) { TorrentFolders(setOf(ROOT_KEY), emptySet()) }
     val tree = remember(folders, files) { folders.treeOf(files) }
     val rows = remember(tree, rootFolder, folders.open, folders.showAll) { fileRows(tree.root, rootFolder, folders.open, folders.showAll) }
-    return remember(files, rows) { TorrentFileList(files, rows, tree, folders) }
+    return remember(files, rows, tree, folders) { TorrentFileList(files, rows, tree, folders) }
 }
 
 /** One row of the file list, [depth] folders in. */

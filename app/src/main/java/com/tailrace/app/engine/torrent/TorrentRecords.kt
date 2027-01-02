@@ -38,10 +38,19 @@ class TorrentRecords internal constructor(private val context: Context, private 
      * A stopped torrent's file list, from the small file written beside its resume data (no
      * native code on the way: the lists ask for it often); null while a magnet link's list isn't known.
      */
-    fun storedMeta(id: Long): TorrentMeta? = metaCache[id] ?: runCatching {
-        val file = filesFile(id).takeIf { it.isFile } ?: return metaFromResume(id)
-        Json.decodeFromString(StoredFiles.serializer(), file.readText()).toMeta()
-    }.getOrNull()?.also { metaCache[id] = it }
+    fun storedMeta(id: Long): TorrentMeta? {
+        metaCache[id]?.let { return it }
+        val stored = filesFile(id).takeIf { it.isFile }?.let { file ->
+            runCatching { json.decodeFromString(StoredFiles.serializer(), file.readText()).toMeta() }.getOrNull()
+        }
+        // None, or a damaged one: the resume data has the list too.
+        if (stored == null) return metaFromResume(id)
+        metaCache[id] = stored
+        return stored
+    }
+
+    /** A newer version of the app may have written more than this one knows of. */
+    private val json = Json { ignoreUnknownKeys = true }
 
     /** Ids whose resume data was looked at for a file list and had none: not read again. */
     private val noMeta = ConcurrentHashMap.newKeySet<Long>()
@@ -52,8 +61,10 @@ class TorrentRecords internal constructor(private val context: Context, private 
      */
     private fun metaFromResume(id: Long): TorrentMeta? {
         if (id in noMeta) return null
-        val bytes = resumeFile(id).takeIf { it.isFile }?.readBytes()
-        val meta = bytes?.let(TorrentReader::readResume)?.let { params -> params.torrentInfo?.let { TorrentReader.metaOf(it, params) } }
+        val meta = runCatching {
+            val bytes = resumeFile(id).takeIf { it.isFile }?.readBytes()
+            bytes?.let(TorrentReader::readResume)?.let { params -> params.torrentInfo?.let { TorrentReader.metaOf(it, params) } }
+        }.getOrNull()
         if (meta == null) {
             noMeta += id
             return null

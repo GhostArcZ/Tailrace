@@ -5,7 +5,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
@@ -310,7 +309,7 @@ class BrowserScreenTest {
             BrowserActions(onVideoButton = { pressed++ }),
         )
         assertEquals("Download video", navFab.action?.label)
-        compose.runOnUiThread { navFab.action!!.onClick() }
+        compose.runOnUiThread { navFab.action!!.onClick!!() }
         compose.waitForIdle()
         assertEquals(1, pressed)
         // No list by itself: whether one is needed is decided once the page has been asked.
@@ -483,7 +482,7 @@ class BrowserScreenTest {
             PreviewTheme {
                 BrowserScreen(
                     state,
-                    BrowserActions(onShowVideos = { state = state.copy(videosShown = it) }, onSelectVideos = { state = state.copy(selection = it) }, onStartVideos = { started = state.selection!!.ids.size }),
+                    BrowserActions(onShowVideos = { state = state.copy(videosShown = it) }, onSelectVideos = { state = state.copy(selection = it) }, onStartVideos = { _, _ -> started = state.selection!!.ids.size }),
                 ) { Box(it) }
             }
         }
@@ -510,7 +509,7 @@ class BrowserScreenTest {
         }
         compose.waitForIdle()
         assertEquals(true, fab.action?.alert)
-        compose.runOnUiThread { fab.action!!.onClick() }
+        compose.runOnUiThread { fab.action!!.onClick!!() }
         compose.onNodeWithText("Look again").assertExists()
         compose.onNodeWithText("Paste a link").performClick()
         assertEquals(1, pasted)

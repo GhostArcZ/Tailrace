@@ -85,11 +85,12 @@ internal fun VideoSheet(
     selection: VideoSelection? = null,
     have: Set<String> = emptySet(),
     onSelect: (VideoSelection?) -> Unit = {},
-    onStart: (Instant?) -> Unit = {},
+    /** Starts the ticked ones, now or at a time; then runs what it is given. */
+    onStart: (Instant?, then: () -> Unit) -> Unit = { _, _ -> },
 ) {
     var later by rememberSaveable { mutableStateOf(false) }
     AdaptiveSheet(onDismissRequest = onDismiss) {
-        VideoSheetContent(videos, title, details, playback, refreshing, loadPicture, onChoose, onRefresh, selection, have, onSelect, onDownload = { onStart(null) }, onLater = { later = true })
+        VideoSheetContent(videos, title, details, playback, refreshing, loadPicture, onChoose, onRefresh, selection, have, onSelect, onDownload = { onStart(null) {} }, onLater = { later = true })
     }
     StartLaterDialogs(open = later, onDismiss = { later = false }, onConfirm = onStart)
 }

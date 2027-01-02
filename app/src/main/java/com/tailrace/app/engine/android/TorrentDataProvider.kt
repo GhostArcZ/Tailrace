@@ -25,6 +25,9 @@ class TorrentDataProvider : ContentProvider() {
     private fun fileOf(uri: Uri): File? {
         val context = context ?: return null
         val segments = uri.pathSegments.takeIf { it.isNotEmpty() } ?: return null
+        // A decoded piece can hold a slash of its own. libtorrent keeps pieces of skipped files in ".<hash>.parts".
+        if (segments.any { it.isEmpty() || it == "." || it == ".." || it.any { c -> c == '/' || c == '\\' || c == '\u0000' } }) return null
+        if (segments.last().let { it.startsWith(".") && it.endsWith(".parts") }) return null
         val root = root(context)
         val file = runCatching { File(root, segments.joinToString("/")).canonicalFile }.getOrNull() ?: return null
         return file.takeIf { it != root && it.startsWith(root) && it.isFile }
@@ -40,11 +43,18 @@ class TorrentDataProvider : ContentProvider() {
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
         val file = fileOf(uri) ?: return null
-        val columns = (projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
-            .filter { it == OpenableColumns.DISPLAY_NAME || it == OpenableColumns.SIZE }
-            .toTypedArray()
+        // Every column asked for, in its place: one that isn't known has nothing in it.
+        val columns = projection?.map { it }?.toTypedArray() ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         return MatrixCursor(columns, 1).apply {
-            addRow(columns.map { if (it == OpenableColumns.DISPLAY_NAME) file.name else file.length() })
+            addRow(
+                columns.map {
+                    when (it) {
+                        OpenableColumns.DISPLAY_NAME -> file.name
+                        OpenableColumns.SIZE -> file.length()
+                        else -> null
+                    }
+                },
+            )
         }
     }
 

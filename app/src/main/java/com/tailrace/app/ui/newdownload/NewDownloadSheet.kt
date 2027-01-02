@@ -25,9 +25,11 @@ import com.tailrace.app.domain.model.DownloadStatus
 import com.tailrace.app.domain.model.DuplicateKind
 import com.tailrace.app.domain.model.Links
 import com.tailrace.app.ui.components.AdaptiveSheet
+import com.tailrace.app.ui.components.CollectEffects
 import com.tailrace.app.ui.components.copyText
 import com.tailrace.app.ui.components.rememberFolderPicker
 import com.tailrace.app.ui.components.rememberHaptics
+import com.tailrace.app.ui.components.rememberPaste
 import com.tailrace.app.util.ClipboardLinks
 import com.tailrace.app.util.FileActions
 import java.util.UUID
@@ -89,23 +91,21 @@ fun NewDownloadSheet(
     }
     val haptics = rememberHaptics()
     val currentSubmit by androidx.compose.runtime.rememberUpdatedState(submit)
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is NewDownloadEffect.Started -> {
-                    haptics.started()
-                    onStarted(effect.id)
-                }
-                NewDownloadEffect.StartNow -> currentSubmit(NewDownloadEvent.DownloadNow)
-                is NewDownloadEffect.ShowExisting -> onShowExisting(effect.id)
-                is NewDownloadEffect.OpenFile -> {
-                    val file = effect.download
-                    // Moved or deleted since, no app for it, or an app itself (see FileActionsUi): its details say more.
-                    if (FileActions.isApk(file.fileName, file.mimeType) || FileActions.open(context, file.fileLocation, file.fileName, file.mimeType) != FileActions.Result.DONE) onShowExisting(file.id)
-                }
-                is NewDownloadEffect.SeveralLinks -> onSeveralLinks(effect.links, effect.session)
-                is NewDownloadEffect.Torrent -> onTorrent(effect.link)
+    CollectEffects(viewModel.effects) { effect ->
+        when (effect) {
+            is NewDownloadEffect.Started -> {
+                haptics.started()
+                onStarted(effect.id)
             }
+            NewDownloadEffect.StartNow -> currentSubmit(NewDownloadEvent.DownloadNow)
+            is NewDownloadEffect.ShowExisting -> onShowExisting(effect.id)
+            is NewDownloadEffect.OpenFile -> {
+                val file = effect.download
+                // Moved or deleted since, no app for it, or an app itself (see FileActionsUi): its details say more.
+                if (FileActions.isApk(file.fileName, file.mimeType) || FileActions.open(context, file.fileLocation, file.fileName, file.mimeType) != FileActions.Result.DONE) onShowExisting(file.id)
+            }
+            is NewDownloadEffect.SeveralLinks -> onSeveralLinks(effect.links, effect.session)
+            is NewDownloadEffect.Torrent -> onTorrent(effect.link)
         }
     }
     val clipScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -117,16 +117,16 @@ fun NewDownloadSheet(
         value = if (state.folder.startsWith("content://")) null else withContext(Dispatchers.IO) { runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull() }
     }
 
+    val pasteLink = rememberPaste(viewModel::paste)
+    val pasteHash = rememberPaste { viewModel.onEvent(NewDownloadEvent.HashChanged(it, pasted = true)) }
     if (formReady) AdaptiveSheet(onDismissRequest = onDismiss) {
         NewDownloadContent(
             state = state,
             onEvent = viewModel::onEvent,
             showPasteChip = clipboard != ClipboardLinks.Holds.NOTHING && state.link.isEmpty(),
             pasteChipLabel = if (clipboard == ClipboardLinks.Holds.TEXT) R.string.paste_copied_text else R.string.paste_link,
-            onPasteLink = { ClipboardLinks.readText(context)?.let(viewModel::paste) },
-            onPasteHash = {
-                ClipboardLinks.readText(context)?.let { viewModel.onEvent(NewDownloadEvent.HashChanged(it, pasted = true)) }
-            },
+            onPasteLink = pasteLink,
+            onPasteHash = pasteHash,
             onPickFolder = pickFolder,
             onLater = { showTimePicker = true },
             onDownloadNow = { submit(NewDownloadEvent.DownloadNow) },
@@ -140,7 +140,12 @@ fun NewDownloadSheet(
 
     state.duplicate?.let { prompt -> DuplicateDialog(prompt, viewModel::onEvent) }
 
-    StartLaterDialogs(open = showTimePicker, onDismiss = { showTimePicker = false }, onConfirm = { submit(NewDownloadEvent.Schedule(it)) })
+    StartLaterDialogs(open = showTimePicker, onDismiss = { showTimePicker = false }, onConfirm = { startAt, then ->
+        withPermissions {
+            viewModel.onEvent(NewDownloadEvent.Schedule(startAt))
+            then()
+        }
+    })
 }
 
 /** Asks what to do when the link, or the file name, is already one of the downloads. */

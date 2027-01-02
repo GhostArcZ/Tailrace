@@ -241,7 +241,7 @@ class AndroidPartFiles @Inject constructor(
             if (download.finalPath != null && unfinishedCopies.getString(id.toString(), null) == download.finalPath) torrentCopyStored(id)
             dropUnfinishedCopy(id)
         }
-        synchronized(renameLock) { plannedNames.values.remove(id) }
+        releaseName(id)
         download.partLocation?.let(::deletePart)
         legacyPrivatePart(id).delete()
         legacyVisiblePart(id)?.delete()
@@ -512,6 +512,8 @@ class AndroidPartFiles @Inject constructor(
         } catch (e: FileNotFoundException) {
             // The copy is gone (deleted in the picked folder): nothing to bring back, it is all fetched again.
             true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: TransferException) {
             throw e
         } catch (e: Exception) {
@@ -573,7 +575,8 @@ class AndroidPartFiles @Inject constructor(
                     part.channel.force(false)
                 }
             }
-        } catch (e: IOException) {
+        } catch (e: Throwable) {
+            // Also when it is cancelled: half a copy is of no use, and nothing else knows of it.
             deletePart(location)
             throw e
         }
@@ -600,6 +603,10 @@ class AndroidPartFiles @Inject constructor(
             }
             name.absolutePath.also { plannedNames[it] = download.id }
         }
+    }
+
+    override fun releaseName(id: Long) {
+        synchronized(renameLock) { plannedNames.values.remove(id) }
     }
 
     /** Finished names given out by [finalLocation] and not taken yet, by path: whose each is. */
@@ -641,8 +648,9 @@ class AndroidPartFiles @Inject constructor(
             renamedBefore(part, download)?.let { return Published(it.toString(), displayName(it) ?: download.fileName) }
             throw FileNotFoundException("missing ${download.fileName}.$PART_EXT")
         }
+        // Null: the provider failed at it (one whose document keeps its address gives that address).
         val renamed = try {
-            DocumentsContract.renameDocument(resolver, part, fitName(download.fileName)) ?: part
+            DocumentsContract.renameDocument(resolver, part, fitName(download.fileName))
         } catch (e: UnsupportedOperationException) {
             null
         }
@@ -653,8 +661,19 @@ class AndroidPartFiles @Inject constructor(
             ?: throw IOException("Couldn't create ${download.fileName} in the chosen folder")
         try {
             val out = resolver.openOutputStream(document, "w") ?: throw IOException("can't write $document")
-            out.use { output -> open(part.toString()).use { it.copyTo(output, COPY_BUFFER) } }
-        } catch (e: IOException) {
+            out.use { output ->
+                open(part.toString()).use { input ->
+                    val buffer = ByteArray(COPY_BUFFER)
+                    while (true) {
+                        // Deleted or started over meanwhile (see [Finisher.publish]).
+                        if (Thread.interrupted()) throw InterruptedException()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+        } catch (e: Throwable) {
             runCatching { DocumentsContract.deleteDocument(resolver, document) }
             throw e
         }

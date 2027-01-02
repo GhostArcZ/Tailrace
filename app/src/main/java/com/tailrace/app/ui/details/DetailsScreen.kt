@@ -59,6 +59,7 @@ import com.tailrace.app.ui.changelink.ChangeLinkSheet
 import com.tailrace.app.ui.components.AppLoadingIndicator
 import com.tailrace.app.ui.components.AppSnackbar
 import com.tailrace.app.ui.components.CancelDownloadDialog
+import com.tailrace.app.ui.components.CollectEffects
 import com.tailrace.app.ui.components.DeleteDownloadDialog
 import com.tailrace.app.ui.components.EmptyState
 import com.tailrace.app.ui.components.PreviewTheme
@@ -66,9 +67,9 @@ import com.tailrace.app.ui.components.ScreenPreviews
 import com.tailrace.app.ui.components.copyText
 import com.tailrace.app.ui.components.rememberConsentLauncher
 import com.tailrace.app.ui.components.rememberFileActions
+import com.tailrace.app.ui.components.rememberPaste
 import com.tailrace.app.ui.theme.Dimens
 import com.tailrace.app.ui.theme.Spacing
-import com.tailrace.app.util.ClipboardLinks
 import kotlinx.coroutines.launch
 
 @Composable
@@ -95,18 +96,16 @@ fun DetailsRoute(
     val askConsent = rememberConsentLauncher { viewModel.onEvent(DetailsEvent.DeleteAfterConsent) }
     var message by remember { mutableStateOf<DetailsMessage?>(null) }
     var fileToOpen by remember { mutableStateOf<DetailsEffect.OpenFile?>(null) }
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                DetailsEffect.Closed -> onBack()
-                is DetailsEffect.ClosedFileLeft -> {
-                    onFileLeftOnDevice(effect.fileName)
-                    onBack()
-                }
-                is DetailsEffect.RequestConsent -> askConsent(effect.request)
-                is DetailsEffect.Message -> message = DetailsMessage(effect.text)
-                is DetailsEffect.OpenFile -> fileToOpen = effect
+    CollectEffects(viewModel.effects) { effect ->
+        when (effect) {
+            DetailsEffect.Closed -> onBack()
+            is DetailsEffect.ClosedFileLeft -> {
+                onFileLeftOnDevice(effect.fileName)
+                onBack()
             }
+            is DetailsEffect.RequestConsent -> askConsent(effect.request)
+            is DetailsEffect.Message -> message = DetailsMessage(effect.text)
+            is DetailsEffect.OpenFile -> fileToOpen = effect
         }
     }
     DetailsScreen(
@@ -122,13 +121,13 @@ fun DetailsRoute(
     val ready = state as? DetailsUiState.Ready
     val webLink = ready?.webLink
     if (ready != null && webLink != null) {
-        val context = androidx.compose.ui.platform.LocalContext.current
+        val paste = rememberPaste { viewModel.onEvent(DetailsEvent.WebLinkChanged(it)) }
         AddWebLinkSheet(
             state = webLink,
             files = ready.download.torrent?.files.orEmpty(),
             onLinkChange = { viewModel.onEvent(DetailsEvent.WebLinkChanged(it)) },
             onFile = { viewModel.onEvent(DetailsEvent.WebLinkFile(it)) },
-            onPaste = { com.tailrace.app.util.ClipboardLinks.readText(context)?.let { viewModel.onEvent(DetailsEvent.WebLinkChanged(it.trim())) } },
+            onPaste = paste,
             onAdd = { viewModel.onEvent(DetailsEvent.AddWebLink) },
             onDismiss = { viewModel.onEvent(DetailsEvent.DismissWebLink) },
         )
@@ -173,6 +172,7 @@ fun DetailsScreen(
     var editingLimit by rememberSaveable { mutableStateOf(false) }
     var confirmCancel by rememberSaveable { mutableStateOf(false) }
     val files = rememberFileActions(snackbarHostState)
+    val pasteHash = rememberPaste { onEvent(DetailsEvent.HashChanged(it, pasted = true)) }
     LaunchedEffect(message) {
         val shown = message ?: return@LaunchedEffect
         // Cleared once shown: clearing it first would end this effect, and the snackbar with it.
@@ -300,9 +300,7 @@ fun DetailsScreen(
                     onShareFile = { files.share(state.download.fileLocation, state.download.fileName, state.download.mimeType) },
                     onOpenFolder = { files.openFolder(state.download.folder) },
                     onCopyHash = { copy(it, R.string.hash_copied) },
-                    onPasteHash = {
-                        ClipboardLinks.readText(context)?.let { onEvent(DetailsEvent.HashChanged(it, pasted = true)) }
-                    },
+                    onPasteHash = pasteHash,
                 )
             }
         }

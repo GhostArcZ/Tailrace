@@ -40,6 +40,9 @@ class ProxySync @Inject constructor(
     /** Whether the WebView is under an override now, so turning the proxy off clears it once. */
     private var browserOverridden = false
 
+    /** Counts the changes given to the WebView: what it says of one that another has followed doesn't count. Main thread. */
+    private var change = 0
+
     /** After [ProxyRouting.expectSettings]: until the setting is read here, what wants to connect waits. */
     fun start() {
         routing.install()
@@ -94,17 +97,18 @@ class ProxySync @Inject constructor(
             return
         }
         val rule = browserRule(proxy, relayAt)
+        val mine = ++change
+        fun applied(proxied: Boolean) {
+            if (mine == change) routing.markBrowserProxyApplied(proxied)
+        }
+        routing.browserProxyChanging()
         try {
             if (rule != null) {
                 val config = ProxyConfig.Builder().addProxyRule(rule).removeImplicitRules().build()
-                controller.setProxyOverride(config, Direct) {
-                    routing.markBrowserProxyApplied(proxied = true)
-                }
+                controller.setProxyOverride(config, Direct) { applied(proxied = true) }
                 browserOverridden = true
             } else if (browserOverridden) {
-                controller.clearProxyOverride(Direct) {
-                    routing.markBrowserProxyApplied(proxied = false)
-                }
+                controller.clearProxyOverride(Direct) { applied(proxied = false) }
                 browserOverridden = false
             }
         } catch (e: Exception) {
@@ -113,9 +117,7 @@ class ProxySync @Inject constructor(
             if (rule != null) {
                 val blocked = runCatching {
                     val dead = ProxyConfig.Builder().addProxyRule("http://$NOWHERE").removeImplicitRules().build()
-                    controller.setProxyOverride(dead, Direct) {
-                        routing.markBrowserProxyApplied(proxied = true)
-                    }
+                    controller.setProxyOverride(dead, Direct) { applied(proxied = true) }
                 }.isSuccess
                 if (blocked) browserOverridden = true
                 if (!blocked) routing.markBrowserProxyApplied(proxied = true, unsupported = true)

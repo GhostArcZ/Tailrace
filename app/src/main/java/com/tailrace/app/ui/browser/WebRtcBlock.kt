@@ -10,8 +10,9 @@ package com.tailrace.app.ui.browser
  * The WebView runs the script in the frames it loads, not in an empty one that a page has just made
  * and can use at once, with constructors of its own. So whatever gives a page such a frame (adding
  * it, asking for its window, a new window) cleans it first; the observer sees the ones in the page's
- * own HTML, before the script after them runs. A page can still put its own function in place of
- * these, as many do (`window.open`): the browser's own is never within its reach.
+ * own HTML, before the script after them runs. An empty frame has loaded while it is still being added,
+ * and the page can be told then: the script hears of every load first. A page can still put its own
+ * function in place of these, as many do (`window.open`): the browser's own is never within its reach.
  *
  * A page can change what the language itself gives (`Array.prototype.forEach`, what every object
  * inherits, `window.length`), so the script uses nothing of it but what it took before the page ran.
@@ -76,12 +77,19 @@ internal object WebRtcBlock {
       enumerable: d.enumerable, configurable: d.configurable
     });
   }
-  function method(w, type, name) {
+  // [then] gets what it was used on, and its result; [before] what it is used on, and the browser's own.
+  function method(w, type, name, then, before) {
     var proto = w[type] && w[type].prototype, d = proto && describe(proto, name);
     if (!d || typeof d.value !== 'function') return;
     define(proto, name, {
       __proto__: null,
-      value: function () { var result = apply(d.value, this, arguments); everywhere(w); return result; },
+      value: function () {
+        if (before) try { before(this, d.value); } catch (e) {}
+        var result = apply(d.value, this, arguments);
+        if (then) try { then(this, result); } catch (e) {}
+        everywhere(w);
+        return result;
+      },
       enumerable: d.enumerable, configurable: d.configurable, writable: d.writable
     });
   }
@@ -89,6 +97,10 @@ internal object WebRtcBlock {
     for (var i = 0; i < list.length; i++) method(w, type, list[i]);
   }
   function hook(w) {
+    // Before any listener of the page's: this one is the document's first, and hears of a load on its way down.
+    var listen = w.EventTarget.prototype.addEventListener, loaded = function () { everywhere(w); };
+    function hear(doc) { apply(listen, doc, ['load', loaded, true]); }
+    hear(w.document);
     var i, types = ['HTMLIFrameElement', 'HTMLFrameElement', 'HTMLObjectElement'];
     for (i = 0; i < types.length; i++) {
       var proto = w[types[i]] && w[types[i]].prototype, found = proto && describe(proto, 'contentWindow');
@@ -96,13 +108,23 @@ internal object WebRtcBlock {
       getter(w, types[i], 'contentWindow', found.get);
       getter(w, types[i], 'contentDocument', found.get);
     }
+    var view = describe(w.Document.prototype, 'defaultView').get;
+    types = ['HTMLIFrameElement', 'HTMLObjectElement', 'HTMLEmbedElement'];
+    for (i = 0; i < types.length; i++) {
+      method(w, types[i], 'getSVGDocument', function (frame, doc) { if (doc) protect(apply(view, doc, [])); });
+    }
     methods(w, 'Node', ['appendChild', 'insertBefore', 'replaceChild']);
     types = ['Element', 'Document', 'DocumentFragment', 'CharacterData'];
     for (i = 0; i < types.length; i++) {
       methods(w, types[i], ['append', 'prepend', 'replaceChildren', 'before', 'after', 'replaceWith', 'moveBefore']);
     }
     methods(w, 'Element', ['insertAdjacentElement', 'insertAdjacentHTML', 'setHTMLUnsafe', 'setHTML']);
-    methods(w, 'Document', ['write', 'writeln', 'open', 'execCommand']);
+    methods(w, 'Document', ['execCommand']);
+    // These can start the document anew, without its listeners: written to first with nothing, so that it
+    // has them before what is written loads.
+    method(w, 'Document', 'open', hear);
+    types = ['write', 'writeln'];
+    for (i = 0; i < types.length; i++) method(w, 'Document', types[i], null, function (doc, write) { apply(write, doc, ['']); hear(doc); });
     methods(w, 'Range', ['insertNode', 'surroundContents']);
     methods(w, 'ShadowRoot', ['setHTMLUnsafe', 'setHTML']);
     setter(w, 'Element', 'innerHTML');

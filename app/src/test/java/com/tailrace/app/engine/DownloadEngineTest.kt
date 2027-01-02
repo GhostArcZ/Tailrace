@@ -36,7 +36,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
@@ -126,7 +125,7 @@ class DownloadEngineTest {
                 }
             },
             scheduler = object : StartScheduler {
-                override fun schedule(id: Long, atMs: Long, kind: NetworkKind) {
+                override fun schedule(id: Long, atMs: Long) {
                     scheduledStarts += id to atMs
                 }
 

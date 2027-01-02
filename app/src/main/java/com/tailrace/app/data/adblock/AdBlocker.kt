@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -37,6 +38,9 @@ class OkHttpDohLookup(private val client: OkHttpClient) : DohLookup {
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            // A network's sign-in page can come in place of the server.
+            val type = response.body.contentType()
+            if (type?.type != "application" || type.subtype != "dns-message") throw IOException("Not a DNS answer: $type")
             // A DNS message is no longer than this, whatever is sent in its place.
             val source = response.body.source()
             if (source.request(MAX_MESSAGE_BYTES + 1)) throw IOException("Too long for a DNS answer")
@@ -150,35 +154,42 @@ class AdBlocker internal constructor(
 
     /** Turns it on or off, or moves it to another server (what one server said says nothing of another). */
     fun configure(on: Boolean, server: String) {
-        if (server != this.server) synchronized(cache) { cache.clear() }
         if (server != this.server || on != enabled) serverAnswers()
-        this.server = server
+        // Together: what the last server still answers is kept as its own only while it is the one (see [remember]).
+        synchronized(cache) {
+            if (server != this.server) cache.clear()
+            this.server = server
+        }
         enabled = on
     }
 
     /** Whether a request to [url] is to be answered with nothing. Blocking: see the class comment. */
-    fun blocks(url: String): Boolean {
+    fun blocks(url: String): Boolean = url.toHttpUrlOrNull()?.let(::blocks) == true
+
+    fun blocks(url: HttpUrl): Boolean {
         // A page opened as the app starts: its first requests wait for the saved setting (a moment, once).
         settingsLoaded?.takeIf { it.count > 0 }?.await(SETTINGS_WAIT_MS, TimeUnit.MILLISECONDS)
-        if (!enabled) return false
-        val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return false
-        return blocksHost(host)
+        return enabled && blocksHost(url.host)
     }
 
     /** What is already known of [url]'s host (never asks): for the main thread, after a page's own check. */
     fun knownBlocked(url: String): Boolean {
         if (!enabled) return false
-        val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return false
+        val host = url.toHttpUrlOrNull()?.host?.trimEnd('.') ?: return false
         val now = time.nowMs()
         return synchronized(cache) { cache[host]?.takeIf { it.untilMs > now }?.blocked == true }
     }
 
-    fun blocksHost(host: String): Boolean {
+    fun blocksHost(name: String): Boolean {
+        // "ads.example." is the same host.
+        val host = name.trimEnd('.')
         if (!enabled || !isPublic(host)) return false
         val now = time.nowMs()
         synchronized(cache) { cache[host]?.takeIf { it.untilMs > now }?.let { return it.blocked } }
+        val usedServer = server
+        val asked = "$usedServer $host"
         val mine = CompletableFuture<Boolean>()
-        val running = inFlight[host] ?: if (!mayAsk(now)) return false else inFlight.putIfAbsent(host, mine)
+        val running = inFlight[asked] ?: if (!mayAsk(now)) return false else inFlight.putIfAbsent(asked, mine)
         if (running != null) {
             return try {
                 running.get(LOOKUP_TIMEOUT_MS + WAIT_MARGIN_MS, TimeUnit.MILLISECONDS)
@@ -186,7 +197,6 @@ class AdBlocker internal constructor(
                 false
             }
         }
-        val usedServer = server
         var blocked = false
         try {
             blocked = try {
@@ -207,7 +217,7 @@ class AdBlocker internal constructor(
                 false
             }
         } finally {
-            inFlight.remove(host, mine)
+            inFlight.remove(asked, mine)
             mine.complete(blocked)
         }
         return blocked
@@ -256,7 +266,8 @@ class AdBlocker internal constructor(
          * A host on the internet, worth asking about: not an address (`192.168.1.1`, `[::1]`), not
          * `localhost` or a one-word name, not a local network's name.
          */
-        fun isPublic(host: String): Boolean {
+        fun isPublic(name: String): Boolean {
+            val host = name.trimEnd('.')
             if (host.isEmpty() || '.' !in host || host.startsWith("[") || ':' in host) return false
             if (host.all { it.isDigit() || it == '.' }) return false
             if (host == "localhost" || localSuffixes.any { host.endsWith(it) }) return false

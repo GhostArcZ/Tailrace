@@ -12,7 +12,10 @@ import java.net.Socket
 import java.net.SocketException
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -40,7 +43,8 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
     }
 
     private val routes = ConcurrentHashMap<String, Route>()
-    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "local-web").apply { isDaemon = true } }
+    /** One thread for each connection. Those of libtorrent are few, and strangers are counted: the limit is for what nobody thought of. */
+    private val pool = ThreadPoolExecutor(0, MAX_THREADS, 60, TimeUnit.SECONDS, SynchronousQueue()) { r -> Thread(r, "local-web").apply { isDaemon = true } }
     private var socket: ServerSocket? = null
 
     /** Connections that haven't asked for a route yet. */
@@ -65,7 +69,12 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
                     break
                 }
                 strangers.add(client)
-                pool.execute { serve(client) }
+                try {
+                    pool.execute { serve(client) }
+                } catch (e: RejectedExecutionException) {
+                    strangers.remove(client)
+                    runCatching { client.close() }
+                }
             }
         }
         return port
@@ -112,6 +121,8 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             }
         } catch (e: IOException) {
             // The client went (or was idle too long): nothing to answer.
+        } catch (e: InterruptedException) {
+            // The server is closed while a request waited for its link.
         } catch (e: RuntimeException) {
             // This request's own trouble, never the app's: libtorrent sees it closed and asks again.
             android.util.Log.w("LocalWebServer", "request failed", e)
@@ -131,13 +142,19 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             val at = lines[i].indexOf(':')
             if (at > 0) headers[lines[i].substring(0, at).trim().lowercase()] = lines[i].substring(at + 1).trim()
         }
-        val close = headers["connection"].equals("close", ignoreCase = true)
+        val connection = headers["connection"].orEmpty()
+        // HTTP/1.0 closes unless asked not to.
+        val close = connection.equals("close", ignoreCase = true) ||
+            first.getOrNull(2) != "HTTP/1.1" && !connection.equals("keep-alive", ignoreCase = true)
         if (first[0] != "GET") return respond(out, 405, close = true)
-        if (!allowed()) return respond(out, 503, retryAfter = 30, close = close)
+        // A body would be read as the next request.
+        if (headers["transfer-encoding"] != null || (headers["content-length"] ?: "0") != "0") return respond(out, 400, close = true)
         val segments = first[1].substringBefore('?').removePrefix("/").split('/', limit = 4)
-        if (segments.size < 4 || segments[0] != PATH) return respond(out, 404, close = close)
-        val route = routes[segments[1]] ?: return respond(out, 404, close = close)
+        // Whoever doesn't know the token gets one try on each connection.
+        if (segments.size < 4 || segments[0] != PATH) return respond(out, 404, close = true)
+        val route = routes[segments[1]] ?: return respond(out, 404, close = true)
         onRoute(route)
+        if (!allowed()) return respond(out, 503, retryAfter = 30, close = close)
         val candidates = route.files[percentDecode(segments[3])]?.takeIf { it.isNotEmpty() } ?: return respond(out, 404, close = close)
         val size = candidates.first().fileSize
         val range = parseRange(headers["range"], size)
@@ -170,7 +187,12 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             return if (busy != null) respond(out, 503, retryAfter = busy.retryAfterSeconds, close = close) else respond(out, 404, close = close)
         }
         body.use {
-            writeHead(out, 206, "Content-Length" to (to - from + 1).toString(), "Content-Range" to "bytes $from-$to/$size", close = close)
+            val length = "Content-Length" to (to - from + 1).toString()
+            if (headers["range"] == null) {
+                writeHead(out, 200, length, close = close)
+            } else {
+                writeHead(out, 206, length, "Content-Range" to "bytes $from-$to/$size", close = close)
+            }
             val buffer = ByteArray(CHUNK)
             var left = to - from + 1
             while (left > 0) {
@@ -206,6 +228,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
     }
 
     private fun reason(code: Int) = when (code) {
+        200 -> "OK"
         206 -> "Partial Content"
         400 -> "Bad Request"
         404 -> "Not Found"
@@ -235,7 +258,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
             if (bytes.size() > MAX_HEAD || System.nanoTime() - started > HEAD_MS * 1_000_000L) return null
             // "\r\n\r\n" ends it.
             state = when {
-                b == '\r'.code && (state == 0 || state == 2) -> state + 1
+                b == '\r'.code -> if (state == 2) 3 else 1
                 b == '\n'.code && (state == 1 || state == 3) -> state + 1
                 else -> 0
             }
@@ -255,6 +278,7 @@ internal class LocalWebServer(private val allowed: () -> Boolean) : Closeable {
         /** How long a request's head may take, and the first one to come. */
         private const val HEAD_MS = 10_000
         private const val MAX_STRANGERS = 64
+        private const val MAX_THREADS = 512
 
         private val LOCAL_SEED = Regex("""^http://127\.0\.0\.1:\d+/$PATH/""")
 

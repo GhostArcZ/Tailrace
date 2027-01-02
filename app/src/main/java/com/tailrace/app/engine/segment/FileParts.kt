@@ -10,6 +10,7 @@ import okhttp3.Call
  * changes here does so under the lock of the [FileParts] it belongs to.
  */
 class FilePart internal constructor(val start: Long, endInclusive: Long, written: Long, internal val leftBehind: Int = 0) {
+    @Volatile
     var endInclusive = endInclusive
         internal set
 
@@ -17,6 +18,7 @@ class FilePart internal constructor(val start: Long, endInclusive: Long, written
     internal var claimed = written
 
     /** Bytes written to the file. */
+    @Volatile
     var written = written
         internal set
 
@@ -184,7 +186,11 @@ class FileParts(
         own.toInt()
     }
 
-    fun wrote(part: FilePart, bytes: Int) = synchronized(this) { part.written += bytes }
+    /** [bytes] of [part] are in the file. Returns [isClaimed]. */
+    fun wrote(part: FilePart, bytes: Int): Boolean = synchronized(this) {
+        part.written += bytes
+        isClaimed(part)
+    }
 
     fun isWhole(part: FilePart): Boolean = synchronized(this) { part.isWhole }
 

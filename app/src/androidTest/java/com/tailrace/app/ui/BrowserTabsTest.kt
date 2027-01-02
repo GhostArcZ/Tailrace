@@ -22,6 +22,10 @@ import androidx.compose.ui.test.click
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
+import com.tailrace.app.domain.model.BrowserSession
+import com.tailrace.app.domain.model.Download
+import com.tailrace.app.domain.model.DownloadStatus
+import com.tailrace.app.domain.model.FileCategory
 import com.tailrace.app.ui.browser.BrowserRoute
 import com.tailrace.app.ui.browser.BrowserTab
 import com.tailrace.app.ui.browser.BrowserViewModel
@@ -436,6 +440,8 @@ class BrowserTabsTest {
         assumeTrue("needs a WebView with profiles", vm.privateTabs)
         val url = "https://example.com/"
         val plain = android.webkit.CookieManager.getInstance()
+        val link = okhttp3.HttpUrl.Builder().scheme("https").host("example.com").build()
+        var ended = ""
         compose.runOnUiThread {
             plain.setCookie(url, "who=plain")
             val screen = Any()
@@ -445,10 +451,10 @@ class BrowserTabsTest {
             val jar = privateBrowsing.cookies!!
             assertNull(jar.getCookie(url))
             jar.setCookie(url, "who=hidden")
-            val link = okhttp3.HttpUrl.Builder().scheme("https").host("example.com").build()
             assertEquals("who=hidden", privateBrowsing.cookieHeader(link, session))
             assertTrue(plain.getCookie(url).contains("who=plain"))
             assertEquals(false, plain.getCookie(url).contains("hidden"))
+            downloads.add(download(session))
             vm.releaseWebView(view, screen)
             assertNull(vm.closeTab(first))
             assertNull(privateBrowsing.cookies)
@@ -459,8 +465,51 @@ class BrowserTabsTest {
             assertNull(privateBrowsing.cookieHeader(link, second.session(url).privateSession!!))
             assertEquals("who=hidden", privateBrowsing.cookieHeader(link, session))
             plain.setCookie(url, "who=; Max-Age=0")
+            ended = session
         }
+        // Once it is done nobody needs them.
+        Thread.sleep(500)
+        assertEquals("who=hidden", privateBrowsing.cookieHeader(link, ended))
+        downloads.replace(PRIVATE_DOWNLOAD) { it.copy(status = DownloadStatus.COMPLETED) }
+        compose.waitUntil(5_000) { privateBrowsing.cookieHeader(link, ended) == null }
     }
+
+    /** A private tab opened for nothing but a file closes by itself, while the New download sheet still asks with its cookies. */
+    @Test
+    fun aPrivateTabsCookiesStayForTheSheetAndWhatItStarts() {
+        val vm = newModel()
+        assumeTrue("needs a WebView with profiles", vm.privateTabs)
+        val url = "https://example.com/"
+        val link = okhttp3.HttpUrl.Builder().scheme("https").host("example.com").build()
+        var session = ""
+        compose.runOnUiThread {
+            val screen = Any()
+            val tab = vm.openTab(url, select = true, private = true)
+            val view = vm.attachWebView(compose.activity, screen).view
+            session = tab.session(url).privateSession!!
+            privateBrowsing.cookies!!.setCookie(url, "who=hidden")
+            assertEquals("who=hidden", privateBrowsing.cookieHeader(link, session))
+            privateBrowsing.inSheet.value = session
+            vm.releaseWebView(view, screen)
+            vm.closeTab(tab)
+            assertNull(privateBrowsing.cookies)
+        }
+        Thread.sleep(500)
+        assertEquals("who=hidden", privateBrowsing.cookieHeader(link, session))
+        // It started the download, and closed.
+        downloads.add(download(session))
+        privateBrowsing.inSheet.value = null
+        Thread.sleep(500)
+        assertEquals("who=hidden", privateBrowsing.cookieHeader(link, session))
+        downloads.replace(PRIVATE_DOWNLOAD) { it.copy(status = DownloadStatus.COMPLETED) }
+        compose.waitUntil(5_000) { privateBrowsing.cookieHeader(link, session) == null }
+    }
+
+    private fun download(session: String) = Download(
+        PRIVATE_DOWNLOAD, "https://example.com/f.bin", "f.bin", FileCategory.OTHER, DownloadStatus.DOWNLOADING, 5, 1,
+        createdAt = java.time.Instant.EPOCH,
+        browserSession = BrowserSession(userAgent = null, referer = null, privateSession = session),
+    )
 
     @Test
     fun aPagesFileIsSavedAsADownload() {
@@ -511,6 +560,7 @@ class BrowserTabsTest {
     }
 
     private companion object {
+        const val PRIVATE_DOWNLOAD = 7L
         const val FILL = "display:block;width:100vw;height:100vh;margin:0;border:0"
         const val FULL_LINK = "<html><body style=\"margin:0\">%s</body></html>"
     }

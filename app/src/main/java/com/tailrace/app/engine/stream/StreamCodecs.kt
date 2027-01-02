@@ -10,7 +10,7 @@ object StreamCodecs {
     private val mp4Video = listOf("avc1", "avc3", "hvc1", "hev1")
     private val mp4VideoAv1 = mp4Video + "av01"
     private val webmVideo = listOf("vp8", "vp08", "vp09", "vp9")
-    private val mp4Audio = listOf("mp4a.40.")
+    private val mp4Audio = listOf("mp4a.40")
     private val webmAudio = listOf("opus", "vorbis")
     private val videoFamily = listOf("avc", "hvc", "hev", "dvh", "av01", "vp0", "vp9", "vp8")
     private val audioFamily = listOf("mp4a", "ac-3", "ec-3", "ac-4", "opus", "flac", "alac", "vorbis", "mp3")
@@ -33,7 +33,8 @@ object StreamCodecs {
      */
     fun containerOf(codecs: String?, allowAv1: Boolean = defaultAllowAv1): Container? {
         if (codecs.isNullOrBlank()) return Container.MP4
-        val media = list(codecs).filter { c -> videoFamily.any { c.startsWith(it) } || audioFamily.any { c.startsWith(it) } }
+        // "mp4a" alone doesn't say which sound it is. It is AAC nearly always, and the remux finds out.
+        val media = list(codecs).filter { c -> c != "mp4a" && (videoFamily.any { c.startsWith(it) } || audioFamily.any { c.startsWith(it) }) }
         if (media.isEmpty()) return Container.MP4
         fun all(video: List<String>, audio: List<String>) = media.all { c -> video.any { c.startsWith(it) } || audio.any { c.startsWith(it) } }
         val mp4 = if (allowAv1) mp4VideoAv1 else mp4Video

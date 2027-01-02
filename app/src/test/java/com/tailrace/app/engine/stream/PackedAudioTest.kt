@@ -14,6 +14,16 @@ class PackedAudioTest {
     }
 
     @Test
+    fun aTagWithASecondHeaderIsReadAsWell() {
+        val plain = tagged(900_000)
+        val extra = byteArrayOf(0, 0, 0, 6, 1, 0)
+        val tag = plain.copyOf(10) + extra + plain.copyOfRange(10, plain.size)
+        tag[5] = 0x40
+        tag[9] = (tag[9] + extra.size).toByte()
+        assertEquals(900_000L, PackedAudio.startOf(tag))
+    }
+
+    @Test
     fun soundWithoutATagHasNone() {
         val adts = byteArrayOf(-1, -15, 0x50, -128, 2, 31, -4, 0, 0, 0, 0)
         assertEquals(0L, PackedAudio.tagLength(adts))

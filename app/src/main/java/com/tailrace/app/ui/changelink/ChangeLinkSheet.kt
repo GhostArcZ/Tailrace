@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -26,7 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +48,7 @@ import com.tailrace.app.ui.components.MonoBox
 import com.tailrace.app.ui.components.PreviewTheme
 import com.tailrace.app.ui.components.ScreenPreviews
 import com.tailrace.app.ui.components.bytesText
+import com.tailrace.app.ui.components.rememberPaste
 import com.tailrace.app.ui.details.ChangeLinkError
 import com.tailrace.app.ui.details.ChangeLinkUiState
 import com.tailrace.app.ui.theme.ColorPair
@@ -59,7 +58,6 @@ import com.tailrace.app.ui.theme.Spacing
 import com.tailrace.app.ui.theme.extendedColors
 import com.tailrace.app.ui.theme.groupPosition
 import com.tailrace.app.ui.theme.monoLarge
-import com.tailrace.app.util.ClipboardLinks
 
 @Composable
 fun ChangeLinkSheet(
@@ -69,13 +67,13 @@ fun ChangeLinkSheet(
     onDismiss: () -> Unit,
     onApply: (restart: Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
+    val paste = rememberPaste(onNewLinkChange)
     AdaptiveSheet(onDismissRequest = onDismiss) {
         ChangeLinkContent(
             download = download,
             state = state,
             onNewLinkChange = onNewLinkChange,
-            onPaste = { ClipboardLinks.readText(context)?.let(onNewLinkChange) },
+            onPaste = paste,
             onCancel = onDismiss,
             onApply = onApply,
         )

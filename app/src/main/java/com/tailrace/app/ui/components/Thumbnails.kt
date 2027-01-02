@@ -10,6 +10,7 @@ import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.net.toUri
 import android.os.Build
 import android.os.CancellationSignal
@@ -52,8 +53,8 @@ data class ThumbnailOf(val downloadId: Long, val location: String, val category:
 
 /** Makes the small pictures of finished photos and videos. */
 interface Thumbnails {
-    /** The picture if it is already at hand. */
-    fun ready(file: ThumbnailOf): ImageBitmap?
+    /** The picture, [px] pixels each way, if it is already at hand. */
+    fun ready(file: ThumbnailOf, px: Int): ImageBitmap?
 
     /** The picture, [px] pixels each way; null when there is none to be had (a damaged file, a format the phone doesn't know). */
     suspend fun load(context: Context, file: ThumbnailOf, px: Int): ImageBitmap?
@@ -68,23 +69,27 @@ private val systemThumbnails = SystemThumbnails()
  * few also stay in memory for scrolling back and forth.
  */
 internal class SystemThumbnails : Thumbnails {
-    private val made = object : LruCache<ThumbnailOf, ImageBitmap>(KEEP_BYTES) {
-        override fun sizeOf(key: ThumbnailOf, value: ImageBitmap) = value.width * value.height * 4
+    /** By the file and the size: how big a tile is changes with the phone's display size. */
+    private val made = object : LruCache<Pair<ThumbnailOf, Int>, ImageBitmap>(KEEP_BYTES) {
+        override fun sizeOf(key: Pair<ThumbnailOf, Int>, value: ImageBitmap) = value.width * value.height * 4
     }
 
-    /** Asked for once and not to be had: not tried again each time its row scrolls by. */
-    private val failed = LruCache<ThumbnailOf, Boolean>(REMEMBER_FAILED)
+    /**
+     * When it was asked for and not to be had: not tried again each time its row scrolls by, but after
+     * a while, for what kept it from being made may have passed (an SD card not ready yet, no memory).
+     */
+    private val failed = LruCache<ThumbnailOf, Long>(REMEMBER_FAILED)
     private val dispatcher = Dispatchers.IO.limitedParallelism(2)
 
-    override fun ready(file: ThumbnailOf): ImageBitmap? = made.get(file)
+    override fun ready(file: ThumbnailOf, px: Int): ImageBitmap? = made.get(file to px)
 
     override suspend fun load(context: Context, file: ThumbnailOf, px: Int): ImageBitmap? {
-        made.get(file)?.let { return it }
-        if (failed.get(file) != null) return null
+        made.get(file to px)?.let { return it }
+        failed.get(file)?.let { if (SystemClock.elapsedRealtime() - it < TRY_AGAIN_MS) return null }
         val kept = KeptThumbnails(context)
         // Not in line behind the ones still to be made, which take far longer.
         withContext(Dispatchers.IO) { kept.read(file, px)?.asImageBitmap() }?.let {
-            made.put(file, it)
+            made.put(file to px, it)
             return it
         }
         return withContext(dispatcher) {
@@ -93,7 +98,7 @@ internal class SystemThumbnails : Thumbnails {
                     // Its row scrolled away: the work for it stops too.
                     val signal = CancellationSignal()
                     waiting.invokeOnCancellation { signal.cancel() }
-                    waiting.resume(make(context.contentResolver, file, px, signal)?.let { ThumbnailUtils.extractThumbnail(it, px, px) })
+                    waiting.resume(make(context.contentResolver, file, px, signal)?.let { ThumbnailUtils.extractThumbnail(it, px, px, ThumbnailUtils.OPTIONS_RECYCLE_INPUT) })
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -103,12 +108,12 @@ internal class SystemThumbnails : Thumbnails {
                 null
             }
             if (picture == null) {
-                failed.put(file, true)
+                failed.put(file, SystemClock.elapsedRealtime())
                 return@withContext null
             }
             // Without space for it, it is made again next time.
             runCatching { kept.write(file, px, picture) }
-            picture.asImageBitmap().also { made.put(file, it) }
+            picture.asImageBitmap().also { made.put(file to px, it) }
         }
     }
 
@@ -170,12 +175,15 @@ internal class SystemThumbnails : Thumbnails {
             ExifInterface.ORIENTATION_ROTATE_270 -> 270f
             else -> return bitmap
         }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(turn) }, true)
+        val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(turn) }, true)
+        if (turned !== bitmap) bitmap.recycle()
+        return turned
     }
 
     private companion object {
         const val KEEP_BYTES = 8 * 1024 * 1024
         const val REMEMBER_FAILED = 200
+        const val TRY_AGAIN_MS = 60_000L
     }
 }
 
@@ -204,7 +212,7 @@ fun FileTile(
         null
     } else {
         key(source, thumbnail, px) {
-            produceState(source.ready(thumbnail)) { if (value == null) value = source.load(context, thumbnail, px) }.value
+            produceState(source.ready(thumbnail, px)) { if (value == null) value = source.load(context, thumbnail, px) }.value
         }
     }
     CategoryTile(category, modifier, size, iconSize, badge = badge, picture = picture)

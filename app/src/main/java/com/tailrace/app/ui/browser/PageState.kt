@@ -54,8 +54,10 @@ internal class PageState(val tab: BrowserTab?) {
 
     /** Whether [host] is the site of the page [shown], or of the one being loaded: only those may ask the user something. */
     fun asks(host: String, shown: String?): Boolean {
-        val site = shown?.toHttpUrlOrNull()?.host ?: return true
-        return host.equals(site, ignoreCase = true) || host.equals(next?.toHttpUrlOrNull()?.host, ignoreCase = true)
+        val site = shown?.toHttpUrlOrNull()?.host
+        // Nothing shown yet: the tab's first page, which is the tab's address until it says otherwise.
+        val coming = (next ?: tab?.url.takeIf { site == null })?.toHttpUrlOrNull()?.host
+        return host.equals(site, ignoreCase = true) || host.equals(coming, ignoreCase = true)
     }
 
     /** Whether what is sent to [host], which asks for a sign-in, goes there unreadable to others on the way. */

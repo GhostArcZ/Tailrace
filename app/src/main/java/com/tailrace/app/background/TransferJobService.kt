@@ -3,8 +3,10 @@ package com.tailrace.app.background
 import android.app.job.JobParameters
 import android.app.job.JobService
 import android.os.Build
+import android.util.Log
 import com.tailrace.app.engine.DownloadEngine
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -43,12 +45,19 @@ class TransferJobService : JobService() {
         val kind = AndroidTransferHost.kindForJob(params.jobId)
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
-            engine.onWake()
-            engine.runHost(kind)
-            jobs.remove(params.jobId, job)
-            // The job's own notification stays behind (it is detached): with nothing else under way, it goes.
-            if (jobs.isEmpty()) controller.onHostEnded()
-            jobFinished(params, false)
+            var again = false
+            try {
+                engine.onWake()
+                engine.runHost(kind)
+            } catch (e: CancellationException) {
+                // The system stopped the job, or another of its kind took over.
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "The transfer job failed", e)
+                again = true
+            }
+            ended(params.jobId, job)
+            jobFinished(params, again)
         }
         jobs.put(params.jobId, job)?.cancel()
         job.start()
@@ -57,8 +66,17 @@ class TransferJobService : JobService() {
 
     /** The system stopped us (constraint lost, quota, thermal). Ask to be rescheduled. */
     override fun onStopJob(params: JobParameters): Boolean {
-        jobs.remove(params.jobId)?.cancel()
+        jobs[params.jobId]?.let { job ->
+            ended(params.jobId, job)
+            job.cancel()
+        }
         return true
+    }
+
+    /** The job's own notification stays behind (it is detached): with nothing else under way, it goes. */
+    private fun ended(jobId: Int, job: Job) {
+        jobs.remove(jobId, job)
+        if (jobs.isEmpty()) controller.onHostEnded()
     }
 
     /** The engine watches connectivity itself (NetworkMonitor); nothing to do per job. */
@@ -67,5 +85,9 @@ class TransferJobService : JobService() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "Tailrace"
     }
 }

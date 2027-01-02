@@ -2,7 +2,9 @@ package com.tailrace.app.ui.torrent
 
 import android.app.Application
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.tailrace.app.data.repository.DownloadRepository
 import com.tailrace.app.data.settings.SettingsRepository
+import com.tailrace.app.domain.model.Download
 import com.tailrace.app.domain.model.VpnState
 import com.tailrace.app.engine.TempPartFiles
 import com.tailrace.app.engine.VpnMonitor
@@ -16,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -23,9 +26,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -55,9 +60,11 @@ class AddTorrentStartTest {
         override val state = MutableStateFlow(VpnState.None)
     }
 
-    private val viewModel by lazy {
+    private val viewModel by lazy { viewModel(repository) }
+
+    private fun viewModel(repository: DownloadRepository): AddTorrentViewModel {
         val settings = SettingsRepository(PreferenceDataStoreFactory.create(scope = scope) { File(temp.root, "s.preferences_pb") })
-        AddTorrentViewModel(inspector, repository, settings, vpn, RuntimeEnvironment.getApplication(), TempPartFiles(temp.root))
+        return AddTorrentViewModel(inspector, repository, settings, vpn, RuntimeEnvironment.getApplication(), TempPartFiles(temp.root))
     }
 
     private val magnet = "magnet:?xt=urn:btih:${"a".repeat(40)}&dn=Show"
@@ -103,5 +110,37 @@ class AddTorrentStartTest {
         assertEquals(1, repository.requests.size)
         assertNull(started())
         assertTrue(viewModel.state.value.canStart)
+    }
+
+    @Test
+    fun oneThatCouldNotBeAddedKeepsWhatWasChosenAndCanBeTriedAgain() = runBlocking {
+        open(magnet)
+        viewModel.onEvent(AddTorrentEvent.Sequential(true))
+        repository.refuse = magnet
+        viewModel.onEvent(AddTorrentEvent.Start())
+        withTimeout(2_000) { viewModel.state.first { it.notAdded } }
+        assertTrue(viewModel.state.value.sequential)
+        assertTrue(viewModel.state.value.canStart)
+
+        repository.refuse = null
+        viewModel.onEvent(AddTorrentEvent.Start())
+        assertEquals(1L, started())
+        assertTrue(repository.requests.single().torrent!!.sequential)
+    }
+
+    @Test
+    fun nothingStartsBeforeTheSettingsAndTheListAreRead() = runBlocking {
+        val list = MutableSharedFlow<List<Download>>(replay = 1)
+        val slow = object : DownloadRepository by repository {
+            override val downloads: Flow<List<Download>> = list
+        }
+        val waiting = viewModel(slow)
+        waiting.open(magnet)
+        waiting.onEvent(AddTorrentEvent.Start())
+        assertFalse(waiting.state.value.canStart)
+        assertTrue(repository.requests.isEmpty())
+        list.emit(emptyList())
+        withTimeout(2_000) { waiting.state.first { it.canStart } }
+        assertTrue(waiting.state.value.folder.isNotEmpty())
     }
 }

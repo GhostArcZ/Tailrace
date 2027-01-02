@@ -9,7 +9,6 @@ import com.tailrace.app.engine.Publishing
 import com.tailrace.app.util.launchAction
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
@@ -52,8 +51,7 @@ class FolderGrants @Inject constructor(
             val used = buildSet {
                 add(defaultFolder)
                 backupFolder?.let(::add)
-                store.allFolders().forEach { add(it) }
-                store.observeAll().first().forEach { add(it.folder) }
+                addAll(store.allFolders())
             }
             val resolver = context.contentResolver
             resolver.persistedUriPermissions.filter { it.uri.toString() !in used }.forEach { grant ->
