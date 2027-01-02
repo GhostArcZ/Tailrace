@@ -529,7 +529,7 @@ class RemuxerTest {
 
     /**
      * The MP4's own tables say that all its pictures play: a player that goes by them leaves out what
-     * lies outside the "edit" of the track. The picture is the first track.
+     * lies behind the end of the track. The picture is the first track, and has no edits.
      */
     private fun assertAllPicturesPlay(file: File) {
         val b = file.readBytes()
@@ -538,15 +538,33 @@ class RemuxerTest {
         val (movie, track) = box("moov") to box("trak")
         val perMovieSecond = u(box("mvhd", movie) + 8).toDouble()
         val perSecond = u(box("mdhd", track) + 8).toDouble()
-        val edit = box("elst", track)
-        if (edit > box("mdhd", track)) return
-        // One that comes before it, from "-1", says only how much later the pictures start.
-        val last = edit + 4 + 12 * (u(edit).toInt() - 1)
-        val end = u(last + 4) / perSecond + u(last) / perMovieSecond
+        val end = u(box("tkhd", track) + 16) / perMovieSecond
         fun table(name: String) = box(name, track).let { at -> (0 until u(at).toInt()).flatMap { i -> List(u(at + 4 + i * 8).toInt()) { u(at + 8 + i * 8) } } }
         val shown = table("stts").runningFold(0L, Long::plus).zip(table("ctts")) { stored, later -> (stored + later) / perSecond }
         // Fifteen a second: the last one shows as long as the others, no less and no more.
         assertEquals("the track ends when the last picture is over", shown.max() + 1 / 15.0, end, 0.005)
+    }
+
+    /**
+     * The pictures of [file] start [us] after its sound by its own tables, said so that every player takes it:
+     * the pictures have no edits, and the sound an empty one at most. The picture is the first track.
+     */
+    private fun assertPicturesStart(us: Double, file: File) {
+        val b = file.readBytes()
+        fun u(at: Int) = (0..3).fold(0L) { n, i -> n shl 8 or (b[at + i].toLong() and 0xff) }
+        fun find(name: String, from: Int, to: Int) = (from until to - 4).firstOrNull { at -> name.indices.all { b[at + it] == name[it].code.toByte() } }?.plus(8)
+        val movie = find("moov", 0, b.size)!!
+        val picture = find("trak", movie, b.size)!!
+        val sound = find("trak", picture, b.size)!!
+        assertEquals("edits of the pictures", null, find("edts", picture, sound))
+        // They are stored from a key frame on, which shows first.
+        val pictures = u(find("ctts", picture, sound)!! + 8) * 1e6 / u(find("mdhd", picture, sound)!! + 8)
+        val pause = find("elst", sound, b.size)?.let { edit ->
+            assertEquals("a pause and all of it", listOf(2L, -1, 0), listOf(u(edit), u(edit + 8).toInt().toLong(), u(edit + 20)))
+            assertEquals("one clock", u(find("mdhd", sound, b.size)!! + 8), u(find("mvhd", movie, b.size)!! + 8))
+            u(edit + 4) * 1e6 / u(find("mvhd", movie, b.size)!! + 8)
+        } ?: 0.0
+        assertEquals("how much later", us, pictures - pause, 1_000.0)
     }
 
     /** Nothing of what was sent may be missing from the video, whatever the server does with its numbers. */
@@ -559,6 +577,7 @@ class RemuxerTest {
             assertEquals("$name: sound", soundOf(source), soundIn(out))
             assertEquals("$name: pictures", 90, pictures(out).size)
             assertEquals("$name: in step", SOUND_AHEAD_US, soundAfterPicture(out).toDouble(), 1_000.0)
+            assertPicturesStart(-SOUND_AHEAD_US, out)
             assertAllPicturesPlay(out)
         }
     }
@@ -591,6 +610,22 @@ class RemuxerTest {
             assertEquals("$ms ms: sound", soundOf(source), soundIn(out))
             assertEquals("$ms ms: pictures", 90, pictures(out).size)
             assertEquals("$ms ms: in step", SOUND_AHEAD_US - ms * 1000, soundAfterPicture(out).toDouble(), 1_000.0)
+            assertPicturesStart(ms * 1000 - SOUND_AHEAD_US, out)
+            assertAllPicturesPlay(out)
+        }
+    }
+
+    /** The sound starts 1, 127 and 477 ms after the pictures. */
+    @Test
+    fun soundThatStartsWithThePicturesOrAfterThemKeepsItsTime() {
+        for (ms in listOf(24L, 150L, 500L)) {
+            val source = bytesOf(*first).map { picturesLater(it, -ms * 90) }
+            val out = File(dir, "earlier.mp4")
+            AndroidRemuxer().muxFiles(listOf(joinEnded("earlier.ts", source)), out)
+            assertEquals("$ms ms: sound", soundOf(source), soundIn(out))
+            assertEquals("$ms ms: pictures", 90, pictures(out).size)
+            assertEquals("$ms ms: in step", SOUND_AHEAD_US + ms * 1000, soundAfterPicture(out).toDouble(), 1_000.0)
+            assertPicturesStart(-ms * 1000 - SOUND_AHEAD_US, out)
             assertAllPicturesPlay(out)
         }
     }

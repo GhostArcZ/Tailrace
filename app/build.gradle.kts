@@ -27,8 +27,8 @@ android {
         applicationId = "com.tailrace.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.9.7"
+        versionCode = 12
+        versionName = "0.9.8"
         // Runs instrumented tests with HiltTestApplication (see androidTest/HiltTestRunner).
         testInstrumentationRunner = "com.tailrace.app.HiltTestRunner"
     }
